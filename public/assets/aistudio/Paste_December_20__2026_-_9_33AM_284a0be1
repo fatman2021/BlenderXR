@@ -1,0 +1,316 @@
+In this video
+
+
+Chapters
+
+Transcript
+Search transcript
+
+Chapter 1: Introduction
+0:011 secondhey what's up guys it's Steve here with another blender tutorial I got a fun one today we'll be doing some fluid
+0:099 secondssimulations and uh making a wine glass with a little wine in it splashing around it should be a lot of fun it
+0:1717 secondsshould end up looking like this here and uh it should be good uh introduction to the fluid simulator in blender so um
+0:2525 secondslet's just jump right in and do it so I'm going to start with modeling my wine glass so I'm just going to go to one hit
+Chapter 2: Modeling the wine glass
+0:3434 secondsone and five to go into perspective mode here and uh delete my default Cube now I
+0:4242 secondswant to open up a reference image to follow uh for making my w glass just so I get it right in proper and normal looking so uh I'll include the link to
+0:5050 secondsthis in the description but I'm just going to open up my uh my properties tab here by hitting n
+0:5858 secondsand check background images add image open and open my image so you
+1:061 minute, 6 secondscan see it's just a basic wine glass there uh I want to raise it up along the uh Y axis here so I'm going to
+1:131 minute, 13 secondschange the y- axis right here and place it so it's at the cursor there right there that's good I also want to make
+1:201 minute, 20 secondsthe scale a bit smaller um these square boxes here are about 3 m so it could be quite a bit small I'm just going to go one though for now and then I'll have to
+1:291 minute, 29 secondsadjust my y again so sojust the scale first and that would be better there we go so one on the Y and one on the size and it works
+1:361 minute, 36 secondsperfectly so just start I'm going to use a circle so I'm going to go shift a add
+1:431 minute, 43 secondsCircle and uh I think I think I'll leave it at 32 vertices and I will not fill it with anything either leave it unfilled
+1:521 minute, 52 secondsand 32 vertices all right so I'm going to hit Z to go into wireframe mode and tab to go to edit mode and scale this
+2:002 minutesdown just so the vertices are lining up about the edge there and extrude so I'm
+2:072 minutes, 7 secondsgoing to hit e extrude up along the Zed axis and give it that bottom little lip there now I'm going to extrude all the
+2:152 minutes, 15 secondsway up to about that point holding Z to stay on the Zed axis right about there I'll scale it down like so so you can
+2:242 minutes, 24 secondssee I have it lined up nicely there now I'm going to come back and add in two or three Edge loops oops maybe three select
+2:322 minutes, 32 secondsthat middle one hit o to enable proportional editing you can see if it's blue down here it's enabled and uh then scale down using my scroll wheel to
+2:412 minutes, 41 secondsadjust my proportional editing and kind of give it just a little bit of that curvature you see there so something like that just to give it a little bit
+2:492 minutes, 49 secondsof a roundness shape is nice and uh I might do the same with the bottom here well I guess the bottom doesn't really
+2:572 minutes, 57 secondsmatter we can leave the bottom like that so there is our base to our wine glass now I'm going to do the same thing
+3:043 minutes, 4 secondsextrude along the Zed axis up to about there and uh before we get any further why don't I add in a subdivision surface
+3:133 minutes, 13 secondssubdivision surface surface modifier so to do that I'm going to hit control 2 and now I'll add in a subdivision
+3:203 minutes, 20 secondssurface modifier if I go over here at two and that's exactly what I want so that is good now you see I might have to adjust some of my vertices a little bit
+3:293 minutes, 29 secondshere for this one here I'm just going to add in a crease to do that you hit n to bring up your properties and then you
+3:383 minutes, 38 secondscan adjust the mean crease here and I'm going to change that to about one just so you can now see oh right there one
+3:453 minutes, 45 secondsyou can see now that if I Tab out of that it's a sharp edge there let's enable smooth shading too so I can do that with the bottom one too maybe drag
+3:533 minutes, 53 secondsthat down a little bit like so and give that an increase of one to just so we have a sharp Edge at
+4:004 minutesthe bottom there that's what we want so yes I need to adjust some of these things here now as well so I'm going to hit contrl
+4:084 minutes, 8 secondsR let me first zoom out a little bit here so I can see my whole thing contrl R you see I get that purple line there and I'm going to scroll that down to
+4:174 minutes, 17 secondsabout there now if I hit Z all right it's kind of hard to see but my black line here is what I want to follow so I'm going to do that again control r
+4:264 minutes, 26 secondsscale down to about there and just scale my mesh down until it's lining up nicely with my
+4:334 minutes, 33 secondsuh curve there so this is the edge of my mesh and that is what I'm going for right there so something like that maybe pull it down a little more you can see
+4:424 minutes, 42 secondsthat's not looking too bad this might need to be scaled down just a tad and then maybe we can scale this one up again so I'm just doing option and
+4:514 minutes, 51 secondsright clicking to select an edge Loop and then scale it up a little bit all right so let's just keep going
+4:584 minutes, 58 secondsup the mesh here in edit mode with Tab and I'm going to put some more Edge Loops in here so I'll
+5:065 minutes, 6 secondsput one at the top here and then I'll scale my top one up like I said before just hitting alt on my Loop here with
+5:145 minutes, 14 secondsright click and it'll select the whole thing scale that up to about there then take this loop with alt and right click
+5:235 minutes, 23 secondspull it up to about there let's add in another Edge Loop zoom out some more another Edge Loop so this is a lot of
+5:315 minutes, 31 secondsextruding and Edge Loops to uh create this shape and this this kind of modeling I find quite fun actually um
+5:395 minutes, 39 secondsdoing the uh doing the following with a reference photo and then just kind of lining the vertices up to the photo and
+5:465 minutes, 46 secondsuh using Edge loops and such so now I'm just going to extrude up about that far
+5:525 minutes, 52 secondsscale it up some more extrude up about that far scaled up some more following the curvature of this wine glass strew
+6:026 minutes, 2 secondsup along the Zed AIS scale it up like so extrude out along the Zed and
+6:106 minutes, 10 secondsscale it's almost like a connect the dots you can imagine it as when you just scaling and lining it up to the edge of
+6:186 minutes, 18 secondsyour mesh some of the easiest modeling you can do in blender and it uh it's pretty fun and then you can see I'm getting to
+6:266 minutes, 26 secondsabout the middle of the glass here not have to scale it up as much maybe not start scaling down just
+6:336 minutes, 33 secondsslightly keep doing the same thing extruding hitting Z scaling extrude hit
+6:396 minutes, 39 secondsZ scale yes I'm getting that curve nice now and it's looking pretty good extrude
+6:476 minutes, 47 secondsscale extrude and scale one more extruded and scaled very nice pull it
+6:556 minutes, 55 secondsdown a little bit scale it up a little bit and you can see we have a wine glass it's uh it's not done yet but it doesn't look bad yet not at all it doesn't look
+7:047 minutes, 4 secondsbad yet doesn't look bad at all um yeah I'm pretty happy with my curvature it might be a little wide here so maybe
+7:117 minutes, 11 secondsjust control R put a loop in there and scale it scale down a little bit same thing over here I didn't put enough Edge
+7:197 minutes, 19 secondsLoops over here I don't think and this a little bit wide me see what this one looks like scale okay it's pretty on and
+7:277 minutes, 27 secondsthis one scale down a little bit this one be scaled up a little bit very good that looks good and that's good now
+Chapter 3: Modeling the glass interior
+7:357 minutes, 35 secondswe need to quick do the inside of the glass for our wind simulation so I'm going to hit seven to go to top view and
+7:447 minutes, 44 secondsuh hit tab to go and edit mode and go to wireframe mode again with Z all right now I'm going to select that top Edge loop with option and right
+7:537 minutes, 53 secondsclick very good and uh I'm going to go extrude and scale just to create a little bit of a lip there something like
+8:018 minutes, 1 secondthat and now I'm going to go back to one front view and extrude with along the Z
+8:088 minutes, 8 secondsaxis pulling it down and basically just kind of lining it up with my original cut measages here I'm going to I think
+8:168 minutes, 16 secondsthis one needs to be scaled up a little bit there we go I'm going to be basically lining these vertices up to those scaling them and keeping them a
+8:248 minutes, 24 secondsproper distance from the outside vertices so basically you can think of this as reverse going down the other Direction scaling it up keeping it at
+8:318 minutes, 31 secondseven thickness along the edges here extrude along the Zed AIS down to our
+8:388 minutes, 38 secondsnext line of vertices about and whoa scaling to about that
+8:458 minutes, 45 secondspoint same thing screw down to here scale up to there but this time we're obviously going to end before the handle
+8:538 minutes, 53 secondsof the whoops scale very good before the handle of the mesh I'm going to hit n to close my property tab there give me a
+9:029 minutes, 2 secondslittle bit more room extrude along the Zed AIS and scale it up I have my screencast keys on as well
+9:119 minutes, 11 secondsso you guys can just follow that if you want holding shift will give it a uh slower more precise scaling if you need
+9:199 minutes, 19 secondsto get more precise scale oops let me turn proportional editing off now hit o and turn it off scale that down a little
+9:289 minutes, 28 secondsbit extrude along the Zed it's about there scale it I'm going to hold shift now just because I want to be a little bit
+9:359 minutes, 35 secondsmore precise me SC this one up a little bit and we're coming to the bottom here and right around here is where I'm going to end so I'm going to start kind of
+9:449 minutes, 44 secondsfollowing that now extrude along the Zed scale it down to there so we can get a little bit fatter out the bottom here where it might be getting a little bit
+9:529 minutes, 52 secondsstronger and Tighter so kind of extrude whoops scale something like that at
+10:0010 minutesextrude on the Z AIS scale yeah it's looking pretty
+10:0610 minutes, 6 secondsgood maybe one more extrude scale down to about there now I'm just going to hit
+10:1310 minutes, 13 secondsextrude and scale now I'm just going to go alt M and merge them at Center to create a bunch of triangles right there
+10:2110 minutes, 21 secondsand finish off my uh Circle so that's good we have our mesh and we have our inside of our mesh now I
+10:2810 minutes, 28 secondswant to put a few uh mean creases they call them along the top here as well not 100% so I'm just going to go about 08 on
+10:3510 minutes, 35 secondsmy mean crease there and the same with the inside one option click it8 is good and you can see we get that
+10:4410 minutes, 44 secondslittle bit of a lip there not like something that's super sharp that you might cut your lip on or something but uh doesn't look bad maybe put another
+10:5110 minutes, 51 secondsEdge Loop in there so yeah you can do one on the inside as well there we go
+11:0011 minutesthat looks pretty clean to me and that looks like a pretty nice wine cup so uh that will do it for our wine glass maybe
+11:0611 minutes, 6 secondsscal this one up just T holding shift there pretty happy with that I don't need my background image anymore um I
+11:1311 minutes, 13 secondsthink it's close enough that I don't need it maybe put another cut here and I can kind of whoops pull that up a little bit and
+11:2211 minutes, 22 secondsthen scale this one can't see it hit Z grab that one and scale it up a little bit
+11:2911 minutes, 29 secondsthere we go doesn't match right there but that's just cuz the image isn't straight with mine um that's not ter that's not terrible these might be a
+11:3811 minutes, 38 secondslittle bit small scale up just to Tad yeah all right so I'm going to turn my background image off now we don't
+11:4611 minutes, 46 secondsneed it anymore just hit the eyeball there if you don't want to see it that ways you can always bring it back if you want but that will do it for the base
+11:5311 minutes, 53 secondsmodeling now let's just make sure that our normals are all proper so to do this I'm just going to hit n scroll down to
+12:0112 minutes, 1 seconddisplay or shading nope uh it's let me see here I want to find oh I got to go to edit mode
+12:1012 minutes, 10 secondsI want to find my normals here and I'm going display them with that now they're all pointing outward and then on the
+12:1612 minutes, 16 secondsinside they look like they're pointing in yeah they're pointing in there that's good uh just to make sure you can always
+12:2312 minutes, 23 secondsclick recalculate but it seems like everything is set up good so let me turn that off now Bo and and good all right
+Chapter 4: Creating the liquid mesh
+12:3012 minutes, 30 secondswe're ready for our water so I'm going to add in let me just go to Z and tab to
+12:3912 minutes, 39 secondsedit mode and I'm going to basically duplicate some of my mesh here for my water mesh so holding down alt I'm going
+12:4612 minutes, 46 secondsto click that one my bottom Loop there uh and that middle point now holding down alt and shift I'm just going to
+12:5312 minutes, 53 secondscontinue to click The Strokes that I want not the outside but the inside that's very important make sure you're just getting the inside and not
+13:0113 minutes, 1 secondthe outside and I'm going to get up about nope about oh that's the outside grab
+13:0913 minutes, 9 secondsthe inside right there about that much of my mesh and I'm going to hit shift d and then I'm going to hit p and separate
+13:1713 minutes, 17 secondsthat by the selection so now you see I have a separate mesh here if I Tab out of edit mode and this is my fluid so let
+13:2513 minutes, 25 secondsme uh tab into edit mode select all that and I'm going to go shift s oops shift s
+13:3413 minutes, 34 secondscursor to selected Tab out of edit mode then go object transform origin to 3D C
+13:4113 minutes, 41 secondscursor so it just put my origin point on my mesh right there for the fluid now I can scale it down slightly
+13:5013 minutes, 50 secondslike that so it's not touching any of the edges there maybe grab it up along the z a little bit and uh let me check the normals on this now cuz I want them
+13:5813 minutes, 58 secondsto be pointing outward and not inward so um well hold on I'll check the normals after I cap off the top of this mesh so
+14:0614 minutes, 6 secondsI'm just going to right click select the top of that mesh there and whoa looks like we got an extra row of vertices there so uh you can just select your
+14:1614 minutes, 16 secondswhole mesh and yes we do we got two of them here so I can just go select all here we
+14:2414 minutes, 24 secondsgo a to select all and then over here we go over tools we can go remove doubles and
+14:3214 minutes, 32 secondsthat removed all the duplicate vertices we had that might happen to you occasionally and that is how you fix it so now I'm going to tab into edit mode
+14:4114 minutes, 41 secondsgrab that first ring extrude scale it down like so maybe lift it up a little
+14:4914 minutes, 49 secondsbit extrude scale it down like so and then extrude scale alt
+14:5614 minutes, 56 secondsM merge at Center all right so there is our fluid and ready to be
+15:0315 minutes, 3 secondsused and this is going to be our um Collision to our fluid so I think that's it oh yes I want to Quick Check the
+15:1115 minutes, 11 secondsnormals so tab it edit mode select it all and let's recalculate the normals in that so shading UVS recalculate there we
+15:1915 minutes, 19 secondsgo very good I can turn that off now okay so let's start simulating let's get into the fun of it um first I'm
+Chapter 5: Setting up the animation
+15:2815 minutes, 28 secondsgoing to want to set my camera up real quick so in front view here with my camera selected I'm just going to hit alt control Z and it will snap my camera
+15:3715 minutes, 37 secondsright in there nicely I'm going to pull it back and I'm going to adjust the focal length to be about
+15:4415 minutes, 44 seconds80 or maybe more well 80 might be good I can just zoom my camera in some more now with grabbing it and hitting middle
+15:5215 minutes, 52 secondsMouse button dragging it in there we go grabbing along the Zed and pulling it out with middle Mouse button there we
+16:0116 minutes, 1 secondgo so let's start simulating so first I'm going to select my glass and basically I'm going to want to
+16:1116 minutes, 11 secondsget some animation of this glass rocking back and forth to get that splashing water but I don't want to do it before
+16:1816 minutes, 18 secondsthe stimulation starts I want the stimulation to settle down in this cup and then I want to Splash it around a little bit so I'm going to jump to about
+16:2616 minutes, 26 secondsframe 10 and I'm going to insert rotation key frame all right so now I
+16:3416 minutes, 34 secondswant to jump forward about 4 five frames maybe four would be good rotate it this
+16:4116 minutes, 41 secondsways insert hitting I rotation and then rotate it back this ways maybe another
+16:4816 minutes, 48 secondsfive frames rotate back this ways like so insert rotation and then a
+16:5516 minutes, 55 secondsfew more frames to kind of jump it back like that insert rotation so you can see now if I play this through it
+17:0317 minutes, 3 secondsgoes just like that and that's going to give me enough information to get some nice Splash effect going in there with
+17:1017 minutes, 10 secondsmy fluid so that's exactly what I want and uh good now let me quick add my domain in here for my fluid every uh
+17:1917 minutes, 19 secondsfluid simulation smoke simulation something like that we'll need a domain which basically tells blender in what area we're going to be adding the fluid
+17:2817 minutes, 28 secondsI'm shift a add in a cube scale it down lift it up and basically my stimulation
+17:3517 minutes, 35 secondswill be right about there but I'm just going to move it like that that should be good you go to top view and make sure it's lined up
+17:4317 minutes, 43 secondsstraight on it very good you can always scale it up along the z a little bit if you think it might Splash up somewhat so
+17:5117 minutes, 51 secondsthat would be appropriate like that and that is good that's all I need as long as it's going to stay in the whole time and it should so let's get into the
+Chapter 6: Fluid simulation settings
+17:5917 minutes, 59 secondsfluid settings now so to do this I'm going to click on my physics tab over here and select fluid this will be type
+18:0818 minutes, 8 secondsdomain now I'm going to choose my glass this will be fluid type
+18:1418 minutes, 14 secondsobstacle and let me jump back here to frame one select my fluid this will be
+18:2118 minutes, 21 secondstype fluid right there and that should do it that should do it no that's not
+18:3018 minutes, 30 secondsall we have to do so I'm going to go back to my domain object and we'll start with a low resolution for uh basically messing around till we get our settings
+18:3818 minutes, 38 secondsset properly now our first setting to change will be our timeline time is in basically blender seconds so if I go to
+18:4718 minutes, 47 secondsmy render here you'll see it's at 24 frames a second so basically time is
+18:5318 minutes, 53 secondsseconds so four frames would mean 40 or 24 * 4 which would be 90 six so I'm going to go for about half that so I'm
+19:0219 minutes, 2 secondsgoing to go two and that will be about 48 frames in blender if that makes sense because my
+19:0819 minutes, 8 secondssetting is set to 24 frames a second and this is basically seconds all right we'll leave speed at
+19:1519 minutes, 15 secondsone and uh let's go down to our fluid particles or no fluid boundary we want
+19:2119 minutes, 21 secondspartial slip and we want some smoothening so we're going to go about 1.5 on our smoothing we want some
+19:3019 minutes, 30 secondssubdivisions because I'm going to be generating some particles but a little bit goes a long way so I'm just going to go about 0
+19:3819 minutes, 38 seconds04 for my fluid particles my fluid world now this is something that is very important um I'm going to choose fluid
+19:4619 minutes, 46 secondspresets water and that's already what it's set to this is something that's very important this is going to be the real world size basically calculating
+19:5519 minutes, 55 secondswhat this is in the real world and that would be the domain from side to side and seeing this is a wine glass
+20:0420 minutes, 4 secondsmaybe this is about two 2 and a half Ines it's about twice that size so this might be about 4 in and this is meters
+20:1220 minutes, 12 secondsthis is 3 feet so this is going to be very small compared to that let me see so 3 feet would be about3 to be 1 foot
+20:2120 minutes, 21 secondsand we want about a quarter of a foot so we're going to go down to about maybe a third of a foot so we're going to go down about 0.1 and that's should be
+20:2820 minutes, 28 secondspretty close to our scene scale so that should be good uh we have this set to fluid obstacle and domain so let's try a
+20:3820 minutes, 38 secondssimple bake I'm going to save it you always want to save before baking anything but I think I'm ready to do a low res bake and kind of test this out
+20:4520 minutes, 45 secondslet me try what a bake would look like now so I clicked bake you can see it says it will require 23 megabytes and
+20:5320 minutes, 53 secondsyou get this little fluid simulation bar here and this might take a little bit of time you you can see it already simulating in real time here if I kind
+21:0221 minutes, 2 secondsof scrub through the frames you'll see three frames has baked so far and uh I'm just going to continue to let this bake and uh I'll come back to you guys once
+21:1021 minutes, 10 secondsit's finished and we can see what it's looking like so we'll be right back guys all right I'm back uh after about
+21:1921 minutes, 19 secondsfive minutes I'd say and uh whoops I have a simulation that looks pretty decent so I'm going to scrub through this and you'll see at 10 My Cup starts
+21:2721 minutes, 27 secondsmoving the water starts splashing around and it looks pretty sweet I got quite a bit of fluid right here you know you could always make this smaller if you
+21:3521 minutes, 35 secondswanted less but I like the look of that and I like the look of this Frame right here but um it's too low quality to use yet I'm going to bake it at a high
+21:4321 minutes, 43 secondsquality and maybe add a few more particles in so I'm going to generate maybe
+21:5021 minutes, 50 secondsPoint 0.1 particles and Tracer particles I don't think we need to uh I don't think we need to generate tracer
+21:5821 minutes, 58 secondsparticles I'm not quite sure what a tracer particle is but I'm just going to leave that at nothing so I like this and uh this is probably the frame I'm going
+22:0522 minutes, 5 secondsto use so basically there's no need for me to simulate more than 24 frames than
+22:1322 minutes, 13 secondsbecause I'm only going to use this Frame really for my still unless you were rendering this out for an animation in which case you'd probably want quite
+22:2022 minutes, 20 secondsmore quite a lot more frames but um yeah I mean this can be an animated as well I'm just going for a still but if you
+22:2722 minutes, 27 secondswant to animate it by all means do that so I'm just going to change this to end
+22:3322 minutes, 33 secondsat 24 instead of 48 and end my bake at 1 second instead of two seconds all right
+22:4222 minutes, 42 secondsso I'm going to change my quality up to be about 120 that's going to take a little bit more memory and a little bit more time
+22:4922 minutes, 49 secondsmaybe 20 minutes or something this time but I did cut my bake time in half by going down to 24 so that will help a lot
+22:5722 minutes, 57 secondsand um all right right I'm going to bake this out so baking and I'll be back with you guys when that's done all right so
+Chapter 7: Applying and sculpting mesh
+23:0423 minutes, 4 secondsour high quality bake is now done this is just the preview that you see here I forgot to mention this earlier the
+23:1123 minutes, 11 secondsviewport display is set to our preview which is just 45 divisions right now and if we want to see what our final result looks like we will switch to final I'm
+23:1923 minutes, 19 secondsgoing to quick save just before I do that because it's going to load in a high quality mesh so final ooh there we go yes that looks super nice
+23:2923 minutes, 29 secondsyou see get this kind of uh weird looking uh transformed outside and uh this can just be scaled down if you
+23:3623 minutes, 36 secondsusing it for animation or as what I'm going to do it can be uh smooth it out in the sculpt mode to make it look a
+23:4523 minutes, 45 secondslittle nicer so there's a lot of frames here to choose from I'm going to go hit Z and you can see there's a lot of good frames here of splashing if you wanted
+23:5423 minutes, 54 secondsto use say that frame but I'm going to go with that frame right here so um I'm going to convert my mesh now
+24:0224 minutes, 2 secondsI'm done with my fluid it looks great and I'm not animating it in this tutorial if you want to animate it well then don't do this next step because it
+24:0924 minutes, 9 secondswill convert it to a mesh and that's what I'm going to do so with it saved I'm going to click apply and you'll see
+24:1724 minutes, 17 secondsit's now if I tab it edit mode a mesh so now I can let me just go to object mode Tab out edit mode now I can switch to
+24:2624 minutes, 26 secondsscalp mode on my fluid make you have your fluid selected I'm going to choose smooth hit F to make my brush a little
+24:3424 minutes, 34 secondsbit bigger and I'm going to kind of smooth out this nasty looking area around the outside of my OB uh wiing
+24:4224 minutes, 42 secondsglass so kind of smoothening out all those ripples so they look nice and clean and
+24:4924 minutes, 49 secondsgood so I'm up here make sure not to smooth the particles cuz some of them you will just make disappear if you hit them and you don't want that because
+24:5824 minutes, 58 secondsthey look great I'm going to smooth some of this out smooth some of that out smooth just basically till it's all back
+25:0525 minutes, 5 secondsinto the mesh so that's about the uh amount of smoothing you want to do that's what I'm going for all right you
+25:1425 minutes, 14 secondscan maybe turn your strength up a little bit now to make this go a little bit faster but just smooth that in smooth
+25:2125 minutes, 21 secondsthat in smoth it in all right it looked pretty clean a little bit over here
+25:2825 minutes, 28 secondslittle bit over here little over there and a little up here still zooming in to get the more
+25:3525 minutes, 35 secondsdetailed areas my middle mous wheel and we'll just finish this up right there
+25:4125 minutes, 41 secondsperfect and smooth right there real
+25:4825 minutes, 48 secondsgood good don't want to touch it anymore that's good so now if I go back to solid frame you can see it's all within the
+25:5625 minutes, 56 secondsglass it can be you know it can be down a little bit more if your glass is a little bit thicker than mine or something but um don't go too much and
+26:0426 minutes, 4 secondsuh it should be good yeah just kind of push it back a little bit because my glass has a little bit of a thickness to it so I'll do that
+26:1226 minutes, 12 secondsthere we go oh over here too and sometimes going into Warframe mode with Z can help reveal the areas
+26:2226 minutes, 22 secondsyou want to smooth out a little bit more but uh that's pretty nice there we go
+26:2826 minutes, 28 secondsgo there we go there we go just kind of smoothing out the edge along there and it will be
+26:3626 minutes, 36 secondsgood excellent you can also scale us down a little bit if you want to um just a tiny bit though like hit s hold shift
+26:4526 minutes, 45 secondsjust drag it down a tiny bit and it'll be good so we're ready to set up the materials and rendering of our scene so
+Chapter 8: Lighting and glass material
+26:5426 minutes, 54 secondsI'm going to do pretty simple um I'm going to use cycle and one thing to keep in mind is you need to be using blender
+27:0227 minutes, 2 seconds2.71 cuz I'm going to do some volumetrics I can move my uh fluid emitter here to a different layer just
+27:0927 minutes, 9 secondshitting M clicking and moving it so let's first set up our environment basically our environment click use nodes and make it white just completely
+27:1827 minutes, 18 secondswhite and that's all we got to do for that that's pretty simple now I'm going to add a plane for the ground counter area whatever you want to call it so I'm
+27:2627 minutes, 26 secondsgoing to hit shift a added in plane SK that up a little bit and just move it to be underneath there and this will have a material new material of being just
+27:3627 minutes, 36 secondscompletely white as well all right so that's all our environment consists of now I have some lights that I want to
+27:4227 minutes, 42 secondsplace around so first starting over here I'm go to top view shift a add in a plane scale it down a little bit hit r
+27:5127 minutes, 51 secondstwice and I can kind of Freer rotate it and rotate it like so so it's kind of
+27:5827 minutes, 58 secondspointing at my mesh very good SC down a little bit now the material of this is going to be an emission cuz this is what
+28:0528 minutes, 5 secondsI'm going to use to light my scene and the reason for this is I'll get some nice Reflections in the glass of my uh
+28:1328 minutes, 13 secondsSquare lights and that will look really cool and that's what I'm looking for so this will be an emission of about six in the
+28:2028 minutes, 20 secondsstrength and I'm going to shift duplicate this pull it over here and
+28:2728 minutes, 27 secondsrotate it so it's facing from this direction like that and this one I'm going to make it anone material by
+28:3528 minutes, 35 secondshitting the two here this is only going to be like a four strength so I have a little variation in the strength of the lights now I'm going to select both
+28:4228 minutes, 42 secondsthose shift d rotate them around and pull them back here for some back
+28:4928 minutes, 49 secondslighting that's basically it for the lights very simple lighting setup uh I think I might want to zoom in with my camera a little more so I'm going to
+28:5728 minutes, 57 secondspull it out out and take the focal length up to like 100 just so these lamps aren't in it I'm going to kind of scale those out and move them up a
+29:0529 minutes, 5 secondslittle bit too very nice and maybe move my camera up a little bit as well so I get all those bubbles pull my camera out
+29:1329 minutes, 13 secondsa little bit just kind of positioning it nicely for a wide angle um my shot that I rendered out in the me saw in the
+29:2129 minutes, 21 secondsbeginning I changed it to be a long angle by flipping these two values but um this will be fine move that lamp
+29:2829 minutes, 28 secondssoon very good now let's add in our material for our glass this is going to be super simple it's just going to
+29:3629 minutes, 36 secondscollect materials right there new material delete our diffused texture or
+29:4229 minutes, 42 secondsShader and add in a glass Shader we going to leave it at 1.45 cuz that's considered a light glass and I'm going
+29:5129 minutes, 51 secondsto hook it up to the material as for the color um I don't want to be completely white I want it to
+30:0030 minutesbe basically maybe a
+30:0630 minutes, 6 seconds97 five on the blue and then 097 on everything else to give it just a barely
+30:1330 minutes, 13 secondsa blue tint but not quite 100% white this is kind of important to keep a nice reflection going so that's why I'm
+30:2230 minutes, 22 secondsparticular with my colors on this but that should do it for the uh material glass let me a quick save this if I
+30:3030 minutes, 30 secondsswitch my viewport to be rendered we can see getting a pretty nice glass look here we getting this sharp reflection
+30:3730 minutes, 37 secondsalong the edge here and uh not getting really any reflection over here but you can see I'm getting these Square lights shown up that's what I'm looking for up
+30:4530 minutes, 45 secondshere up there and that looks pretty nice so I'm pretty happy about that uh my fluid mesh is kind of coming out a little bit here looks like I might have
+30:5230 minutes, 52 secondsto scale it down a little bit so select my fluid and SC scale it down a little bit like so all
+31:0231 minutes, 2 secondsright if you were doing a simulation obviously you couldn't scale fluid you would be scaling the cup up a little bit larger so now if I render that's clean
+31:1131 minutes, 11 secondsalong there and that looks a lot better that's looking pretty good might have to scale down a tad more I don't know maybe
+31:1831 minutes, 18 secondssomething like that just to be safe you don't want to go too much though and let's add in our fluid material so the reason you have to be using blender 2.71
+Chapter 9: Liquid material and rendering
+31:2831 minutes, 28 secondsfor this is cuz I'm going to be doing a little bit of volume absorption and that will be giving it a cool
+31:3431 minutes, 34 secondslooking uh wine material so let me switch to rendered so I can see what's happening as it's happening all right
+31:4231 minutes, 42 secondsthat's good so my material for this is going to be not a diffused texture I'm
+31:4831 minutes, 48 secondsgoing to shift a add in a volume absorption this will be plugged into the volume and you can see it turns to
+31:5731 minutes, 57 secondsnothing I'm gonna make the density about 18 so you can see we're getting that showing up now you can see where it's going to be darker colored and where
+32:0532 minutes, 5 secondsit's going to be lighter colored and this is basically going to be the darker areas will be my red wine showing up so I'm going to choose my material um first
+32:1432 minutes, 14 secondslet me make this almost completely white but not not 100% white something like that I'll make my
+32:2132 minutes, 21 secondscolor nice kind of slightly purple grapey kind of wine something like that
+32:2932 minutes, 29 secondswill be good I think and now I'm going to add in one more Shader this is going
+32:3632 minutes, 36 secondsto be glass wh but I'm going to use the I I value of
+32:4232 minutes, 42 seconds1.333 which is the I value of water and I'm going to make this completely white it already is I'm going to hook this up
+32:5032 minutes, 50 secondsto the surface and there you will go there you will go you'll see we get our nice
+32:5832 minutes, 58 secondswine material starting to show up now it's looking really good um this black area might be coming from a little bit
+33:0433 minutes, 4 secondsof a collision with the glass so you may have to scale down your fluid a little bit if you're getting that let me see
+33:1233 minutes, 12 secondsscale and we'll see if that fixes it maybe not let me command Z that all
+33:2033 minutes, 20 secondsright let me see if that's not intersecting with my mesh there at all it very possibly could be
+33:2833 minutes, 28 secondsso you might have to just do a little bit of smoing out in those areas if you see anything that looks kind of strange like that maybe in here go sculp mode and
+33:3733 minutes, 37 secondskind of smooth that area out a little bit in there any way you get something that looks a little weird chances are you might have to
+33:4433 minutes, 44 secondssmooth smooth ify a little bit little bit over there all right should be better
+33:5233 minutes, 52 secondshopefully all right so let's let's kind of start our render now we'll set up a nice render I'm going to change well yeah I'm going
+Chapter 10: Post-processing and compositing
+34:0134 minutes, 1 secondto change my focal length or my composition to be how it was in my first render so 1920 by
+34:0834 minutes, 8 seconds1080 except switching it like so grab my camera view here grab it in for a nice closeup here grabbing and hitting the
+34:1634 minutes, 16 secondsmiddle Mouse button move it along the xaxis a little bit to kind of fit it in there nicely that should do it for the
+34:2334 minutes, 23 secondsangle pretty much just kind of fitting in there nicely very good now I'm going to add some focal length to my camera so
+34:3334 minutes, 33 secondscheck limits and let's change the distance here you can see that yellow line is our focal length let's Center it
+34:4134 minutes, 41 secondson the splash right there let's give our f- stop change our aperture type to f- stop let's make this about an f- stop of
+34:4934 minutes, 49 secondstwo yeah 1.8 uh blades and rotation doesn't matter too much I'm just going to go nine and uh just a random number number
+34:5734 minutes, 57 seconds15 for the rotation doesn't really matter save and let's do our first render now so uh I'll render out at just
+35:0635 minutes, 6 secondsa 200 samples it should just take a minute save my scene switch to solid View and render here we go now I'll jump
+35:1635 minutes, 16 secondsback after this finishes but I'm expecting it to look pretty nice so uh let this render and I'll be right
+35:2235 minutes, 22 secondsback okay and there is our render you can see our volume absorption Shader really doing its job with the uh drops
+35:3135 minutes, 31 secondshere and stuff and you can also play around with the density and that to get some different effects I have a little bit more fluid in my cup than my first one but that might be good A little bit
+35:4035 minutes, 40 secondsof a black area here which may be some Collision you might want to smooth it out but it doesn't look too bad and uh that's going to do it for the modeling
+35:4835 minutes, 48 secondsaspect I'm going to do a little bit of color correcting now to kind of finish our scene so I'm going to go to compositing up here switch from default to compositing use nodes you can see our
+35:5735 minutes, 57 secondsglass class shows up there and backdrop now if I go control shift it will add in a viewer node when I click my red layer
+36:0536 minutes, 5 secondsand uh uh V to zoom out and I can see what it looks like it's looking pretty good so I'm just going to do a basic color
+36:1336 minutes, 13 secondsjob in a vignette on this scene so first shift a add color color balance and drop it in here with the viewer
+36:2236 minutes, 22 secondsnode so I basically want to make the blacks a little bit blacker and up the highlights a little bit bit so I'm going to take my this is basically my lower
+36:3136 minutes, 31 secondscolors here my blacks drop that down slightly it doesn't look too bad maybe a little bit more yeah same with the middle one here drop it down a little
+36:3936 minutes, 39 secondsbit and then lift these a little bit Yeah gives you just a little bit of a cleaner scene and I like that so there
+36:4936 minutes, 49 secondswe go doesn't look too bad maybe dark it tou down just a tad yeah I'm pretty happy with that and
+36:5736 minutes, 57 secondsup a little bit very good I like that so that is the color correcting I'm going to do maybe just T last of that I'm not
+37:0637 minutes, 6 secondsgoing to be too picky about that's good I'm going do a quick vignette so to do this you may have done this before but it's just going to be a distort lens
+37:1437 minutes, 14 secondsDistortion plug that in there with the viewer and then shift a add in a where is
+37:2237 minutes, 22 secondsit a filter converter math node I'm going to add a ma math node we going to
+37:2937 minutes, 29 secondschange this to greater than we'll make it zero and then we'll make it distort on our lens Distortion one so this gives
+37:3737 minutes, 37 secondsus our nice oval all we have to do is blur that now with a filter blur node we get fast Garian relative and put along
+37:4737 minutes, 47 secondsthe Y give it like 15% blur on both the X and Y maybe more maybe 17 doesn't
+37:5437 minutes, 54 secondsreally matter whatever you want and then we'll just multiply this with a color
+38:0038 minutesmix node over our original image so plug the original image in top plug the vignette in bottom and switch the mix
+38:0938 minutes, 9 secondsnode to multiply and we have a nice vignette use a factor to adjust how much you want so there you go now you can just connect
+38:1838 minutes, 18 secondsthat up with your uh composite node and it should appear down here if I uh switch this over to be our Rend results
+38:2738 minutes, 27 secondsand let's just update that and you can see you get the vignette on there and uh everything's looking pretty nice might make this a
+38:3638 minutes, 36 secondslittle less faded but that is it guys that is our wine glass tutorial maybe make this point9 depends how much
+38:4538 minutes, 45 secondsvignette you want 85 might be good that is the finished result shift space to go full screen uh I hope you guys had some fun
+38:5438 minutes, 54 secondsdoing this and it was a good introduction for you guys into the fluid simulator using some volume metrics and blender and just having a good time so
+39:0239 minutes, 2 secondsum that'll do it for my wine glass tutorial I hope you guys had fun and I'll see you guys later
+39:1039 minutes, 10 secondsbye-bye
+

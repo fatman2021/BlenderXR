@@ -1,0 +1,205 @@
+In this video
+
+
+Chapters
+
+Transcript
+Search transcript
+Search transcript
+
+Chapter 1: Introduction
+0:000 secondsforeign
+0:033 seconds[Music]
+0:099 secondswelcome to my new tutorial someone recently in the comments suggested to do a conveyor belt you know a factory belt
+0:1616 secondsanimation tutorial and I really like the idea so you know here it is um we're gonna make it so if you have suggestions
+0:2323 secondslike this you know just write it down in the comments sometimes I really like the idea and do it right away next week so um this is what we are gonna do today
+0:3232 secondsand I really hope you will enjoy this one and if you do please don't forget to leave the like and if you're new to the world of 3D and blender be sure to check
+0:4040 secondsout my courses I carefully designed them to take you from beginner skills through local illustration all the way to full character illustration in the shortest
+0:4848 secondstime possible and with the new one you even get to create a fully textured environment and right now all the prices
+0:5555 secondsare tax inclusive that means that no matter where you're from in the world you get the same price so what you see
+1:021 minute, 2 secondson the web website is what you get no surprises in the checkout with your you know country specific taxes so if you're interested please check out the link in
+1:111 minute, 11 secondsthe description now let's jump right into empty blender file and first of all let's leave the camera in place and just select everything else press X and
+Chapter 2: Modeling the guide curve
+1:181 minute, 18 secondsdelete and first I'll need the shape for the conveyor belt so let's press shift a and we'll add a plane now tap into the
+1:261 minute, 26 secondsedit mode press R then X and 90 to rotate these 90 degrees let's confirm and now we'll make it smaller but first
+1:331 minute, 33 secondsI want the origin point to be at the bottom so press G then Z and one to move this one meter up and let's confirm and
+1:401 minute, 40 secondsnow we can press s then X and scale it on x-axis and something like this should be okay and now we can drag a selection
+1:481 minute, 48 secondshere to select these vertices press G than Z and move this down and now let's press a to select everything and press
+1:541 minute, 54 secondsCtrl B then V or Ctrl shift B and just do a bevel like this and increase the number of segments with the mouse wheel
+2:022 minutes, 2 secondsto something like this we can go more and you can hold shift for smaller increments and do it so that these two
+2:102 minutes, 10 secondsin the middle barely touch and now we can select them press M and merge them at Center so they are connected and now we can
+2:192 minutes, 19 secondsjust Tab out press right click and convert to curve and basically this will be the guide around which the conveyor
+2:262 minutes, 26 secondsbelt will be moving and now we'll need you know the conveyor belt itself so let's push shift a and we'll add another plane now let's tab
+Chapter 3: Creating the belt segments
+2:352 minutes, 35 secondsinto the edit mode press s to make it smaller something like this and now on the x-axis so press s then X and scale it
+2:442 minutes, 44 secondsdown just like this and now Tab out and let's go into the modifiers panel and let's add an array modifier and let's set factor to something like
+2:532 minutes, 53 seconds1.1 so there's Gap in between and now we can increase the count and to better see how this works on the curve we can add
+3:023 minutes, 2 secondsanother modifier let's add a curve modifier and we'll use the eyedropper tool to select this curve right here and you can
+3:103 minutes, 10 secondssee this is not behaving properly because we didn't subdivide the belt so let's tap into the edit mode and let's press Ctrl R and create few Loop Cuts
+3:193 minutes, 19 secondsincrease with the mouse wheel to something like this now right click to release and now if you Tab out you will see that this bends properly and now if
+3:283 minutes, 28 secondsyou go back to the array you can just increase the number of these parts now we'll need to match this
+3:363 minutes, 36 secondsum right here use like count of 17 or 16. um this might totally vary for you depending how large you did this so
+3:433 minutes, 43 secondsbasically just go until you know they start to overlap and now we'll go into the edit mode press a to select all and
+3:513 minutes, 51 secondsjust scale it down on x-axis a little bit then tap out to check how it works so press s then X and scale it down and
+4:004 minutesyou can see the Gap is now large so we can scale it back up a little bit and you really need to do the small adjustments
+4:084 minutes, 8 secondsand I think this works just fine so this is not a Precision method but I think for illustration like this this is more than enough
+4:164 minutes, 16 secondsand basically now to make the conveyor belt move we'll just move it on the x-axis and it will behave like this when
+4:244 minutes, 24 secondsyou press G then X it will move around that curve um depending on the modifier so um that's what we're gonna do right
+4:324 minutes, 32 secondsnow and if you want to see it better you can even add you know solidify modifier here and increase the thickness and go
+4:404 minutes, 40 secondsinside a little bit like this but you can see um this doesn't look too good so what you can do is move the solidify above
+4:494 minutes, 49 secondsthe Curve that way you will get bent you know um with the solidify modifier included and
+Chapter 4: Animating the conveyor belt
+4:564 minutes, 56 secondsnow we need to make the animation of the movement so let's set the end frame to something like um I don't know 90 should
+5:045 minutes, 4 secondsbe fine or 120 we'll see how it works and we'll need to create um first and last keyframe so that the
+5:125 minutes, 12 secondsbelt makes one round and can start over so it loops and for that we'll need to do a little bit of a math and since we
+5:195 minutes, 19 secondsdidn't use any Precision method or any Precision numbers we'll need to you know calculate that a little bit but it
+5:265 minutes, 26 secondsshouldn't be too hard so first of all let's create the first keyframe and let's press n for the side panel and here in the item menu I will set the x
+5:355 minutes, 35 secondslocation keyframe on frame one so right click and insert single keyframe so there it is and now let's move to frame
+5:425 minutes, 42 seconds120 and now we'll need to figure out how far we need to move to make the full round so the best thing to do is to
+5:505 minutes, 50 secondsdisable the curve modifier right now click this you know monitor icon right here and here we have you know the full
+5:585 minutes, 58 secondsbelt object and right here on the dimensions you can see that on the x-axis it's 10.1 meters and if you click
+6:056 minutes, 5 secondsinside you will see you know some more Precision number um so this is the line that we need to
+6:126 minutes, 12 secondstravel but not entirely because you can see the origin point is right here so we would need to subtract half of this
+6:206 minutes, 20 secondswidth right here um and I think the better method would be to move the origin point right here or rather move this whole thing like
+6:296 minutes, 29 secondsthis so it sits you know on zero and to do that we can disable the array modifier and now we can see the
+6:376 minutes, 37 secondsdimension on the x-axis of this one piece and it's like that so we need to move this half of that so let's
+6:466 minutes, 46 secondsselect this press Ctrl C to copy the number and now if we go to the edit mode Let's press a to select
+6:546 minutes, 54 secondsall and now here where it says median we can insert that number so let's click here press Ctrl V to paste it but we'll
+7:027 minutes, 2 secondsdivide it by two so slash and two and let's hit enter and this now sits perfectly on the axis so now if we tap
+7:117 minutes, 11 secondsout let's enable the array modifier once again and now we can see um the dimension is still this number but right now the
+7:197 minutes, 19 secondsorigin point is here so we can use this number so let's select it press Ctrl C now make sure you're still on the frame 120.
+7:307 minutes, 30 secondsand let's enter that here so minus because we need to go to the negative Direction press Ctrl V and hit enter and
+7:397 minutes, 39 secondsnow we'll right click and insert single keyframe so now we have this movement right here and right now if you played
+7:467 minutes, 46 secondsyou will see it accelerates and in the end it decelerates so we'll press T here in the timeline and choose linear
+7:547 minutes, 54 secondsmovement and this way it will just go in the constant pace and now if you enable curve modifier you will have a perfectly
+8:028 minutes, 2 secondslooping conveyor belt animation so this is the first step and now let's you know create a little bit of the scene
+Chapter 5: Building the scene environment
+8:108 minutes, 10 secondsum to support this so let's press shift a and we'll add a plane now let's look from the front by pressing one on an armpit now tab in press R then X and 90.
+8:208 minutes, 20 secondsconfirm we can type out press G than Z and move this up a little bit so it's here in the middle now tab in press s
+8:278 minutes, 27 secondsthen Z and scale it down and we can better position this now
+8:348 minutes, 34 secondspress s then X and scale it up here and press Ctrl B then V again to create
+8:418 minutes, 41 secondsa similar bevel like before something like this and now we can merge
+8:478 minutes, 47 secondsthis at Center again and basically press a and extrude this and add a mirror modifier so let's add
+8:578 minutes, 57 secondsthat mirror modifier and we'll need to mirror this on the y-axis and now if you enable x-ray view right here you can see
+9:049 minutes, 4 secondslet's switch to the face select you can see there's a face in there in the middle so press X and delete that and enable clipping so we have a one solid
+9:139 minutes, 13 secondsobject out of this including the modifier so here's the conveyor belt and let's create like a box that will spit
+9:229 minutes, 22 secondsout some boxes so let's put shift a and let's add a plane press G then X move it right here tap into the node make it
+9:299 minutes, 29 secondssmaller a little bit and extrude like this and to make it look a little bit nicer we can press 2 for Ed select select these two edges press Ctrl B and
+9:389 minutes, 38 secondsbevel them like this and maybe reduce the number of cuts here and now let's go back to the face select
+9:459 minutes, 45 secondsby pressing three select this face press I and inset now press 2 for Edge select select the bottom one press G and z and
+9:539 minutes, 53 secondsmove this up so it looks like this and now back to the face select select this one
+10:0010 minutesenable the X-ray again and extrude inside now to make sure the normals are correct let's press a and shift n to
+10:0810 minutes, 8 secondsrecalculate then so this is the base for our scene now of course you can create a lot of like supporting structure like likes for the
+10:1510 minutes, 15 secondsconveyor belt and stuff like that I don't want to bother with that right now I just want to move you and guide you through this animation to get some basic
+10:2310 minutes, 23 secondsworking result and then you can polish your scene on your own you have all the other tutorials um you can check out in my playlist you will see the link in the
+10:3210 minutes, 32 secondsdescription there are a lot of a lot of tutorials that will help you you know with modeling and with lighting and stuff like that so this is purely
+10:3910 minutes, 39 secondsfocused on this animation and the modeling so let's now switch the X-ray off so let's now press shift a and let's
+Chapter 6: Animating the boxes
+10:4610 minutes, 46 secondscreate a cube now tap into the edit mode press G then Z and one and again this will be to place the origin at the
+10:5410 minutes, 54 secondsbottom now we can tap out and make it smaller like this and move it up so it sits on the conveyor belt we can look from the front by pressing one on a
+11:0211 minutes, 2 secondsnumpad and place it like this make it larger and will basically roll this box out out
+11:1211 minutes, 12 secondsof this hole right here it will go on the conveyor belt and fall down into some kind of hole so press G then X move it right here and let's create the rest
+11:2111 minutes, 21 secondsof the scene so let's press shift a and we'll add a plane now tap into the edit mode and scale it up
+11:2811 minutes, 28 secondslike this and let's look from the camera if it's enough and I think this looks quite okay we can press R then X twice
+11:3611 minutes, 36 secondsto tilt the camera down a little bit and move it higher like this and maybe on the local x-axis
+11:4511 minutes, 45 secondsand let's bring it out a little bit okay something like this and now let's
+11:5311 minutes, 53 secondspress shift a and we'll add another Cube press G then X and move it right here let's tap in and make it smaller on the
+12:0112 minutes, 1 secondx-axis and press G than Z and move this down and to make it look a little bit nicer we can go for it select press Ctrl alt
+12:1012 minutes, 10 secondsand click this Edge on the side to select all of these around and press Ctrl B to Bevel and now we can hold shift select the
+12:1812 minutes, 18 secondsbackground and for what I'm about to do you'll need to go edit preferences and have the Bluetooth add-on active so search for bull
+12:2812 minutes, 28 secondsand just check the box close the preferences and now if you hold Ctrl and hit minus on a numpad you will create
+12:3612 minutes, 36 secondsthe whole but for this to work we'll need a solid object so tapping to the edit mode for the background and press e to extrude this down to create something
+12:4512 minutes, 45 secondslike this you know maybe you can go even lower and again to make sure that the Boolean Works press a press shift n to
+12:5412 minutes, 54 secondsrecalculate normals and do the same here if you have trouble so the final should look like this and
+13:0113 minutes, 1 secondthe Box should go and fall into this and the benefit of the Boolean is that now you can grab this and move it around you
+13:0813 minutes, 8 secondsknow so we can calibrate it for our you know conveyor belt needs something like this and now let's go to
+13:1713 minutes, 17 secondsthe output settings and switch frame rate to something like 30 and we have our animation ready so now
+13:2413 minutes, 24 secondsthe Box will be hurled out here so let's go to the frame one and let's insert single keyframe on the x-axis and let's
+13:3113 minutes, 31 secondsmove something like frame 15 press G then X move it here and right click and insert single
+13:3913 minutes, 39 secondskeyframe and now we're just blocking out the animation don't worry about the timings so now the Box comes out and we'll need to make sure that it goes all
+13:4713 minutes, 47 secondsthe way here and falls down so let's move to something like frame 60 and we'll need to modify this based on the proportions of your conveyor belt so
+13:5513 minutes, 55 secondsthis will be different for me it will be different for you a little bit but I will show you how you can you know um
+14:0214 minutes, 2 secondshow you can approximately match the speed of the conveyor belt so let's go to the frame 60 press G then X and we
+14:1014 minutes, 10 secondsknow we need to go you know somewhere here and now this will start to fall of course so let's move the origin point
+14:1714 minutes, 17 secondsright there on the edge it should look like this and let's right click and insert single
+14:2514 minutes, 25 secondskeyframe here so now it goes like that but we need this one keyframe to be linear so press
+14:3214 minutes, 32 secondsT and switch it to linear so now it moves with the constant speed but you can see the conveyor belt is a little bit faster if you go like this you can
+14:4014 minutes, 40 secondssee this Edge you know getting away from the box but it's close enough so we just need to
+14:4714 minutes, 47 secondsmove this you know like five frames and I think it's almost done
+14:5614 minutes, 56 secondsyeah something like this is fine so as you can see I end up on frame 54.
+15:0115 minutes, 1 secondagain this will be different for you maybe so just create that keyframe set this to linear and then move this closer
+15:0815 minutes, 8 secondsor further away depending on how it sits on the conveyor belt and now it will fall down and this will be pretty quick
+15:1515 minutes, 15 secondsso something like frame 70 will need to be right here so let's look from the
+15:2215 minutes, 22 secondsside and first of all we'll move it on the x-axis so press G then X move it somewhere here and right click and insert single
+15:3015 minutes, 30 secondskeyframe and then let's enable x-ray View and now let's go back to the frame before and we'll right click and insert
+15:3815 minutes, 38 secondssingle keyframe for the z-axis because we didn't create any so far and now on the frame 70 we'll press G and Z move it down
+15:4615 minutes, 46 secondslike this and right click and insert single keyframe so now it does this movement but it's not optimal of course
+15:5415 minutes, 54 secondsbut we'll modify that with curves but so far I'm basically interested to see the speed the timing of the keyframes and
+16:0216 minutes, 2 secondsthis is quite okay I guess and one last thing I want to do is rotation so let's go to the frame 54 again or whatever
+Chapter 7: Refining animation curves
+16:1116 minutes, 11 secondsframe you have and in the rotation panel let's right click and insert single keyframe for the wire rotation and right
+16:1716 minutes, 17 secondshere will rotate it like this so at least like 180 you can basically
+16:2416 minutes, 24 secondsinsert 180 exactly and right click and insert single keyframe so the Box will do thing like this
+16:3216 minutes, 32 secondsand now it's all about timings so let's move this let's expand the timeline and now
+16:3916 minutes, 39 secondshovering over the timeline I will press Ctrl tab to go to the graph editor and expand this and we have these three tracks and that's why I create single
+16:4816 minutes, 48 secondskeyframes so I don't have all of the other tracks right here and first of all we'll need to adjust the movement on the x-axis
+16:5516 minutes, 55 secondsand but I think the more troubling is the z-axis movement because right now it goes down too soon so let's disable
+17:0317 minutes, 3 secondsthese two and let's leave the Z location here and right here you can press a and period on a numpad to focus on your
+17:1117 minutes, 11 secondsanimation right here and right here the fall needs to be less Southern so we can select this handle and you know drag it
+17:2017 minutes, 20 secondsup a little bit and right here you can see it's a little bit better and we don't even need to go so far
+17:3317 minutes, 33 secondsokay I think this looks just fine let me see yeah that's quite okay okay and I think
+17:4217 minutes, 42 secondsthat's everything we need to do of course you could go to the beginning of the animation for the X location Channel
+17:4917 minutes, 49 secondsand try to play with this part of the animation where it kind of goes on the Belt
+17:5617 minutes, 56 secondsand you can decide whether it should accelerate here or you know if you want like a more certain approach
+18:0418 minutes, 4 secondsum yeah I think the beginning was just fine like this that it kind of accelerates from it so I will leave it like that so that's for
+18:1318 minutes, 13 secondsthe animation and now the last part I want to do let's disable the X-ray is to basically duplicate
+Chapter 8: Duplicating and final polish
+18:2118 minutes, 21 secondsum these boxes so there are multiple of them and the easiest way to do that is basically just to use all d
+18:2918 minutes, 29 secondsto duplicate the box right click to release in place and now you can separate the animation because now both of these cubes have same animation as
+18:3818 minutes, 38 secondsyou can see and we want to have the object of the same data but we want to separate the animation so let's just go
+18:4418 minutes, 44 secondsobject let's go relations make single user and object animation and if you right click here you can add to Quick
+18:5218 minutes, 52 secondsfavorites so then if you press Q you will have the object animation item right here in the quick menu like I have
+18:5818 minutes, 58 secondsso if you now click it and confirm you will have separate animation data from that object and you can just press a
+19:0619 minutes, 6 secondshere in the timeline press G then X and move it away like this so you can see it moves away so now these two cubes
+19:1519 minutes, 15 secondswill be shifted in the timeline and we can move it even further away
+19:2219 minutes, 22 secondsand now I will need two more and that's for the beginning and the ending of the animation so it can Loop so let's press
+19:3019 minutes, 30 secondsalt D again and again I'll press q and separated object animation
+19:3619 minutes, 36 secondsand now let me press Ctrl tab here so I can better see the keyframes here and press G then X and move the keyframes
+19:4419 minutes, 44 secondsall the way to the end and now I'll press G then X and move them like minus 40 frames here and now let's press alt D
+19:5119 minutes, 51 secondsagain to duplicate this box and again press q and separate the object animation and I will press G then
+19:5919 minutes, 59 secondsX move it to the beginning of the timeline to the frame one and again press G then X and minus 4D
+20:0620 minutes, 6 secondsso now it should Loop perfectly
+20:2020 minutes, 20 secondsokay I think this looks just fine and now basically you can just go ahead and make it look a little bit nicer so you can select the cube and since there are
+20:2820 minutes, 28 secondslinked objects you can just select these edges around bevel them you know change the shape and they will all look the same
+20:3720 minutes, 37 secondsum but their animation will be shifted since we separated the animation data and now you can just select the belt and add for example a bevel modifier
+20:4520 minutes, 45 secondsincrease the segments reduce the amount to something like this and enable hard and normals
+20:5320 minutes, 53 secondsright click and shade Auto smooth and increase to 180 degrees so you have a nice smooth object right here and you
+21:0121 minutes, 1 secondcan do the same for these so select other objects with the belt as last click here and
+21:0721 minutes, 7 secondstransfer to select it and now we can right click and shade Auto smooth and of course to make it work for the Boolean
+21:1421 minutes, 14 secondsthe Boolean object needs to be smooth as well so now you have a nice smooth animation and of course you need to
+21:2221 minutes, 22 secondsmanually add the bevels to the duplicated objects as well so select those and copy the bevel there as well
+21:3021 minutes, 30 secondsand basically that's all we need to do here let's look from the camera
+21:3721 minutes, 37 secondsand play back the animation so now I will just go ahead and you know
+21:4421 minutes, 44 secondsfinish this to a little scene um I will time lapse this process so the video doesn't take too long and you can
+21:5221 minutes, 52 secondswatch and try to make something similar or as I said before you know you can go ahead and watch some tutorials to get some you know lighting tips and material
+22:0022 minutestips so I'll do that right now and I'll see you on the other side
+Chapter 9: Texturing and lighting
+22:2222 minutes, 22 secondsboy
+22:5722 minutes, 57 seconds[Music]
+23:1223 minutes, 12 secondsforeign
+23:5323 minutes, 53 secondsforeign
+24:3324 minutes, 33 secondsso I finished the scene right here um you know added some simple materials some simple lighting to make it look you know um like a toy you know a little bit
+24:4224 minutes, 42 secondsfunky colorful animation and right now um the one last thing I want to do right here is to activate the motion blur here
+Chapter 10: Rendering and closing
+24:5124 minutes, 51 secondsin the render settings and um in the camera settings let's select the camera I will add some depth of
+24:5824 minutes, 58 secondsfield and select the belt as the focus object and reduce this to something like 0.7 because it's a little bit out of
+25:0625 minutes, 6 secondsproportions maybe not so much maybe just like one and now you can see some of these things are blurry and I will add a mission
+25:1425 minutes, 14 secondsright here to make this a little bit more interesting and now only thing left is to go to the output settings choose
+25:2125 minutes, 21 secondsyour folder switch to ffmpeg video and in the encoding you know switch to MP4 and now basically just go ahead hit
+25:3025 minutes, 30 secondsrender render animation without your frames and you will have your animation ready so that's it for today's tutorial
+25:3725 minutes, 37 secondsand thank you for the suggestion um I really enjoyed this idea and if you have any more suggestions please leave
+25:4525 minutes, 45 secondsthem in the comments and if you finish this animation and you want your feedback on it or you just want to flex it out be sure to join our Discord you
+25:5425 minutes, 54 secondswill see the link in the description and again if you are new around here please hit that subscribe thank you all for watching and have a wonderful day
+26:0426 minutes, 4 seconds
+26:0526 minutes, 5 seconds[Music]
+

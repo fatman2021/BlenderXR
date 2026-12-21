@@ -1,0 +1,207 @@
+In this video
+
+
+Chapters
+
+Transcript
+Search transcript
+Search transcript
+
+Chapter 1: Intro
+0:000 secondstoday we'll continue our cyborg journey from the robotic arms tutorial but some of you might have noticed something in part one if we zoom in on these joints we made
+0:099 secondsyou can see that we have some sharp edges that won't really catch any highlight but the thing is these edges are only a few button clicks away from looking much
+0:1717 secondsbetter when rendered so in this tutorial we're going to prepare this geometry for some easy lighting and rendering in eevee and we'll see if we can make these robotic
+0:2626 secondsarms come to life by the way if your claw ended up looking weird in part one try ctrl a and apply
+0:3535 secondsall transforms that should help so the first thing we're going to do is we're going to clean up this scene so let's rename this collection to robot arm and
+Chapter 2: Fixing the mesh of the joints
+0:4343 secondslet's select the human and its bones and press m to move it to a new collection and let's call this human so now if you
+0:5050 secondspress 1 you will see the robotic arm collection and if you press 2 you will see the human collection perfect now let's go to the robotic arm collection
+0:5959 secondsand let's actually delete all the arms and all their elements except for this one arm it might be a
+1:061 minute, 6 secondslittle bit tricky to select all of them and it's just going to x and delete oh missed one i missed another so let's clear the rotation on this claw by going
+1:151 minute, 15 secondsobject clear rotation hold down shift and press two so now you can see both these collections so the reason why we deleted all these other arms is because
+1:231 minute, 23 secondswe're going to add some rotation and location data to this arm and we also deleted them because we are going to take a look at some of these joints and
+1:311 minute, 31 secondsthat would be really difficult to do if we had all these arms with different armature so let's start off by selecting one of these joints and you can use the
+1:381 minute, 38 secondsnumpad comma or dot whatever it is is this one and it's going to just automatically zoom into whatever you have selected which is a really nice way
+1:461 minute, 46 secondsto just focus on anything in your scene so select one of the joints and you can press shift h which will hide everything
+1:531 minute, 53 secondselse so numpad dot plus shift h is such a nice combo to just really focus on something in your scene okay so here is one of the joints and we're going to try
+2:012 minutes, 1 secondand extract some geometry just from this basic shape so what we're about to do is going to be a non-destructive process we're going to add details that doesn't
+2:092 minutes, 9 secondsaffect the base mesh so to do this we're going to use some modifiers so go to modifier properties and add modifier
+2:172 minutes, 17 secondsbevel and this modifier just adds a little bit of geometry to the sharp edges of our model this extra geometry
+2:252 minutes, 25 secondsis going to just catch a little bit of highlight it's a really nice way to just add some extra depth to your geometry now there's one more problem we have to
+2:322 minutes, 32 secondssolve and you can see it's all these lines and that's because the shading is set to flat so you can right click and set the shading to smooth but now the
+2:412 minutes, 41 secondsshading is a little bit weird we can't really see the edges so clearly anymore so let's collapse the armature modifier and let's add another modifier called
+2:502 minutes, 50 secondsedge split and as you can see this creates a much smoother looking surface on our mesh and it plays really well together with the bevel modifier so
+2:582 minutes, 58 secondslet's reveal the rest of the scene again let's press alt h and now you can see that this is the only object that has been gone through this treatment so now
+3:053 minutes, 5 secondswe want to copy the bevel and the edge split modifiers to all the other joints so we'll start off by hiding the human collection so let's press one and now if
+3:133 minutes, 13 secondsyou press a everything will be selected hold down shift and select the claw and then select it one more time so now the claw
+3:213 minutes, 21 secondsis deselected but all these other meshes are selected and now locate the original joint that we applied this to hold down
+3:283 minutes, 28 secondsshift so this one is highlighted the last if you go to wireframe mode it's really easy to see which one is highlighted and then let's go ctrl l to
+3:363 minutes, 36 secondsopen the link transfer data menu and let's say copy modifiers so now you can see that all these objects have the same modifiers as the first one but they
+3:453 minutes, 45 secondsstill have the shading set to flat so to fix this let's right click and set the shading to smooth so now these joints in a robot arm is
+3:543 minutes, 54 secondsgoing to catch much more highlights from our lighting and you'll notice if you start adding glass or glossy shaders to this geometry that is going to look a
+4:024 minutes, 2 secondslot better than if you haven't used the bevel and edge split modifier but there's a problem if i'm pressing play now our animation is suddenly only
+4:094 minutes, 9 secondsplaying at 18 frames per second and it used to be 30. so by having the bevel and the edge split modifier enable in our scene we are losing some performance
+4:184 minutes, 18 secondsand i think that is incredibly important to keep the performance as high as possible when you're working with the animations so what we want is that these
+4:264 minutes, 26 secondschanges are only visible in the final render but they don't have to be visible when we're working with the animation so the button we're looking for
+4:344 minutes, 34 secondsis this one this little tv icon let's zoom in on this one and let's see if we disable this now you can see that the bevel is
+4:424 minutes, 42 secondsdisabled and now the edge split is disabled so to disable this on all of them press a to select all and you can hold down alt
+4:514 minutes, 51 secondsand if you click the same button bevel and then edge split now it's going to look a little bit weird but if you press play we have
+4:584 minutes, 58 secondsexactly 30 frames per second and this thing that we just did is especially noticeable once we get our three other arms in place because then
+5:075 minutes, 7 secondsit would definitely lag a lot more so it's okay that this looks a little bit weird right now because now this is only disabled in the viewport and it's going to look much better in the final render
+5:155 minutes, 15 secondsso to make this arm look more alive we're going to add some location and rotation to it so let's go to object animation insert keyframe and the hotkey
+Chapter 3: Adding procedural noise
+5:245 minutes, 24 secondsfor this is i so this brings up the insert keyframe menu and here we can see that your location rotation scale and we're going to choose location and
+5:315 minutes, 31 secondsrotation and you can see this little line under the o here that means that the hotkey for this is o so if you want to be really fast you can go i o
+5:405 minutes, 40 secondsand this inserts a keyframe on the location and the rotation so to see these keyframes let's right click on this line
+5:485 minutes, 48 secondsand let's go vertical split and in this icon in the top left corner we can set the editor type to graph editor so here you can see all the
+5:565 minutes, 56 secondskeyframes as these colorful lines and you can open up this little menu and you can see that we have rotation and location so this is a regular timeline
+6:036 minutes, 3 secondsso here we're at frame 0 and here we're at frame 100 you can press g to move these keyframes up and down and that will change the value of them so a
+6:116 minutes, 11 secondsreally nice trick to making something come to life in blender is to give it procedural random motion and we're going to do this by using modifiers for these
+6:196 minutes, 19 secondskeyframes that we just made so let's select the x location keyframe and let's open up this menu which is this little arrow or you can press n and let's click
+6:286 minutes, 28 secondsmodifiers so now we can add modifiers to this keyframe and the modifier we're going to use is called noise
+6:366 minutes, 36 secondsso what just happened is that we just generated a lot of noise and you can actually see it right here this values just goes up and down really fast
+6:446 minutes, 44 secondsand you can increase the scale of this noise and you can lower the strength
+6:536 minutes, 53 secondsso now when you press play you have this random movement and just moves back and forth so i think this is moving a little bit too fast so we can increase the
+7:007 minutesscale let's do like 120 or something now this looks a little bit more dreamy
+7:077 minutes, 7 secondsyou know what we can still see the movement of the human right here so let's go ahead and just press 2 to go to
+7:157 minutes, 15 secondsthe human collection and if you click this little icon here this little check mark this toggles the channel mute so you can mute all the keyframes of the
+7:227 minutes, 22 secondsmotion capture so now when we go back to collection number one we can see that this one is standing completely still so now we're sort of isolating the motion of this
+7:307 minutes, 30 secondsrobotic arm instead which makes it a little bit easier to work with okay so that's the x location of this empty object so to copy this motion from the x
+Chapter 4: Tweaking the procedural noise
+7:387 minutes, 38 secondslocation to for example the y location it's this little icon copy f modifiers and let's go to y location
+7:467 minutes, 46 secondsand let's paste so now when you press play you can see that it goes back and forth but it goes back and forth diagonally
+7:547 minutes, 54 secondsand the reason why this is happening is because these have the same face you can see these look exactly the same so what we can do to fix this is select the y
+8:018 minutes, 1 secondlocation and you can change the face so you can just click and drag this 400 is probably enough and now you have a
+8:098 minutes, 9 secondsmuch more random movement that goes randomly on both the x-axis and the y-axis so now let's go to the z-location paste it there
+8:178 minutes, 17 secondsand let's just give this a random face now let's press play but now the problem is the face that we ended up having by just clicking and
+8:258 minutes, 25 secondsdragging is actually exactly the same so now our human mind can sort of recognize that hey this doesn't look really random
+8:328 minutes, 32 secondsit looks like it's going back and forth like this so we need to make sure that every time we change the face it's a value that is nowhere else on these
+8:408 minutes, 40 secondslocations and this also applies once we're going to start copying these to a rotation so what i like to do is just click on the face and then just give it
+8:488 minutes, 48 secondsa long random number so you're sure that you're not making something that looks similar because i feel like our brain is really good at just telling when some
+8:568 minutes, 56 secondsmovement is not completely random so this is at least an attempt to make it so so now let's go to rotation and let's press paste we also need to change the
+9:049 minutes, 4 secondsface here and i think the rotation is a little bit too weak so let's set it to 0.5 and actually let's go back to the
+9:119 minutes, 11 secondslocation and lower the strengths a little bit i think it's a little bit too much it looks like it's almost underwater if it's too much like seaweed just going back and forth you know
+9:219 minutes, 21 secondsnow let's go y rotation let's paste random face zero rotation paste random face
+9:309 minutes, 30 secondswe can actually make this strength a little bit higher i think let's do 0.8 on the rotation yeah i think this looks a little bit
+9:379 minutes, 37 secondsalive now don't you think it's like it almost has a little bit of a brain or it's like idle
+9:449 minutes, 44 secondsin the same way as our mocap is idle i don't know but i like it so let's do the same thing to the claw but we can't just add
+9:529 minutes, 52 secondsrotation value to this object because this is rigged so we're going to have to go to the post mode and now let's click this first bone you
+10:0010 minutescan see that you can rotate this on the x-axis for example and then this one as well remember to press x twice so it's the
+10:0710 minutes, 7 secondslocal x-axis and let me show you something that's going to make this animation much easier if you press n you can get up this menu and you can see that it's basically
+10:1610 minutes, 16 secondsthese values that we are going to be animating and the reason why this has four values instead of just three is because this is set to quaternion and i
+10:2410 minutes, 24 secondsfind this extremely difficult to work with i'm not sure if it's what you're supposed to work with but i feel like it's a lot easier if you set this to xyz
+10:3210 minutes, 32 secondseuler instead so now you can only animate this one instead which makes this a lot more easy so let's do this for this phone as well xyz euler so now
+10:4110 minutes, 41 secondslet's go to the beginning of the animation let's select one of the bone and let's right click on this and let's go insert single keyframe and let's do
+10:4810 minutes, 48 secondsthe same for this bone right click insert single keyframe so now let's hold down shift and select both of them you can open these little menus and here you
+10:5710 minutes, 57 secondscan see x euler rotation for the bone one and for the bone zero i haven't named these bones which i probably should but you
+11:0411 minutes, 4 secondsyou can see what it is so now you can see that if we take this keyframe and move it up and down we can move this bone and we can move
+11:1211 minutes, 12 secondsthe other bone so we can move both these bones and we have full control of the claw so let's actually add a little bit of just idle animation to this claws as
+11:2011 minutes, 20 secondswell so let's paste this and let's give it a round of face go to the other keyframe paste it and
+11:2911 minutes, 29 secondsget a random face and maybe this can actually be a little bit faster so let's lower the scale
+11:3811 minutes, 38 secondsyeah so here you can see it goes through so these are clipping so we have to make sure that the strength is so low that that doesn't happen
+11:4711 minutes, 47 secondswe can also open them up a little bit more so it's like this you can press g to move these up so you know that it's not
+11:5611 minutes, 56 secondsthey're not going to close completely okay so that's good so now that we have made our claw animated let's duplicate the claw so we
+Chapter 5: Duplicating the robotic arm
+12:0312 minutes, 3 secondshave four claws again and this is going to be a little bit different than the last time we did this in part one so bear with me here so let's press a to
+12:1112 minutes, 11 secondsselect everything and then press shift two and make sure the human is not selected and we're going to view this from the back this time this duplication
+12:1912 minutes, 19 secondsprocess is going to be a little bit difficult because we have keyframe animation data here so everything that is duplicated is
+12:2712 minutes, 27 secondsgoing to want to go back to this area if we start playing the animation so after you've duplicated this it's very important that you don't
+12:3512 minutes, 35 secondstouch the timeline because that's going to mess everything up so once again let's focus on the placement of the claw and let's press shift d
+12:4212 minutes, 42 secondsduplicate it over here and let's take another one down here and here and now you can move the armature just
+12:5112 minutes, 51 secondslike we did like this we just have to do it roughly we can fix it after
+12:5812 minutes, 58 secondsnow it's very important that you don't touch the timeline because you have to select these three
+13:0613 minutes, 6 secondsthey really want to be here because they have all their keyframe data at this location so to prevent these from just jumping right over there you have to
+13:1213 minutes, 12 secondsinsert another keyframe so i and then let's press location so now when you press play you have four robotic arms that is
+13:2113 minutes, 21 secondssynchronized in an idle motion so i don't think it looks really realistic that all these arms are synced up i mean
+Chapter 6: Desynchronizing the noise
+13:2813 minutes, 28 secondsthey're robot arms so it's probably possible with the technology and this guy have so what i want to do next is i want to change the face of these three
+13:3713 minutes, 37 secondsrobot arms and these three claws and unfortunately i don't know of any way to do this really easily what i just end up
+13:4313 minutes, 43 secondsdoing is hold down shift and then select all of these and now you can see this big list of all
+13:5213 minutes, 52 secondsthese keyframes which are basically the number of times we're going to have to just write a random face so to give all
+13:5913 minutes, 59 secondsof these their own unique animation what we're going to have to do is to select this first one which is the x euler rotation for one of these claws and
+14:0814 minutes, 8 secondslet's just click the face and just type a random number and then the next one type a random number and then for all these
+14:1614 minutes, 16 secondsyou just have to type a lot of random numbers and you're just going to hope that they don't line up with any of the others and most likely they won't and
+14:2414 minutes, 24 secondsthis will take probably 20 seconds perfect now we can press play
+14:3514 minutes, 35 secondsso that's a little bit cool i think they're a little bit more alive and what's really really cool about this you have a keyframe for all of these on the
+14:4314 minutes, 43 secondsfirst frame so what's really cool is you can move for example frame 50 and you can just move this around and animate it maybe this one
+14:5114 minutes, 51 secondsand let's take both of them and then let's press insert location and rotation so now when you press play this
+14:5814 minutes, 58 secondsanimation is going to go on top of the animated noise which is so cool because that means that the noise is not getting in the way for like what we want these
+15:0515 minutes, 5 secondsclaws to do it's just like an an extra layer of life that is on top of this this way of adding modifiers to the keyframes in blender it's just it's such
+15:1415 minutes, 14 secondsa powerful way to animate so now let's have a look at what this looks like with the motion capture let's select the human armature and let's enable the motion again and now you can right click
+Chapter 7: Replacing the motion capture
+15:2315 minutes, 23 secondson this line and select join areas and click on the one you want to remove now you can press play let's turn off the overlay which is alt shift z i actually
+15:3215 minutes, 32 secondsthink that this motion capture is too animated i think there's too much happening in this sequence so let's see
+15:3815 minutes, 38 secondshow incredibly easy it is to just change the motion capture it's very very easy to just swap this entire animation sequence and just parent these armatures
+15:4815 minutes, 48 secondsagain to the new model so let's do that let's just go to our second collection select everything that's related to this human and press x and delete and now if
+15:5715 minutes, 57 secondsyou go back to the first collection you can see that our arms are just standing completely still and these guys have nothing to be parented to so
+16:0516 minutes, 5 secondslet's go back to mixamo let's find one that is more subtle and this is the one that we have the breathing idol where it goes quite much back and forth so if we
+16:1316 minutes, 13 secondswere to be zoomed out like this in a video game or something i think this would be an appropriate amount of animation but if we're up close i think it's a bit too much
+16:2116 minutes, 21 secondsyeah i think this one is much better this one just called idle number five it's quite subtle actually
+16:3016 minutes, 30 secondsbut i think it could work so let's go ahead and download this one let's just click download and now let's go back to blender and let's go to the human collection let's
+16:3816 minutes, 38 secondsgo file import fbx and let's find this new one called idle
+16:4516 minutes, 45 secondsimport now you can press shift 1 to reveal this one again this is perfect because now the size is correct as well let's rotate this on the z-axis by a value of 180.
+16:5716 minutes, 57 secondsso all that remains now is to do this super easy parenting of the bone so just press ctrl tab to go to post mode and select the bone you want to parent these to
+17:0517 minutes, 5 secondsctrl tab to go back select all of these four armature let's hold down shift and select the human control p
+17:1417 minutes, 14 secondsparent to bone so now we can press play and we can see that we have a much more subtle motion capture
+17:2117 minutes, 21 secondsand what's really cool is that it just works it's really easy to just swap out the motion capture and this didn't have to be this model even you could have
+17:3017 minutes, 30 secondsused any of these other characters on this website or you could photo scan yourself and do something crazy i think this workflow is really powerful
+17:3717 minutes, 37 secondsactually fix this little glitch here there we go okay so now i'm just going to make this just go back to this
+17:4617 minutes, 46 secondsanimated like this and like this i o okay so now it's yeah it's a little bit
+17:5417 minutes, 54 secondsweird animation but you can see that it works okay so let's run this out as a video file so to do this i'm going to create a camera so let's go shift a
+Chapter 8: Rendering and lighting in Eevee
+18:0118 minutes, 1 secondcamera and now this camera is placed right there let's just find the angle we want to have here is good and then let's go view
+18:0918 minutes, 9 secondsalign view align active camera to view and this will teleport the camera to just our original point of view so now if the camera is selected you can see it
+18:1718 minutes, 17 secondshighlights like this you can press g and maybe y to move it on the y axis or z or x or so let's just do a little bit of
+18:2518 minutes, 25 secondsframing here let's actually move it a little bit back perfect since we're not going to be animating these bones anymore right now
+18:3318 minutes, 33 secondsif you want to you can go to the overlay and you can turn off the bones and this just cleans up the viewport a little bit so to view this from the camera again
+18:4118 minutes, 41 secondsyou can go view cameras active camera which is numpad 0. so numpad 0 is really nice to just go back and forth okay so
+18:4918 minutes, 49 secondslet's create a ground let's go shift a let's create a plane i'm going to scale this up and now let's go to the render
+18:5718 minutes, 57 secondsproperties make sure you're in the ev render engine now in the top right corner you can set the viewport shading to render if you like you can turn off
+19:0619 minutes, 6 secondsthe overlay and you can see that this is a rendered image so let's go ahead and enable ambient occlusion and let's turn on bloom and let's turn on screen space
+19:1419 minutes, 14 secondsreflections so to create the light let's go shift a light and let's do a spotlight and we're going to move this on the z-axis place
+19:2319 minutes, 23 secondsit above like this you can right-click to increase the power perfect and what's really cool is that since we have the bloom enabled you can
+19:3019 minutes, 30 secondsactually increase the power so much that you get bloom from the diffuse and that is really cool i think that's actually quite realistic let's view it from the
+19:3919 minutes, 39 secondscamera let's turn off the overlay and i'm actually going to turn off this widget as well so here's a really nice way to just frame the camera you can press r and
+19:4719 minutes, 47 secondsit's really sensitive and you can hold down shift and it's just nice way to just move the camera on sort of like a 2d plane it's basically just a pan and tilt so let's select the light again and
+19:5519 minutes, 55 secondsyou can right click adjust the spot size you can change the light blend and you can select the light radius if you're on
+20:0320 minutes, 3 secondsa laptop or on a slower computer i recommend that you just set the light radius to zero so you have a harder lighting and this is going to make it run a little bit faster because you can
+20:1120 minutes, 11 secondslower the samples a lot and it's not that noticeable let's keep the light radius there i think a little bit of a soft light and
+20:1920 minutes, 19 secondslet's render a still image so let's go render render image okay so two things i want a darker
+20:2620 minutes, 26 secondsbackground and i want this transition here to be completely smooth so first of all let's make the background darker by going to the world
+20:3420 minutes, 34 secondsproperties and let's lower the strength it's so cool to be an eevee and just see these changes happening in real time and you know i'm a cycles boy but just
+20:4320 minutes, 43 secondschanging things in ev in real time is so cool so let's make it a little bit dramatic okay now so to make this seamless transition from the background
+20:5020 minutes, 50 secondsto the world all you have to do is to make a ground plane that is perfectly white and diffuse so select the plane let's go to material properties and
+20:5820 minutes, 58 secondslet's click new material and let's call this ground plane under surface click this principle bsdf menu and let's set
+21:0521 minutes, 5 secondsthis to diffuse and now if we turn off the overlay here we can zoom in and we can see that if we set the color click
+21:1321 minutes, 13 secondsthe color and if you set this to completely white the border just disappears and this is a really cool way to just make this
+21:2121 minutes, 21 secondsinfinite background especially when you just have a spotlight like this now what's really cool is that these still look really soft and really weird but
+21:2921 minutes, 29 secondslet's do a render let's go render render image so now we can zoom in on these arms and you can see this beautiful highlight
+21:3721 minutes, 37 secondsthat shows up because we did the bevel and the edge split see here this just adds a lot of our brain's understanding of this geometry and i think it's a
+21:4521 minutes, 45 secondsreally efficient way to just add details to your scene okay so here's a still image and if you like you can save this by going image save and select the
+21:5321 minutes, 53 secondsformat here but this is an animation so let's render this as a video file i actually want to move the light up a little bit perfect so we get this quite
+22:0022 minutesdramatic thing on his chest i think that's really cool oh by the way if you want more precise shadows you can select the light and you can go to object data
+22:0822 minutes, 8 secondsproperties and under shadow you can enable contact shadows and this will just fix some of the stuff that is happening in here you can see here's not
+22:1622 minutes, 16 secondsthe proper context shadows and i mean if you want real shadows you go to cycles but evie is actually super nice for just communicating the animation that we're
+22:2422 minutes, 24 secondsdoing in this preview so to render this as a video let's go to output properties and here we can see our resolution so let's actually lower this to 50 so it's
+22:3322 minutes, 33 secondsgoing to render much faster let's go down to the output here and let's click this folder icon let's go to our desktop
+22:4022 minutes, 40 secondsfor example let's call this robotic arms version one and let's click accept okay so the file format i highly recommend that if you're going to edit this
+22:4822 minutes, 48 secondsfurther in davinci resolve and stuff like that i have a whole video on why you should render this in exr but right now we'll just do a simple preview flipbook so let's set it to ffmpeg video
+22:5822 minutes, 58 secondsso now everything is good to go this will create a matroska file which is dot mkv and if that's weird to you you can set it to mpg4 or quicktime or whatever
+23:0623 minutes, 6 secondsyou want but i think this is good so let's go render render animation so this is rendering incredibly fast
+23:1323 minutes, 13 secondsthat's good okay so the render is finished let's have a look i'm actually surprised by how good the shadow looks
+23:2023 minutes, 20 secondsit looks alive and remember we didn't spend any time actually animating these arms we just did the procedural stuff so if you were to spend like an hour
+23:2923 minutes, 29 secondsanimating this scene after we did all the procedural noise animations i think you would be impressed to see how incredibly far you would get and this
+23:3623 minutes, 36 secondsentire workflow is going to cost you zero dollars because blender is free and open source and the motion capture from example is also free and this tutorial
+23:4423 minutes, 44 secondsis free so make sure you create something that you really care about
+Chapter 9: Cinematic shots
+23:4823 minutes, 48 seconds[Applause]
+23:5523 minutes, 55 secondsso
+24:0024 minutes[Applause]
+24:0524 minutes, 5 seconds[Music]
+24:2624 minutes, 26 secondsi hope you enjoyed this workflow and that you will create something interesting with this remember you can change anything about this rig you don't have to have this shape you don't have
+Chapter 10: Thanks for watching!
+24:3524 minutes, 35 secondsto use a human it doesn't even have to be claws it can be completely different with each of these tutorials i also create some project files that i share
+24:4224 minutes, 42 secondson patreon so please feel free to check that out it's a really great way to support the channel it honestly helps a lot and keeps me going
+24:5024 minutes, 50 secondsthanks for watching
+25:0525 minutes, 5 secondsyou
+

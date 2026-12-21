@@ -1,0 +1,314 @@
+In this video
+
+
+Chapters
+
+Transcript
+Search transcript
+Search transcript
+
+Chapter 1: Introduction to redstone
+0:000 secondsToday we're going to be learning computational redstone from someone who knows about that sort of thing. I guess I probably should probably should introduce who you are.
+0:088 secondsThat sounds like a good idea.
+0:099 secondsI should probably ask you uh who who are you? As you can probably tell, I am not used to making these sorts of videos.
+0:1515 secondsSo, I am Matt Batwings. I am a Redstone/computer Science YouTuber.
+0:1919 secondsIn short, he's a very smart cookie. Me and Matt spoke for 5 hours. We took a look at a bunch of his previous projects. He explained some computational Redstone concepts, and I
+0:2727 secondseven had a go at some myself. He has ranked his projects from easiest through to hardest. And we're starting things off on level one with Flappy Bird.
+Chapter 2: Flappy bird machine
+0:3535 secondsIt was the first uh kind of bigish computational build I ever made.
+0:4040 secondsDo I start the game? I'm kind of nervous. Yeah, go ahead and press that button.
+0:4444 secondsI'm more nervous for my own skills at Flappy Bird. Oh, I forget I Wait, did I die?
+0:5050 secondsDid you die on the first pipe? I died on the first pipe. Right, here we go. I I feel like I can I can do well here.
+1:001 minuteYou got this.
+1:021 minute, 2 secondsOh. Oh. Asking me to showcase how your games function is never going to end.
+1:071 minute, 7 secondsWell, this is how it is supposed to look. Well, the redstone contraption itself is incredibly impressive. My skills at using it are not impressive.
+1:151 minute, 15 secondsWhat I'm kind of most impressed by here is it's not that complicate. Like, it's complicated, don't get me wrong, but like it's not that big.
+1:251 minute, 25 secondsYeah. No, the form factor is really, really nice on this one.
+1:281 minute, 28 secondsYou could feasibly have this on like a survival multiplayer server. Definitely. Yeah.
+1:331 minute, 33 secondsAfter my embarrassing defeat at a Flappy Bird, I wanted to try and redeem myself by guessing how this machine works. So, my guess is that every single time you
+1:401 minute, 40 secondshit the trip wire, it increases your signal strength by a certain amount and then obviously that gradually decays.
+1:471 minute, 47 secondsSo, then if you if you jump up a few times, it will add onto itself. That is exactly right.
+1:521 minute, 52 secondsOkay. Well, that's very literally Okay, that makes me a little bit happy.
+1:561 minute, 56 secondsAll this button does is it takes the current signal strength, adds three to it, and puts it back in.
+2:022 minutes, 2 secondsKind of glad that on level one, the first one, we we're not quite lost yet.
+2:062 minutes, 6 secondsThis would be a tricky video to record if I was immediately completely lost.
+2:092 minutes, 9 secondsNext is the pipes. Um, so I need to figure out how to generate a pipe in a clean way. This first part here with the target blocks is just another red coder.
+2:172 minutes, 17 secondsSo if you put in, I don't know, some signal strength, you can see that only one torch is on. Wherever that torch is,
+2:252 minutes, 25 secondsthis next part of the circuit just makes it so that it puts a signal strength of, I think, seven onto this tower. Very smart.
+2:322 minutes, 32 secondsAnd what that does is it cancels out a seven long gap here.
+2:372 minutes, 37 secondsThat's very smart. And that makes total sense.
+2:392 minutes, 39 secondsFrom there, the random pipes are sent across the screen using repeaters and observers.
+2:462 minutes, 46 secondsYep. Nice and easy. And what's funny is that if you notice on the very front of the screen, the bird is in the first column. Mhm.
+2:542 minutes, 54 secondsYeah. You see where I'm going with this?
+2:562 minutes, 56 secondsYou can use this edge here to do an AND gate between the bird and the last column of pipes.
+3:033 minutes, 3 secondsThat's so smart. So if the if this if the bird was in the middle of the screen or even just like two blocks further over, probably would be 10 times harder.
+3:123 minutes, 12 seconds10 times harder, right? Like it's it's way more complicated. But because it's on the edge, you have that side to be able to just compare them and be like,
+3:203 minutes, 20 seconds"Yep, cool." At this point, things were going well. I was familiar with all of these concepts. All of these were circuits that I recognized. So, let's move on to build number two. Is it Connect 4?
+Chapter 3: Connect 4 contraption
+3:293 minutes, 29 secondsYes, it is. Okay. So, it's a digital connect 4.
+3:323 minutes, 32 secondsOkay. After my embarrassing defeat of Flappy Bird, I was feeling the pressure. But after an incredibly long game, Wait. Yes. Yes. I think I won.
+3:403 minutes, 40 secondsOh, wait. Did I lose? Did I lose? No. Yes.
+3:463 minutes, 46 secondsOh my goodness. Oh wow. Okay. Good game.
+3:513 minutes, 51 secondsWell, you may have built the redstone contraption. Uh but who's the real smart one? Hey. Um it it's definitely still Matt. So, let's take a look at how this thing works.
+4:004 minutesYou only have to think about one column at a time. Probably the hardest part of um any game like this is gravity. So, it
+4:074 minutes, 7 secondsbasically uses a spiral or I guess a downward torch tower. And the first thing it does, it sets every latch from top to bottom. But obviously, as you
+4:164 minutes, 16 secondsknow, if you just only did that, then it would look like this, right? It would just set them all and it would look like that.
+4:224 minutes, 22 secondsBut then it does a second thing, which is if a latch becomes set, it resets the latch above it, right? Okay.
+4:304 minutes, 30 secondsSo, if you think about it, we set this first one and then we set the second one, it became set, so it's going to reset the
+4:384 minutes, 38 secondsone above it, right? Okay. And it kind of follows this pattern. And then by the time you get down to here, it's going to set this one. Mhm.
+4:464 minutes, 46 secondsThat that became set, which resets this. Mhm.
+4:494 minutes, 49 secondsAnd it is also going to set this one, but it didn't become set. It was already set. So it doesn't reset the one above it. Interesting.
+4:564 minutes, 56 secondsThe next question is, how do you switch between X's and O's? And also, how do you make it remember that it's X's and O's?
+5:035 minutes, 3 secondsYeah, that's that's the big question for me cuz I have zero concept for how that would go. Let's start with the orange part. So the orange part, there's two inputs to
+5:125 minutes, 12 secondsit and it's very simple. If the top is activated, it shows the O. Yep.
+5:175 minutes, 17 secondsAnd if the bottom is activated, shows the X. Perfect. And then there's a repeater lock here. So you can put a one or zero into it.
+5:255 minutes, 25 secondsAnd you can also lock it obviously. Mhm.
+5:285 minutes, 28 secondsAnd now what's interesting about this is when the repeater is unlocked, the display is cancelled. But when it's locked, it will not only display the
+5:375 minutes, 37 secondsthing, but if it's locked with a zero, it'll show an O. And if it's locked with a one, it'll show an X. Right. Okay.
+5:445 minutes, 44 secondsSo, if I turn on this power and lock it, it uh shows an X now.
+5:485 minutes, 48 secondsOkay. That is interesting. And if it's unlocked, then it doesn't matter what I put in here, it's just going to show nothing because the cell is not occupied yet.
+5:575 minutes, 57 secondsOkay. Interesting. I took the gravity SR thing in the blue.
+6:016 minutes, 1 secondYep. and I put it behind a bunch of these displays all stacked on top of each other. Y So when you drop a chip, wherever the
+6:096 minutes, 9 secondschip lands, it's going to lock that repeater. Makes sense. Okay.
+6:136 minutes, 13 secondsThen I connected all of the green inputs together, the signals that control whether it's X or O, I combined them all together into one line.
+6:226 minutes, 22 secondsSo right now they're all off. And if we press this note block, then it's going to go down and lock that
+6:296 minutes, 29 secondsbottom repeater, which locks it with a zero because again they're all connected and it's set to zero.
+6:356 minutes, 35 secondsSo if we set it to one now, y this doesn't change cuz it's still locked.
+6:406 minutes, 40 secondsBut if we drop again, Makes sense.
+6:436 minutes, 43 secondsThat makes sense. You're trying to send an X to all of these modules, but they will only display the X when they're
+6:506 minutes, 50 secondsbeing powered by the cascade thing. And then the the locking repeater is important because obviously when it changes states that is then acting as
+6:596 minutes, 59 secondsthe memory storage for what it was like what it's been historically.
+7:047 minutes, 4 secondsInteresting. So at this point I was still in the realm of understanding but barely. Let's move on to build number
+Chapter 4: Minecraft paint program
+7:117 minutes, 11 secondsthree. This seems like a big jump. I just want to throw I just want to throw that out there. Like okay in my defense I don't have many builds in between
+7:187 minutes, 18 secondsthese two. I was looking at my builds and I was like, shoot, which I do I have any in this like medium size? I really don't.
+7:267 minutes, 26 secondsI think we might have left the realm of understanding. This is a functional paint program in Minecraft. This does require a resource pack. Matt has
+7:347 minutes, 34 secondsretextured the 16 different power levels of redstone dots to be 16 different colors. Because redstone dots aren't
+7:427 minutes, 42 secondsused that often inside of redstone contraptions, it makes them perfect for retexturing and perfect for creating displays like this one. Up here is where
+7:497 minutes, 49 secondsyou can select what tool you want, uh, what thickness you want, and what color you want.
+7:547 minutes, 54 secondsMy goodness. So, the first thing that I wanted to do was fill in my canvas. Well, that's satisfying.
+8:018 minutes, 1 secondIt's so satisfying.
+8:058 minutes, 5 secondsThat might just be one of the most satisfying things. And from there, I went on to create potentially the most horrific piece of artwork ever. It was
+8:128 minutes, 12 secondsmeant to be a love heart with a smiley face on the inside. I don't know. I don't think you realize like how much
+8:208 minutes, 20 secondsyou didn't have to go as above and beyond as you have done.
+8:248 minutes, 24 secondsDo you know what I mean? Cuz it's like most people would have been pretty satisfied with like the paintbrush and
+8:318 minutes, 31 secondsone thickness and then the colors. What motivated you to just keep going?
+8:368 minutes, 36 secondsIt kind of was just like, oh, these things would be nice to have and then the list kind of grows as you work on the project.
+8:428 minutes, 42 secondsYeah. Now, obviously at this point the builds are so big it's impossible to explain the entire thing. So, I asked Matt for a few features that he could quickly explain.
+8:498 minutes, 49 secondsOkay, the thickness changer was an idea from the beginning. He had an idea for a circuit that could use different signal strengths to naturally like spread out the the signal more.
+9:009 minutesIs that almost like the Flappy Bird style pipe thing or am I completely off the mark?
+9:049 minutes, 4 secondsYes. Like maybe the fill tool. It would be interesting to know how that works.
+9:089 minutes, 8 secondsLet's say you want to change his mouth to blue.
+9:119 minutes, 11 secondsSo, it's what's called a recursive algorithm. It kind of calls on itself to continually do the same thing and spread out in a way. So, we're going to start by placing a blue here.
+9:219 minutes, 21 secondsThat's a given no matter what the color is.
+9:249 minutes, 24 secondsBut then it gets the current color in mind and it looks at the four surrounding um cells and it tries to see if any of them are
+9:339 minutes, 33 secondsalso red. If any of those four surrounding cells are red, it's going to do the exact same thing. It's going to
+9:409 minutes, 40 secondsset it to blue and check around those four neighbors to see if any of those are red. Right.
+9:469 minutes, 46 secondsSo, in this case, it would see that only this one is red. And we're going to repeat the process. Now, we're going to check y this neighbor. Mhm.
+9:549 minutes, 54 secondsThis neighborh we're going to see that this one's red.
+9:579 minutes, 57 secondsSo, set it to blue. And yeah, you can see how this repeats and naturally goes out and fills anything that is red and connected to it.
+10:0510 minutes, 5 secondsSo, I have a few questions here. So number one, the red color is based purely on signal strength from that dot, right? Yeah.
+10:1310 minutes, 13 secondsIt knows the signal strength of the original pixel that it tried to fill.
+10:1810 minutes, 18 secondsAnd then I guess is it is it then comparing signal strengths like is it then like looking for that signal strength around
+10:2510 minutes, 25 secondsit in redstone terms as opposed to color terms?
+10:2710 minutes, 27 secondsWe call them signal strength comparators. So they will be able to tell whether the signal strengths are equal or not. So the first thing you do when you actually press the bucket tool
+10:3510 minutes, 35 secondsis it puts whatever color is on the tool currently uh into some kind of memory. Yeah. Okay.
+10:4210 minutes, 42 secondsAnd then it uses that memory to compare to the neighbors as it does this recursive algorithm.
+10:4710 minutes, 47 secondsWe've got a recursive algorithm of questions because every single time you give an answer I then have like four more questions four more questions that
+10:5510 minutes, 55 secondscome up. Like I understand that theoretically.
+11:0011 minutesWell, in terms of redstone, you see how there's kind of one main redstone line here on every cell. When
+11:0711 minutes, 7 secondsthat gets activated, that means that the cell is being painted by the bucket tool. You'll also notice that there are
+11:1311 minutes, 13 secondsfour signals going to each of the four neighbors that are coming out from this main line. These are all attempting to
+11:2211 minutes, 22 secondsspread to the four neighbors. And the only ones that are actually going to be allowed through are the ones that have the comparator
+11:3211 minutes, 32 secondsunlocked. And that comparator is only unlocked if that signal strength that got saved from the beginning is the same.
+11:3911 minutes, 39 secondsThat does make sense. That does make sense. I never would have thought of it.
+11:4311 minutes, 43 secondsI never would have been able to design anything, but that totally makes sense when you say it like that.
+11:4811 minutes, 48 secondsNow, at this point, I thought things couldn't get any crazier. And then Matt took it about 3,000 levels higher. And that will be coming towards the end of
+11:5611 minutes, 56 secondsthis video. Before we get there though, we're going to dial things back a little bit to my level. When I was speaking to Matt about the format for this video, he
+Chapter 5: Logic gates tutorial
+12:0312 minutes, 3 secondssuggested that in the middle we should have a little school for computational redstone where I would learn some lessons and then be given a project to complete as he observes. Oh my goodness.
+12:1512 minutes, 15 secondsI can't do anything with anyone watching me, let alone someone as smart as Matt.
+12:1912 minutes, 19 secondsSo I tried my best. Let the lessons begin.
+12:2112 minutes, 21 secondsProbably the first thing that a beginner should learn about is logic gates. Here, this is the notgate truth table. The
+12:2912 minutes, 29 secondscolumn that says A is the input. And the column that says not A is the output. Y.
+12:3412 minutes, 34 secondsSo what this means when you read this is if you put in a zero or if the lamp is off, the output is one or the output is on.
+12:4312 minutes, 43 secondsMhm.
+12:4312 minutes, 43 secondsAnd the other way goes as well. If the input is one, the output is zero. And so the easiest way to make that in Minecraft is a redstone torch. Mojang
+12:5212 minutes, 52 secondswas nice enough to basically give us a not gate in one block. Yep.
+12:5612 minutes, 56 secondsSo not much to describe there. Then we have the orgate, which follows a slightly bigger truth table because there are two inputs this time, A and B.
+13:0413 minutes, 4 secondsAnd because there are two inputs, you have four different combinations. Mhm.
+13:0813 minutes, 8 secondsAnd the way the orgate works is kind of how it's read. It's on if A or B are on.
+13:1513 minutes, 15 secondsObviously, they they're used all the time inside of redstone contraptions. A lot of the time, like a lot of this vocabulary probably doesn't get directly used. You just kind of end up with them
+13:2313 minutes, 23 secondsin redstone contraptions. And gates, they're more a specific logic gate. Like I I'm normally pretty aware of when I've got an ANDgate inside my build.
+13:3113 minutes, 31 secondsYeah, and gates are usually pretty purposeful. Just like the name says, it's only on when A and B are on. You can see from the truth table.
+13:3813 minutes, 38 secondsI'm feeling good about this lesson so far. However, yeah, the old exclusive or maybe like I understand I understand
+13:4513 minutes, 45 secondsobviously how they work. I cannot remember the last time I built one.
+13:4813 minutes, 48 secondsThey're not really used in non non-computational. But exorgates are really nice. They give an output when you only have one. If it's 0 and one,
+13:5613 minutes, 56 secondsthat's an output. Or if it's one and zero, that's an output. But if it's one and one, that is not an output. Mhm.
+14:0214 minutes, 2 secondsYou can only have one at a time. to give people an idea of why logic gates are useful. As it turns out, they're kind of useful for everything. So, not only do
+14:1014 minutes, 10 secondsthey make things like calculators and computers possible, they're really useful for small circuits with like games and stuff as well. So, in this example, we have rock paper scissors.
+14:1814 minutes, 18 secondsPerfect.
+14:1914 minutes, 19 secondsThis first circuit is to detect whenever there's a tie. Yep, that makes sense.
+14:2214 minutes, 22 secondsAll I have is an ANDgate on every matching pair here. That makes a lot of sense.
+14:2714 minutes, 27 secondsThe other thing you can do is obviously a wind detection.
+14:2914 minutes, 29 secondsYeah, this this one I guess is a little bit more complicated, right? So, I guess you've got andgates, but they're linked between the things that would beat one
+14:3714 minutes, 37 secondsanother, if that makes any sense.
+14:3914 minutes, 39 secondsI tried I tried saying that sentence earlier in a small way. There's no way to do it. There's no way to say it in a way. It's just a long sentence. That makes sense.
+14:4814 minutes, 48 secondsIf you have these two circuits already built, how would you detect for the right side winning?
+14:5414 minutes, 54 secondsYou're detecting tie and then you're detecting the left side winning. So then any other option means the right side has won. Yeah, exactly. Thank goodness for that.
+15:0215 minutes, 2 secondsOne of the first builds that people try to make with logic gates is an adder.
+15:0615 minutes, 6 secondsThis is why logic gates are powerful because even with just a few of them, you can start doing things like adding binary numbers together.
+15:1315 minutes, 13 secondsThere's exors, there's andgates. I can I can recognize all of the the gates. I'm not entirely sure why they are sequenced in the way that they are.
+15:2115 minutes, 21 secondsThe basic idea is to count how many ones you have in each column. based on that you either need to um like give an
+15:3015 minutes, 30 secondsoutput or maybe you need to carry over or maybe you need to give an output and carry over right okay so these logic gates are to figure out
+15:3815 minutes, 38 secondswhich case you're in one plus one so we get a trigger on this and gate here which is telling it to carry over to the
+15:4615 minutes, 46 secondsnext place and it ends up going all the way out to the output so the output is saying 0 1 0 and in binary that is two
+15:5415 minutes, 54 secondsokay that is the okay of a man who is starting to struggle to comprehend things. Maybe we take a look at encoders and decoders.
+16:0116 minutes, 1 secondSo this first circuit, it's just a combination lock.
+16:0416 minutes, 4 secondsThis is like the old school lever combo lock, right?
+16:0616 minutes, 6 secondsSo one of the basic components that get used all the time in compre is called the decoder. All the decoder is is it's just a bunch of combination locks for every possible combination of the bits.
+16:1816 minutes, 18 secondsRight. Okay.
+16:2016 minutes, 20 secondsOkay. So right now it's 00 0 and we have a combination lock for that.
+16:2616 minutes, 26 secondsIf I put in 001, we get this one.
+16:3216 minutes, 32 secondsNo matter what combination I put in, there is a line to detect it. And that's why it's called a decoder because it takes a three-bit signal and it decodes which signal you're talking about here.
+16:4316 minutes, 43 secondsSo this has never made more sense to me.
+16:4716 minutes, 47 secondsOne example of what decoders are used for is screens because with two decoders you can detect for an x coordinate and a y-coordinate.
+16:5616 minutes, 56 secondsYep. Makes a lot of sense.
+16:5716 minutes, 57 secondsSo here we have two three bit numbers, one for x, one for y. And so right now it's 0 0. And that's why it's kind of in this bottom left corner.
+17:0517 minutes, 5 secondsYep. Yeah.
+17:0617 minutes, 6 secondsBut if I let's say let's say make the ycoordinate uh 4, it'll jump up to the coordinate 04. We're going to do this is called an
+Chapter 6: Serial transmission
+17:1517 minutes, 15 secondsencoder. So, it's kind of like a reverse combination lock. There's only one input and it's just when you turn it on, it shows you what the combination is.
+17:2417 minutes, 24 secondsYep, that makes sense.
+17:2517 minutes, 25 secondsSo, you can customize what you want to show here. If you want it to show 011, you just put the repeaters here. You can encode it however you want. Stacking
+17:3317 minutes, 33 secondsthis out, you can have a bunch of different lines to encode all the different binary numbers.
+17:3817 minutes, 38 secondsI'm assuming this is a this is like a binary encoder and then a binary decoder.
+17:4317 minutes, 43 secondsYep, that's exactly right. So, we can now send seven signals over just three wires.
+17:4917 minutes, 49 secondsI mean, I can immediately see how that would be incredibly useful. This is a So, you called it an SR latch, and I'm going to stick with that.
+17:5617 minutes, 56 secondsI'm going to stick with that for for this because I'm now a a computational redstone.
+18:0118 minutes, 1 secondComment below whether you're in the SR gang or the RS gang. We're going to start a civil war.
+18:0718 minutes, 7 secondsIn computer science language, this would be a data latch.
+18:1018 minutes, 10 secondsYeah, it's just your repeater lock. And then this one over here, it's just a little T flip flop, right?
+18:1418 minutes, 14 secondsPistonless T flip-flop. I was going to say because for some reason people in Comp Redstone have a vendetta against pistons. That's fair enough.
+18:2018 minutes, 20 secondsI say people like it's not also me. It's also me. I hate pistons. So this thing is a serial transmitter. So you can put
+18:2818 minutes, 28 secondsin a uh code here, press this button, and it'll get sent to the other side with just one wire. Let's say would this be number five?
+18:3518 minutes, 35 secondsWhatever you want. Okay. What?
+18:4818 minutes, 48 seconds[Laughter]
+18:4918 minutes, 49 seconds[Music]
+18:5118 minutes, 51 secondsOkay, now that's This has lost me a bit.
+18:5518 minutes, 55 secondsI'm trying to Oh, no. No. This makes a Wait. Yeah. So, still So, we're using two tick pulses and then Yeah, of course that makes sense. And then as as this
+19:0519 minutes, 5 secondscomes in, this is a an SR latch which then unlocks all the repeaters until it turns off and then it flicks back off.
+19:1319 minutes, 13 secondsAnd then you've just basically store Yeah. Okay. You've like stored where the redstone bits were powered from this line. That makes a lot of sense.
+19:2319 minutes, 23 secondsThat looked like witchcraft when I first did it. That's that's what's so cool about this.
+19:2819 minutes, 28 secondsWhenever I show people and they're maybe they're not paying attention or maybe they're just it's like wait what just happened? What? It just the pattern just teleported.
+19:3719 minutes, 37 secondsYeah, that took me a minute.
+19:3819 minutes, 38 secondsSo, I want you to put whatever image you want here and then press that button when you're done.
+19:4419 minutes, 44 secondsOh, okay. So, this is almost like what we had there.
+19:5319 minutes, 53 secondsWow. Oh, I love that. I absolutely love that.
+19:5719 minutes, 57 secondsSo this is the same circuit. This is a similar circuit, but it's just laid out in a in a slightly different way. That's outrageously cool. Like I can actually
+20:0520 minutes, 5 secondssee use cases for this myself. So after that absolute speedy rundown, it is now time for the part that I have been
+Chapter 7: Building tic tac toe
+20:1220 minutes, 12 secondsdreading. Matt has provided me with a handful of components and has asked me to create tic tac toe. Prepare yourselves for an absolute fumble fest.
+20:2320 minutes, 23 secondsWhat I'll do is I'll run you through what my idea is and you can you can tell me whether or not this is really silly. That sounds perfect.
+20:2920 minutes, 29 secondsI'm going to to clone each one of these modules nine times over. N like so I'll have a 3x3 grid. I'm going to have to
+20:3520 minutes, 35 secondshook up a redstone circuit that detects when any of these buttons have been pressed. And that's going to trigger my
+20:4420 minutes, 44 secondsT flip-flop, which will toggle between the N and the cross. And then all I have to do is connect up each one of these
+20:5220 minutes, 52 secondsbuttons to the corresponding units. I think that sounds good to me.
+20:5820 minutes, 58 secondsCool. Okay. And I don't need any wind detection or anything like that. That seems that would be complicated. Okay.
+21:0321 minutes, 3 secondsI've got my 3x3 grid. This is good. So I probably want like SR latches there and then a full reset circuit.
+21:0821 minutes, 8 secondsYeah. So you realized you need memory for each cell. Some way to remember that there was a placement there.
+21:1521 minutes, 15 secondsOkay. So all of these need to be connected to the T flip-flop circuit. So that that's all now connected up. Uh okay, cool. So then so then I need to
+21:2221 minutes, 22 secondsdetect when any of these buttons are pressed. Probably the best way to do that is I mean again I would probably use observers personally. Then I need to
+21:3121 minutes, 31 secondsfit uh an RS latch in this gap here. I mean that is possible with droppers. It just feels like it's not the redstone computer way.
+21:4021 minutes, 40 secondsIt's totally up to you. Should I do it the way that I would do it and then we can we can see what computational redstone looks like from my perspective?
+21:4821 minutes, 48 secondsYeah. So, that's like my super like again very Minecrafty redstone way of doing like is it is very nice. It's very small.
+21:5621 minutes, 56 secondsLook at the middle row.
+21:5921 minutes, 59 secondsOh, how did that even happen? What? No.
+22:0822 minutes, 8 secondsI I think you should keep it. It adds character. No, I can't I can't keep it like this.
+22:1422 minutes, 14 secondsIt's monstrous. That's cuz I was doing it and I was like, why do the bottom two match up heightwise? But then I keep having to do weird stuff for this top one and I was like, that's so strange.
+22:2422 minutes, 24 secondsThey keep getting out of sync. Okay.
+22:2622 minutes, 26 secondsYeah. Like, what is that math? That shouldn't work.
+22:2922 minutes, 29 secondsI told you. I told you I'm under pressure.
+22:3322 minutes, 33 secondsAll right, fine. It can stay. But I want it known that I don't want it to stay.
+22:3722 minutes, 37 secondsThis is entirely your fault that this is staying this way.
+22:3922 minutes, 39 secondsOkay. In an effort to save time, I'm going to tell you that this is the incorrect wire to wire. I'm going to let you figure out.
+22:4622 minutes, 46 secondsNo, no, no, no. It is very wrong. Yeah, for goodness sake. That's actually kind of annoying cuz then you have to flip them over.
+22:5122 minutes, 51 secondsYou have to flip the left and right. The middle is fine to go to the middle, but the left and right need to swap. Where are you planning to have the um observers?
+23:0023 minutesThis is the thing that I probably should be working out at this point in time. Do you know what I would probably do? Something like this.
+23:0823 minutes, 8 secondsOoh, wait. Does that just work? Then the torch activates the note block.
+23:1223 minutes, 12 secondsUh, it should do. Have I made myself look stupid? No. Yeah, that works.
+23:1523 minutes, 15 secondsI mean, it'll fire twice, but Okay, that's really nice, actually.
+23:1823 minutes, 18 secondsCool, cool, cool, cool, cool. I will reset it and I'm going to test the bottom row. That seems like the way to do things.
+23:3123 minutes, 31 secondsThis is a promising nice. This is a promising situation here. Oh, look at how these O's look.
+23:3723 minutes, 37 secondsOh, no. Again, I just want it known. I want it known. I wanted to change this. All right. After
+23:4423 minutes, 44 secondsa few initial problems of crosswires and things not being connected properly, this thing was now functional. I'll go in the middle. All right. Full game. Full game.
+23:5223 minutes, 52 secondsFull game. This is all going to be functional now. Everything's looking good. Everything is looking good. Everything's looking good. Let's go.
+24:0024 minutesThere we go. We tied. Oh, I love it.
+24:0324 minutes, 3 secondsThat's the best way to be. for that that functioned perfectly flawlessly first time which is crazy.
+24:0924 minutes, 9 secondsOkay, now I see why you wanted on your channel and it's this was genuinely when you suggested this I must admit I was flustered and
+24:1824 minutes, 18 secondsyou might have been able to tell I was flustered cuz I I couldn't really see how I was going to be able to do it and I think for about the first 20 minutes I was I was slightly panicking.
+24:2724 minutes, 27 secondsNo, but but you literally sat you worked through every single problem in a really nice manner like I Great job. I'm like, "This is really good."
+Chapter 8: QR code generator
+24:3424 minutes, 34 secondsAnd just as I was starting to entertain the idea of taking on larger, more exciting computational redstone projects, uh, we went into Matt's next
+24:4224 minutes, 42 secondsworld. And I will show you that in one second. But before we do, I think it's worth mentioning Matt has a YouTube channel, Matt Bat Wings. And if you're
+24:5024 minutes, 50 secondsinto this computational redstone stuff and you want to see even more crazy builds, then it will be down in the description. Please do check it out.
+24:5824 minutes, 58 secondsWhat?
+25:0025 minutesLike, okay. Okay, go ahead. You know what? you can do the talking on this one cuz I don't even think there's any point in me saying anything at this point in time. Go ahead.
+25:0825 minutes, 8 secondsSo, this is a QR code generator. So, there's a keyboard down here and you can basically type in whatever
+25:1625 minutes, 16 secondsyou want. When you press the button over here, it will literally generate a QR code and then you can actually pull out your phone and scan it and it will have
+25:2425 minutes, 24 secondsthat data in it. So, for example, if you type in a link like YouTube.com or whatever and then you generate the QR
+25:3125 minutes, 31 secondscode and scan it with your phone, it'll take you to YouTube.com. What?
+25:3625 minutes, 36 secondsI'm editing this video currently and I am still absolutely flabbergasted. Boom.
+25:4225 minutes, 42 secondsOkay, it has been sent. Like, it kind of looks like it's figuring things out and I know that's probably not the case. I mean, it definitely looks like that.
+25:4825 minutes, 48 secondsDo you remember that serial display I showed you where you send one to the other?
+25:5225 minutes, 52 secondsOkay. Oh, so this is just a big one of the big one of those. It is. Yeah. How's this looking?
+25:5825 minutes, 58 secondsIt's good. We're going to have to wait for the second half. It's looking pretty good. This looks good.
+26:0326 minutes, 3 secondsOkay, I'm going to get my phone camera out. Let's see. There's no way. If we covered some of this QR code, you would still be able to get to it.
+Chapter 9: Tetris mechanics
+26:1026 minutes, 10 secondsYeah, let's get the TNT out. The tick rate is so high. That scared me for a second.
+26:1626 minutes, 16 secondsMade me jump. Yeah, it still works. I'm sure there's a few people down in the comment section who aren't going to believe what is
+26:2426 minutes, 24 secondshappening here. So, please, if you're watching this on a computer, grab your phone, scan that QR code, and it will take you to youtube.com. But here's the crazy part. Matt wasn't even finished.
+26:3426 minutes, 34 secondsHe has two more builds that he wants to show me. Shall we have a game? I mean, I am I'm literally the worst Tetris player on the planet. Probably worse at Tetris
+26:4226 minutes, 42 secondsthan I am at Flappy Bird. And that was pretty painful. Oh gosh.
+26:4826 minutes, 48 secondsOkay, let's do it. So, so I just stand stand in this gap here. Uh, hit the start game button and then I can push
+26:5626 minutes, 56 secondsmyself onto the pressure plate to move the item over and jump through the trip wire to rotate it. But obviously this is square so you can't really see that. I
+27:0427 minutes, 4 secondskind of want to I kind of want to like put this one on top of the other one.
+27:0827 minutes, 8 secondsEven though that is a terrible placement. I'm aware of that. Fair enough.
+27:1027 minutes, 10 secondsI just want to see like how these game mechanics work. How how did you do it? uh logic dedicating 5
+27:1927 minutes, 19 secondsyears of your life to just play Minecraft instead of getting a real job.
+27:2327 minutes, 23 secondsSo, you got the randomizer that generates the blocks. Fine. You've got things falling through a display that are landing on things again.
+27:3127 minutes, 31 secondsI'm decoding for where the piece should be. And then I'm decreasing the y-coordinate to make it fall.
+27:3827 minutes, 38 secondsOkay. Okay. So, it's almost like what you spoke about earlier on where you have the x and the y coordinates and you're gradually Yes. you're gradually decreasing that y
+27:4627 minutes, 46 secondsvalue and then and then you've got the rotation of the pieces.
+27:4927 minutes, 49 secondsThis here is a big memory to store all the different rotation states and it's colorcoded by how many you need for each piece.
+27:5727 minutes, 57 secondsYeah. Okay.
+27:5727 minutes, 57 secondsYou can see the yellow is the square here and there's only one of them.
+28:0028 minutesThat makes sense. Y I think the blue is the line. So there's two. You get the idea.
+28:0428 minutes, 4 secondsOh yeah, of course. And then if you go down a little bit there are basically what I like to call rotator circuits.
+28:1128 minutes, 11 secondsThey're just a line of repeaters that then feed back into themselves. And so these allow you to switch between different lines of memory.
+28:2028 minutes, 20 secondsOkay. So it's like a it's like a little counter in a way. It's like a little rotating counter.
+28:2428 minutes, 24 secondsYeah. Okay. Okay. What I like about these big complicated builds is they're made up of many smaller, less complicated builds. And although I'll never be able to build something like this, I'm really enjoying the insight.
+28:3428 minutes, 34 secondsThis is good. Okay, this is incredible.
+28:3728 minutes, 37 secondsBut oh my goodness, this expands a long way. Yeah, this one is uh this is a big boy.
+28:4428 minutes, 44 secondsYeah, like I thought it was just all the stuff behind the display. This is this is stupid at this point. This is a city.
+28:5128 minutes, 51 secondsYeah. Like genuinely, how out of curiosity, you know, like how much time is spent on something like this? I mean,
+28:5828 minutes, 58 secondsyou might not want to answer and that is totally fine.
+29:0129 minutes, 1 secondWell, um if I remember right, this one took a month.
+29:0629 minutes, 6 secondsWow. Now, I'm going to spare you the pain of watching me be absolutely terrible at Pac-Man for a considerable
+Chapter 10: Redstone pac-man
+29:1229 minutes, 12 secondslength of time. But this game functions like Pac-Man. That's the only way that I can describe it. It doesn't feel like
+29:2129 minutes, 21 secondsPac-Man in Minecraft. It just feels like Pac-Man. And that is because Matt went through a ridiculous amount of effort to
+29:2929 minutes, 29 secondsmake it as authentic as possible. The ghosts only think about one step into into the future. Each ghost has a target
+29:3729 minutes, 37 secondstile, which is just a tile somewhere that it's trying to get to. It looks at the four steps it could possibly take
+29:4429 minutes, 44 secondsaround itself. It does some math to think, okay, which one gets me closest to the target tile. Yeah.
+29:5029 minutes, 50 secondsAnd it just picks that one. The way that they're unique is that they have different target tiles. So, for example, the red one, his target tile is always just Pac-Man himself.
+30:0030 minutesYeah. Okay. So, it's the lethal one.
+30:0230 minutes, 2 secondsVery straightforward. Yeah, the pink one, their target tile is four tiles in front of Pac-Man.
+30:0830 minutes, 8 secondsRight. This is the thing about everything that you've said so far today is like all of it does make sense, but then actually implementing that, even
+30:1630 minutes, 16 secondsprogramming it is kind of is is complicated, but then programming it using redstone wires.
+30:2430 minutes, 24 secondsIt's like so ridiculously silly. It's amazing. I love it.
+30:2730 minutes, 27 secondsAnd you know what? I think I agree. It is amazing and I love it as well. I cannot thank Matt enough for sharing this world with me. Computational
+30:3530 minutes, 35 secondsredstone is a side of redstone that I never touched. I was always way too daunted. He made it all seem incredibly
+30:4230 minutes, 42 secondsapproachable and did a great job at compiling everything together. So, thank you, thank you, thank you. And I cannot
+30:5030 minutes, 50 secondswait to use some of this in my own redstone contraptions. I hope you enjoyed and I'll catch you in the next one. See you.
+

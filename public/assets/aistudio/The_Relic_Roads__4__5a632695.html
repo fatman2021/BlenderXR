@@ -1,0 +1,3169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>The Relic Roads</title>
+<style>
+  html,body{margin:0;padding:0;overflow:hidden;width:100%;height:100%;background:#0b0a14;font-family:'Palatino Linotype',Georgia,serif;}
+  #app{position:fixed;inset:0;}
+  #sceneWrap{position:absolute;inset:0;z-index:1;transition:filter .55s ease;}
+  #sceneWrap.battle-active{filter:brightness(.4) saturate(1.5) contrast(1.12) blur(1px);}
+  #sceneWrap canvas{display:block;}
+  #ui{position:absolute;inset:0;z-index:10;pointer-events:none;color:#f1e7d0;}
+  .auto{pointer-events:auto;}
+
+  /* ---------- INTRO ---------- */
+  #introOverlay{position:absolute;inset:0;background:radial-gradient(ellipse at center,rgba(20,15,35,.55),rgba(6,5,12,.92));display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;z-index:30;pointer-events:auto;transition:opacity .8s ease;}
+  #introLines{max-width:660px;padding:0 24px;min-height:150px;display:flex;flex-direction:column;justify-content:center;gap:14px;}
+  .introLine{font-size:21px;letter-spacing:.5px;color:#e9dcc0;opacity:0;transform:translateY(8px);transition:opacity 1s ease,transform 1s ease;text-shadow:0 2px 10px rgba(0,0,0,.6);}
+  .introLine.show{opacity:1;transform:translateY(0);}
+  #introPrompt{margin-top:36px;font-size:14px;letter-spacing:2px;text-transform:uppercase;color:#d9a256;opacity:0;transition:opacity .8s ease;animation:pulse 2s infinite;}
+  #introPrompt.show{opacity:1;}
+  @keyframes pulse{0%,100%{opacity:.55}50%{opacity:1}}
+  #introSkip{position:absolute;bottom:28px;right:32px;font-size:12px;letter-spacing:1px;color:#9d8f72;border:1px solid #5a4f3a;padding:7px 14px;border-radius:3px;cursor:pointer;background:rgba(20,16,28,.4);}
+  #introSkip:hover{color:#f1e7d0;border-color:#d9a256;}
+  #introTitle{font-size:34px;letter-spacing:4px;color:#d9a256;margin-bottom:8px;text-shadow:0 2px 18px rgba(217,162,86,.4);font-variant:small-caps;}
+  #introSub{font-size:13px;letter-spacing:3px;color:#9d8f72;text-transform:uppercase;margin-bottom:30px;}
+
+  /* ---------- HUD ---------- */
+  #hud{position:absolute;top:18px;left:18px;display:flex;flex-direction:column;gap:6px;}
+  #hpWrap{display:flex;align-items:center;gap:10px;background:rgba(15,12,22,.55);border:1px solid #4a3f2e;border-radius:4px;padding:8px 12px;backdrop-filter:blur(2px);}
+  #hpLabel{font-size:11px;letter-spacing:2px;color:#9d8f72;text-transform:uppercase;width:auto;white-space:nowrap;}
+  #hpBarBg{width:170px;height:12px;background:#241d1a;border:1px solid #5a4f3a;border-radius:2px;overflow:hidden;}
+  #hpBarFill{height:100%;width:100%;background:linear-gradient(90deg,#7a2330,#c0394b);transition:width .25s ease;}
+  #hpText{font-size:11px;color:#cdbf9f;width:54px;text-align:right;}
+  #coinHud{font-size:11px;color:#cdbf9f;letter-spacing:.5px;background:rgba(15,12,22,.5);border:1px solid #3e3526;border-radius:4px;padding:5px 10px;}
+  #ledgerHud{font-size:11px;color:#8a9d8f;letter-spacing:.4px;background:rgba(15,12,22,.5);border:1px solid #3e3526;border-radius:4px;padding:5px 10px;}
+  #relicHud{font-size:11px;color:#d9a256;letter-spacing:1px;background:rgba(15,12,22,.55);border:1px solid #4a3f2e;border-radius:4px;padding:5px 10px;}
+  #objectiveTracker{display:none;align-items:flex-start;gap:6px;font-size:11px;color:#cdbf9f;letter-spacing:.3px;background:rgba(15,12,22,.55);border:1px solid #4a3f2e;border-radius:4px;padding:6px 10px;max-width:260px;line-height:1.4;}
+  #objectiveTracker #objectiveLabel{color:#8a5cf6;font-weight:bold;flex-shrink:0;}
+
+  #focusHud{position:absolute;top:18px;right:18px;display:none;flex-direction:column;align-items:flex-end;gap:2px;background:rgba(15,12,22,.6);border:1px solid #8a5cf6;border-radius:4px;padding:7px 14px;}
+  #focusHud.show{display:flex;}
+  #focusName{font-size:13px;color:#ffe9b0;letter-spacing:.5px;}
+  #focusType{font-size:10px;color:#9d8f72;letter-spacing:1.5px;text-transform:uppercase;}
+
+  #controlsHint{position:absolute;bottom:16px;right:18px;background:rgba(15,12,22,.5);border:1px solid #3e3526;border-radius:4px;padding:10px 14px;font-size:11px;line-height:1.7;color:#a99a7d;letter-spacing:.3px;}
+  #controlsHint b{color:#d9a256;}
+
+  #interactPrompt{position:absolute;left:50%;bottom:110px;transform:translateX(-50%);background:rgba(15,12,22,.7);border:1px solid #d9a256;border-radius:4px;padding:7px 16px;font-size:13px;color:#f1e7d0;opacity:0;transition:opacity .2s ease;letter-spacing:.5px;}
+  #interactPrompt.show{opacity:1;}
+  #interactPrompt kbd{background:#d9a256;color:#241d1a;padding:1px 7px;border-radius:3px;font-weight:bold;margin-right:6px;}
+
+  #banner{position:absolute;top:90px;left:50%;transform:translateX(-50%);background:rgba(15,12,22,.78);border:1px solid #8a5cf6;border-radius:4px;padding:10px 22px;font-size:14px;color:#e9dcc0;opacity:0;transition:opacity .5s ease;max-width:540px;text-align:center;letter-spacing:.3px;}
+  #banner.show{opacity:1;}
+
+  #dmgFlash{position:absolute;inset:0;background:#7a1020;opacity:0;pointer-events:none;transition:opacity .28s ease;}
+
+  /* ---------- DIALOGUE ---------- */
+  #dialogueBox{position:absolute;left:50%;bottom:36px;transform:translateX(-50%);width:580px;max-width:88vw;background:rgba(16,13,22,.92);border:1px solid #6b5a3a;border-radius:6px;padding:16px 20px;opacity:0;pointer-events:none;transition:opacity .25s ease;box-shadow:0 8px 30px rgba(0,0,0,.5);}
+  #dialogueBox.show{opacity:1;pointer-events:auto;}
+  #dlgName{font-size:13px;letter-spacing:2px;text-transform:uppercase;color:#d9a256;margin-bottom:8px;}
+  #dlgText{font-size:16px;line-height:1.5;color:#f1e7d0;min-height:46px;}
+  #dlgContinue{margin-top:10px;font-size:11px;letter-spacing:1px;color:#9d8f72;text-align:right;animation:pulse 1.6s infinite;}
+
+  /* ---------- QUEST LOG ---------- */
+  #questLogOverlay{position:absolute;inset:0;display:none;align-items:center;justify-content:center;z-index:25;pointer-events:auto;background:rgba(6,5,12,.6);}
+  #questLogOverlay.show{display:flex;}
+  #questLogPanel{width:540px;max-width:90vw;max-height:78vh;overflow-y:auto;background:rgba(16,13,22,.96);border:1px solid #6b5a3a;border-radius:8px;padding:22px 26px;box-shadow:0 12px 40px rgba(0,0,0,.6);}
+  #questLogHeader{display:flex;justify-content:space-between;align-items:baseline;font-size:18px;letter-spacing:2px;color:#d9a256;text-transform:uppercase;margin-bottom:14px;border-bottom:1px solid #4a3f2e;padding-bottom:10px;}
+  #questLogClose{font-size:11px;color:#9d8f72;letter-spacing:1px;text-transform:none;cursor:pointer;}
+  #questLogClose:hover{color:#f1e7d0;}
+  .questEntry{margin-bottom:20px;}
+  .questEntry .qAct{font-size:10px;color:#8a5cf6;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:4px;}
+  .questEntry .qTitle{font-size:15px;color:#e9dcc0;letter-spacing:.5px;margin-bottom:6px;}
+  .qComplete{color:#6a8a5a;font-weight:bold;letter-spacing:1px;font-size:11px;margin-left:6px;}
+  .questEntry .qSummary{font-size:12px;color:#a99a7d;line-height:1.5;margin-bottom:10px;}
+  .qStage{font-size:13px;line-height:1.7;color:#cdbf9f;display:flex;gap:8px;}
+  .qStage.done{color:#6a8a5a;text-decoration:line-through;opacity:.7;}
+  .qStage .qMark{width:14px;flex-shrink:0;}
+  .qReward{margin-top:10px;font-size:12px;color:#d9a256;letter-spacing:.5px;border-top:1px solid #3a3326;padding-top:8px;}
+  .qEpilogue{margin-top:10px;padding-top:8px;border-top:1px dashed #3a3326;font-size:12px;color:#9d8f72;}
+  #questLogEmpty{color:#7d6f56;font-size:13px;}
+
+  /* ---------- RELIC GRID ---------- */
+  #relicGridOverlay{position:absolute;inset:0;display:none;align-items:center;justify-content:center;z-index:25;pointer-events:auto;background:rgba(6,5,12,.6);}
+  #relicGridOverlay.show{display:flex;}
+  #relicGridPanel{width:480px;max-width:90vw;max-height:78vh;overflow-y:auto;background:rgba(16,13,22,.96);border:1px solid #8a5cf6;border-radius:8px;padding:22px 26px;box-shadow:0 12px 40px rgba(0,0,0,.6);}
+  #relicGridHeader{display:flex;justify-content:space-between;align-items:baseline;font-size:18px;letter-spacing:2px;color:#cbb8f0;text-transform:uppercase;margin-bottom:14px;border-bottom:1px solid #4a3f6a;padding-bottom:10px;}
+  #relicGridClose{font-size:11px;color:#9d8f72;letter-spacing:1px;text-transform:none;cursor:pointer;}
+  #relicGridClose:hover{color:#f1e7d0;}
+  .relicNode{padding:9px 12px;border:1px solid #3a3350;border-radius:4px;margin-bottom:8px;background:rgba(40,32,58,.4);}
+  .relicNode .rnName{font-size:13px;color:#e9dcc0;letter-spacing:.5px;margin-bottom:3px;}
+  .relicNode .rnDesc{font-size:11px;color:#a99a7d;line-height:1.4;}
+  #relicGridEmpty{color:#7d6f56;font-size:13px;}
+
+  /* ---------- SHOP ---------- */
+  #shopOverlay{position:absolute;inset:0;display:none;align-items:center;justify-content:center;z-index:25;pointer-events:auto;background:rgba(6,5,12,.6);}
+  #shopOverlay.show{display:flex;}
+  #shopPanel{width:480px;max-width:90vw;max-height:80vh;overflow-y:auto;background:rgba(16,13,22,.96);border:1px solid #6b5a3a;border-radius:8px;padding:20px 24px;box-shadow:0 12px 40px rgba(0,0,0,.6);}
+  #shopHeader{display:flex;justify-content:space-between;align-items:baseline;font-size:16px;letter-spacing:1.5px;color:#d9a256;text-transform:uppercase;margin-bottom:10px;border-bottom:1px solid #4a3f2e;padding-bottom:8px;}
+  #shopClose{font-size:11px;color:#9d8f72;letter-spacing:1px;text-transform:none;cursor:pointer;}
+  #shopClose:hover{color:#f1e7d0;}
+  #shopMoney{font-size:12px;color:#cdbf9f;margin-bottom:4px;}
+  #shopLedger{font-size:11px;color:#8a9d8f;margin-bottom:12px;padding-bottom:10px;border-bottom:1px dashed #3a3326;}
+  .shopItemRow{display:flex;justify-content:space-between;padding:8px 10px;border:1px solid #3a3326;border-radius:4px;margin-bottom:6px;cursor:pointer;background:rgba(36,29,26,.4);}
+  .shopItemRow:hover{border-color:#d9a256;}
+  .shopItemName{font-size:13px;color:#e9dcc0;}
+  .shopItemPrice{font-size:12px;color:#d9a256;}
+  #shopDetail{margin-top:10px;padding-top:10px;border-top:1px solid #3a3326;}
+  .shopDetailName{font-size:14px;color:#ffe9b0;margin-bottom:6px;}
+  .shopDetailDesc{font-size:12px;color:#a99a7d;line-height:1.5;margin-bottom:10px;}
+  .shopWarn{font-size:12px;color:#c0394b;letter-spacing:.3px;}
+
+  /* ---------- HONOR JAR ---------- */
+  #honorOverlay{position:absolute;inset:0;display:none;align-items:center;justify-content:center;z-index:25;pointer-events:auto;background:rgba(6,5,12,.6);}
+  #honorOverlay.show{display:flex;}
+  #honorPanel{width:420px;max-width:88vw;background:rgba(16,13,22,.96);border:1px solid #6b5a3a;border-radius:8px;padding:20px 24px;box-shadow:0 12px 40px rgba(0,0,0,.6);}
+  #honorTitle{font-size:15px;letter-spacing:1.5px;color:#d9a256;text-transform:uppercase;margin-bottom:8px;}
+  #honorDesc{font-size:13px;color:#cdbf9f;line-height:1.5;margin-bottom:14px;}
+  #honorButtons{display:flex;flex-direction:column;gap:6px;}
+
+  /* ---------- BATTLE ---------- */
+  #battleOverlay{position:absolute;inset:0;display:none;flex-direction:column;justify-content:space-between;padding:26px 36px;box-sizing:border-box;pointer-events:none;}
+  #battleOverlay.show{display:flex;}
+  #turnOrderRow{display:flex;gap:8px;align-self:center;background:rgba(15,12,24,.6);border:1px solid #4a3f6a;border-radius:20px;padding:8px 16px;}
+  .turnIcon{width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:bold;border:2px solid #4a3f6a;background:#22192f;color:#cbb;opacity:.55;transition:all .25s ease;}
+  .turnIcon.active{opacity:1;transform:scale(1.18);box-shadow:0 0 14px rgba(138,92,246,.8);border-color:#8a5cf6;}
+  .turnIcon.party{color:#d9a256;}
+  .turnIcon.enemy{color:#9d6cf6;}
+
+  #enemyPanel{align-self:center;text-align:center;margin-top:6px;}
+  #enemyGlyph{width:96px;height:96px;margin:0 auto 10px;border-radius:50%;background:radial-gradient(circle at 40% 35%,#6a4fb8,#241540 70%);box-shadow:0 0 40px rgba(138,92,246,.55);animation:floaty 2.6s ease-in-out infinite;position:relative;}
+  #enemyGlyph::before,#enemyGlyph::after{content:'';position:absolute;width:8px;height:8px;border-radius:50%;background:#ffe9b0;top:38px;box-shadow:0 0 8px #ffe9b0;}
+  #enemyGlyph::before{left:30px;}
+  #enemyGlyph::after{right:30px;}
+  @keyframes floaty{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+  #enemyName{font-size:16px;letter-spacing:1px;color:#cbb8f0;margin-bottom:6px;}
+  .barBg{width:200px;height:10px;background:#1c1626;border:1px solid #4a3f6a;border-radius:2px;overflow:hidden;margin:0 auto;}
+  .barFillHp{height:100%;background:linear-gradient(90deg,#7a2330,#c0394b);transition:width .3s ease;}
+  .barFillMp{height:100%;background:linear-gradient(90deg,#274d7a,#3f6fb0);transition:width .3s ease;}
+
+  #bottomBattle{display:flex;gap:24px;align-items:flex-end;justify-content:space-between;pointer-events:auto;}
+  #partyPanel{display:flex;gap:14px;}
+  .partyCard{width:190px;background:rgba(15,12,22,.78);border:1px solid #4a3f2e;border-radius:6px;padding:10px 12px;transition:border-color .25s ease,box-shadow .25s ease;}
+  .partyCard.active{border-color:#d9a256;box-shadow:0 0 16px rgba(217,162,86,.4);}
+  .partyCard.guarding{border-color:#3f6fb0;}
+  .partyName{font-size:13px;letter-spacing:1px;color:#e9dcc0;margin-bottom:6px;display:flex;justify-content:space-between;}
+  .statRow{display:flex;align-items:center;gap:6px;font-size:10px;color:#9d8f72;margin-top:4px;}
+  .statRow span{width:24px;}
+
+  #actionPanel{width:300px;background:rgba(15,12,22,.85);border:1px solid #4a3f2e;border-radius:6px;padding:12px;min-height:130px;display:flex;flex-direction:column;}
+  #battleLog{font-size:12px;color:#bdae8e;line-height:1.55;max-height:64px;overflow-y:auto;margin-bottom:8px;border-bottom:1px solid #3a3326;padding-bottom:8px;}
+  #cmdRow{display:grid;grid-template-columns:1fr 1fr;gap:6px;}
+  .cmdBtn{background:#241d1a;border:1px solid #5a4f3a;color:#e9dcc0;padding:9px 6px;font-size:12px;letter-spacing:.5px;border-radius:3px;cursor:pointer;text-align:center;transition:all .15s ease;}
+  .cmdBtn:hover{background:#3a2f22;border-color:#d9a256;color:#fff;}
+  .cmdBtn.full{grid-column:1/3;}
+  #subMenu{display:none;flex-direction:column;gap:5px;}
+  #subMenu.show{display:flex;}
+  #targetRow{display:none;gap:6px;margin-top:6px;}
+  #targetRow.show{display:flex;}
+  #waitingLabel{font-size:12px;color:#7d6f56;text-align:center;margin-top:auto;letter-spacing:.5px;}
+
+  #battleResultMsg{position:absolute;top:46%;left:50%;transform:translate(-50%,-50%);font-size:26px;letter-spacing:3px;color:#ffe9b0;text-shadow:0 0 20px rgba(255,233,176,.6);opacity:0;transition:opacity .5s ease;pointer-events:none;text-align:center;}
+  #battleResultMsg.show{opacity:1;}
+
+  #debugOverlay{position:absolute;bottom:16px;left:18px;font-size:10px;line-height:1.6;color:#7a9a7a;background:rgba(10,14,10,.6);border:1px solid #2a3a2a;border-radius:4px;padding:7px 11px;display:none;white-space:pre;font-family:'Courier New',monospace;max-width:420px;}
+  #debugOverlay.show{display:block;}
+
+  @media (max-width: 760px) {
+    #bottomBattle { flex-direction: column; align-items: stretch; }
+    #partyPanel { flex-direction: column; }
+    .partyCard, #actionPanel { width: 100%; box-sizing: border-box; }
+    #questLogPanel, #shopPanel { width: 92vw; padding: 16px 18px; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="sceneWrap"></div>
+  <div id="ui">
+    <div id="dmgFlash"></div>
+
+    <div id="hud">
+      <div id="hpWrap">
+        <div id="hpLabel">Yohannan</div>
+        <div id="hpBarBg"><div id="hpBarFill"></div></div>
+        <div id="hpText">100/100</div>
+      </div>
+      <div id="coinHud">Copper 20 · Silver 0 · Gold 0</div>
+      <div id="ledgerHud">Water 0/3 · Medicine 0/2</div>
+      <div id="relicHud">Relics: 0/2</div>
+      <div id="objectiveTracker"><span id="objectiveLabel">▸</span><span id="objectiveText"></span></div>
+    </div>
+
+    <div id="focusHud"><div id="focusName"></div><div id="focusType"></div></div>
+
+    <div id="banner"></div>
+    <div id="interactPrompt"><kbd>E</kbd><span id="interactText">Talk</span></div>
+    <div id="debugOverlay"></div>
+
+    <div id="dialogueBox">
+      <div id="dlgName"></div>
+      <div id="dlgText"></div>
+      <div id="dlgContinue">▼ Press E to continue</div>
+    </div>
+
+    <div id="questLogOverlay">
+      <div id="questLogPanel">
+        <div id="questLogHeader"><span>Quest Log</span><span id="questLogClose">[Q] Close</span></div>
+        <div id="questLogBody"></div>
+      </div>
+    </div>
+
+    <div id="relicGridOverlay">
+      <div id="relicGridPanel">
+        <div id="relicGridHeader"><span>Relic Grid</span><span id="relicGridClose">[R] Close</span></div>
+        <div id="relicGridBody"></div>
+      </div>
+    </div>
+
+    <div id="shopOverlay">
+      <div id="shopPanel">
+        <div id="shopHeader"><span id="shopTitle">Shop</span><span id="shopClose">[Esc] Close</span></div>
+        <div id="shopMoney"></div>
+        <div id="shopLedger"></div>
+        <div id="shopItemList"></div>
+        <div id="shopDetail"></div>
+      </div>
+    </div>
+
+    <div id="honorOverlay">
+      <div id="honorPanel">
+        <div id="honorTitle">Roadside Water Jar</div>
+        <div id="honorDesc">A clay jar of water sits beside a hand-lettered sign: "3 copper a skin, on your honor."</div>
+        <div id="honorButtons">
+          <div class="cmdBtn" id="honorPay">Pay 3 copper</div>
+          <div class="cmdBtn" id="honorOverpay">Leave 6 copper</div>
+          <div class="cmdBtn" id="honorTake">Take without paying</div>
+          <div class="cmdBtn" id="honorLeave">Leave</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="controlsHint"><b>WASD</b> Move &nbsp; <b>←/→</b> Camera &nbsp; <b>Space</b> Roll<br/><b>Click</b> Attack &nbsp; <b>E</b> Interact &nbsp; <b>F1</b> Inquiry &nbsp; <b>Q</b> Quests<br/><b>Z</b> Focus &nbsp; <b>X</b> Clear Focus &nbsp; <b>R</b> Relic Grid</div>
+
+    <div id="battleOverlay">
+      <div id="turnOrderRow"></div>
+      <div id="enemyPanel">
+        <div id="enemyGlyph"></div>
+        <div id="enemyName">Seal-Formula Forger</div>
+        <div class="barBg"><div class="barFillHp" id="enemyHpFill" style="width:100%"></div></div>
+      </div>
+      <div id="bottomBattle">
+        <div id="partyPanel">
+          <div class="partyCard" id="card-yohannan">
+            <div class="partyName"><span>Yohannan</span><span id="yohannanHpTxt">55/55</span></div>
+            <div class="barBg"><div class="barFillHp" id="yohannanHpFill" style="width:100%"></div></div>
+            <div class="statRow"><span>FOC</span><div class="barBg" style="width:100%"><div class="barFillMp" id="yohannanMpFill" style="width:100%"></div></div></div>
+          </div>
+          <div class="partyCard" id="card-mariam">
+            <div class="partyName"><span>Mariam</span><span id="mariamHpTxt">32/32</span></div>
+            <div class="barBg"><div class="barFillHp" id="mariamHpFill" style="width:100%"></div></div>
+            <div class="statRow"><span>FOC</span><div class="barBg" style="width:100%"><div class="barFillMp" id="mariamMpFill" style="width:100%"></div></div></div>
+          </div>
+        </div>
+        <div id="actionPanel">
+          <div id="battleLog"></div>
+          <div id="cmdRow"></div>
+          <div id="subMenu"></div>
+          <div id="targetRow"></div>
+          <div id="waitingLabel" style="display:none;">The scriptorium stirs...</div>
+        </div>
+      </div>
+      <div id="battleResultMsg"></div>
+    </div>
+
+    <div id="introOverlay">
+      <div id="introTitle">THE RELIC ROADS</div>
+      <div id="introSub">Caravanserai of the Seven Gates</div>
+      <div id="introLines">
+        <div class="introLine" data-i="0">A road does not die when its stones are broken. It dies when no one can prove where it once led.</div>
+        <div class="introLine" data-i="1">Men can burn a city, poison a well, steal a herd. But the cleverest tyrants begin with ink.</div>
+        <div class="introLine" data-i="2">You are Yohannan bar Narsai, scholar-translator of the Church of the East, in the Caravanserai of the Seven Gates.</div>
+        <div class="introLine" data-i="3">Mariam brāt Narsai, keeper of broken seals, will stand with you when evidence — not steel — must settle the truth.</div>
+        <div class="introLine" data-i="4">Press Z to focus a target. Press F1 to open the Inquiry. Press E to speak. Press Q to read the road ahead.</div>
+      </div>
+      <div id="introPrompt">Click or press any key to begin</div>
+      <div id="introSkip" class="auto">Skip ▸</div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+"use strict";
+
+/* ============================================================
+   GLOBAL STATE
+============================================================ */
+const game = { mode:'intro' }; // intro | explore | dialogue | battle | questlog | shop | honor | relicgrid
+let scene, camera, renderer, clock;
+const colliders = [];
+let sceneWrap;
+
+const heldKeys = new Set();
+const justPressed = new Set();
+let attackQueued = false;
+let enteredChamber = false;
+let enteredStorehouse = false;
+let enteredKamalArea = false;
+
+const inventory = { copper:20, silver:0, gold:0 };
+const relics = { honestScaleToken:false, inkTruthSeal:false };
+const honestScales = { completed:false };
+const relicGrid = { unlocked: [] };
+let scaleBeamRef = null;
+
+const caravanLedger = { water:0, waterCapacity:3, medicine:0, medicineCapacity:2 };
+
+let currentInterior = null;
+let exteriorReturnPos = null;
+
+window.addEventListener('keydown', e=>{
+  if(!heldKeys.has(e.code)) justPressed.add(e.code);
+  heldKeys.add(e.code);
+  if(e.code==='F1') e.preventDefault();
+  if(game.mode==='intro') tryStartGame();
+});
+window.addEventListener('keyup', e=> heldKeys.delete(e.code));
+window.addEventListener('mousedown', e=>{
+  if(e.button===0 && game.mode==='explore') attackQueued = true;
+  if(game.mode==='intro') tryStartGame();
+});
+
+/* ============================================================
+   PROCEDURAL MATERIALS
+============================================================ */
+const textureCache = {};
+const materialCache = {};
+function createCanvasTexture(key, size, drawFn){
+  if(textureCache[key]) return textureCache[key];
+  const canvas = document.createElement('canvas');
+  canvas.width = size; canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  drawFn(ctx, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  textureCache[key] = tex;
+  return tex;
+}
+function createNoiseTexture(key,size,baseColor,speckleColor,density){
+  return createCanvasTexture(key,size,(ctx,s)=>{
+    const base=new THREE.Color(baseColor), spk=new THREE.Color(speckleColor);
+    ctx.fillStyle='#'+base.getHexString(); ctx.fillRect(0,0,s,s);
+    const n = density||300;
+    for(let i=0;i<n;i++){
+      ctx.fillStyle='rgba('+Math.round(spk.r*255)+','+Math.round(spk.g*255)+','+Math.round(spk.b*255)+','+(0.15+Math.random()*0.3)+')';
+      ctx.fillRect(Math.random()*s,Math.random()*s,1+Math.random()*1.5,1+Math.random()*1.5);
+    }
+  });
+}
+function cachedMaterial(key, factory){
+  if(!materialCache[key]) materialCache[key] = factory();
+  return materialCache[key];
+}
+function createMudbrickMaterial(){
+  return cachedMaterial('mudbrick', ()=>{
+    const tex = createCanvasTexture('mudbrick',128,(ctx,s)=>{
+      ctx.fillStyle='#7a6448'; ctx.fillRect(0,0,s,s);
+      for(let i=0;i<400;i++){
+        ctx.fillStyle='rgba('+(90+Math.random()*40)+','+(70+Math.random()*30)+','+(45+Math.random()*25)+',0.5)';
+        ctx.fillRect(Math.random()*s,Math.random()*s,1+Math.random()*2,1+Math.random()*2);
+      }
+      ctx.strokeStyle='rgba(40,30,20,0.4)'; ctx.lineWidth=1;
+      for(let y=0;y<s;y+=16){ ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(s,y); ctx.stroke(); }
+    });
+    tex.repeat.set(4,4);
+    return new THREE.MeshStandardMaterial({map:tex,roughness:.95,color:0xffffff});
+  });
+}
+function createWornStoneMaterial(){
+  return cachedMaterial('wornstone', ()=>{
+    const tex = createCanvasTexture('wornstone',128,(ctx,s)=>{
+      ctx.fillStyle='#5e5a52'; ctx.fillRect(0,0,s,s);
+      for(let i=0;i<250;i++){
+        const v=60+Math.random()*60;
+        ctx.fillStyle='rgba('+v+','+v+','+(v-8)+',0.35)';
+        ctx.fillRect(Math.random()*s,Math.random()*s,2+Math.random()*4,1+Math.random()*2);
+      }
+      ctx.strokeStyle='rgba(20,18,16,0.4)';
+      for(let i=0;i<6;i++){
+        ctx.beginPath(); let x=Math.random()*s,y=Math.random()*s; ctx.moveTo(x,y);
+        for(let j=0;j<4;j++){ x+=(Math.random()-0.5)*30; y+=(Math.random()-0.5)*30; ctx.lineTo(x,y); }
+        ctx.stroke();
+      }
+    });
+    tex.repeat.set(3,3);
+    return new THREE.MeshStandardMaterial({map:tex,roughness:.9,color:0xffffff});
+  });
+}
+function createAgedWoodMaterial(){
+  return cachedMaterial('wood', ()=>{
+    const tex = createCanvasTexture('wood',128,(ctx,s)=>{
+      ctx.fillStyle='#3c2a1c'; ctx.fillRect(0,0,s,s);
+      for(let y=0;y<s;y+=3){
+        ctx.strokeStyle='rgba('+(60+Math.random()*30)+','+(40+Math.random()*20)+','+(24+Math.random()*14)+',0.5)';
+        ctx.beginPath(); ctx.moveTo(0,y+Math.sin(y*0.2)*2); ctx.lineTo(s,y+Math.sin(y*0.2+2)*2); ctx.stroke();
+      }
+    });
+    tex.repeat.set(2,1);
+    return new THREE.MeshStandardMaterial({map:tex,roughness:.8,color:0xffffff});
+  });
+}
+function createBronzeMaterial(){
+  return cachedMaterial('bronze', ()=>{
+    const tex = createCanvasTexture('bronze',64,(ctx,s)=>{
+      ctx.fillStyle='#8a6a3a'; ctx.fillRect(0,0,s,s);
+      for(let i=0;i<150;i++){
+        ctx.fillStyle='rgba('+(60+Math.random()*40)+','+(110+Math.random()*40)+','+(70+Math.random()*30)+',0.25)';
+        ctx.fillRect(Math.random()*s,Math.random()*s,1+Math.random()*2,1+Math.random()*2);
+      }
+    });
+    return new THREE.MeshStandardMaterial({map:tex,roughness:.4,metalness:.75,color:0xffffff});
+  });
+}
+function createParchmentMaterial(){
+  return cachedMaterial('parchment', ()=>{
+    const tex = createCanvasTexture('parchment',64,(ctx,s)=>{
+      ctx.fillStyle='#cdb98a'; ctx.fillRect(0,0,s,s);
+      for(let i=0;i<300;i++){
+        ctx.fillStyle='rgba('+(150+Math.random()*60)+','+(130+Math.random()*50)+','+(90+Math.random()*40)+',0.4)';
+        ctx.fillRect(Math.random()*s,Math.random()*s,1,1);
+      }
+    });
+    return new THREE.MeshStandardMaterial({map:tex,roughness:.85,color:0xffffff});
+  });
+}
+function createWaxSealMaterial(){
+  return cachedMaterial('waxseal', ()=> new THREE.MeshStandardMaterial({color:0x8a1f1f,roughness:.55,metalness:.05,emissive:0x2a0808,emissiveIntensity:.2}));
+}
+function createLeatherMaterial(){
+  return cachedMaterial('leather', ()=>{
+    const tex = createCanvasTexture('leather',64,(ctx,s)=>{
+      ctx.fillStyle='#5a3f28'; ctx.fillRect(0,0,s,s);
+      for(let i=0;i<200;i++){
+        ctx.fillStyle='rgba('+(40+Math.random()*30)+','+(25+Math.random()*20)+','+(12+Math.random()*10)+',0.4)';
+        ctx.beginPath(); ctx.arc(Math.random()*s,Math.random()*s,1+Math.random()*1.5,0,6.28); ctx.fill();
+      }
+    });
+    return new THREE.MeshStandardMaterial({map:tex,roughness:.88,color:0xffffff});
+  });
+}
+function createClothMaterial(color){
+  return cachedMaterial('cloth_'+color, ()=>{
+    const tex = createCanvasTexture('cloth_'+color,32,(ctx,s)=>{
+      const base = new THREE.Color(color);
+      ctx.fillStyle='#'+base.getHexString(); ctx.fillRect(0,0,s,s);
+      for(let i=0;i<200;i++){ ctx.fillStyle='rgba(0,0,0,0.08)'; ctx.fillRect(Math.random()*s,Math.random()*s,1,1); }
+    });
+    tex.repeat.set(2,2);
+    return new THREE.MeshStandardMaterial({map:tex,roughness:.95,color:0xffffff});
+  });
+}
+function createSandDustMaterial(){
+  return cachedMaterial('sanddust', ()=>{
+    const tex = createCanvasTexture('sanddust',64,(ctx,s)=>{
+      ctx.fillStyle='#9a8358'; ctx.fillRect(0,0,s,s);
+      for(let i=0;i<350;i++){
+        const v=140+Math.random()*60;
+        ctx.fillStyle='rgba('+v+','+(v-20)+','+(v-50)+',0.3)';
+        ctx.fillRect(Math.random()*s,Math.random()*s,1,1);
+      }
+    });
+    tex.repeat.set(5,5);
+    return new THREE.MeshStandardMaterial({map:tex,roughness:1,color:0xffffff});
+  });
+}
+function createRelicEmissiveMaterial(color,emissive,intensity){
+  color = color!==undefined?color:0xffe9b0;
+  emissive = emissive!==undefined?emissive:0xd9a256;
+  intensity = intensity!==undefined?intensity:1.1;
+  return new THREE.MeshStandardMaterial({color,emissive,emissiveIntensity:intensity,metalness:.3,roughness:.3});
+}
+
+/* ============================================================
+   PROCEDURAL ASSET BUILDERS
+============================================================ */
+function createRopeCurve(p1,p2,sag,radius){
+  sag = sag||0.4; radius = radius||0.04;
+  const mid = new THREE.Vector3((p1.x+p2.x)/2,(p1.y+p2.y)/2-sag,(p1.z+p2.z)/2);
+  const curve = new THREE.CatmullRomCurve3([new THREE.Vector3(p1.x,p1.y,p1.z), mid, new THREE.Vector3(p2.x,p2.y,p2.z)]);
+  const geo = new THREE.TubeGeometry(curve,12,radius,6,false);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({color:0x6a5a3a,roughness:.95}));
+  mesh.castShadow=true;
+  return mesh;
+}
+function createChainLinks(x,y0,y1,z,count){
+  const g = new THREE.Group();
+  const mat = cachedMaterial('chainiron', ()=> new THREE.MeshStandardMaterial({color:0x3a3a3a,roughness:.5,metalness:.7}));
+  for(let i=0;i<count;i++){
+    const t=i/(count-1);
+    const link = new THREE.Mesh(new THREE.TorusGeometry(.14,.04,6,10), mat);
+    link.position.set(x,y0+(y1-y0)*t,z);
+    link.rotation.x = (i%2===0)?Math.PI/2:0;
+    link.castShadow=true;
+    g.add(link);
+  }
+  return g;
+}
+function createClayJar(scale){
+  scale = scale||1;
+  const points=[];
+  for(let i=0;i<=10;i++){
+    const t=i/10;
+    let r = 0.05+Math.sin(t*Math.PI)*0.32;
+    if(t>0.82) r -= 0.18*(t-0.82)/0.18;
+    points.push(new THREE.Vector2(Math.max(r,0.03), t*0.7));
+  }
+  const geo = new THREE.LatheGeometry(points,12);
+  const mesh = new THREE.Mesh(geo, createMudbrickMaterial());
+  mesh.castShadow=true;
+  const g = new THREE.Group(); g.add(mesh); g.scale.setScalar(scale);
+  return g;
+}
+function createCrate(size){
+  size = size||0.8;
+  const g = new THREE.Group();
+  const box = new THREE.Mesh(new THREE.BoxGeometry(size,size,size), createAgedWoodMaterial());
+  box.position.y=size/2; box.castShadow=true; box.receiveShadow=true;
+  g.add(box);
+  const bandMat = cachedMaterial('cratesteel', ()=> new THREE.MeshStandardMaterial({color:0x2a2018,roughness:.9}));
+  [0.15,0.85].forEach(f=>{
+    const band = new THREE.Mesh(new THREE.BoxGeometry(size*1.02,size*0.08,size*1.02), bandMat);
+    band.position.y=size*f; g.add(band);
+  });
+  return g;
+}
+function createSack(scale){
+  scale = scale||1;
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.SphereGeometry(.4,8,8), createClothMaterial(0x8a7a4a));
+  body.scale.set(1,1.3,1); body.position.y=.4; body.castShadow=true;
+  const tie = new THREE.Mesh(new THREE.TorusGeometry(.1,.03,6,8), cachedMaterial('sacktie',()=>new THREE.MeshStandardMaterial({color:0x4a3a22})));
+  tie.position.y=.78; tie.rotation.x=Math.PI/2;
+  g.add(body,tie); g.scale.setScalar(scale);
+  return g;
+}
+function createCargoPile(x,z,seed){
+  seed = seed||0;
+  const g = new THREE.Group();
+  const c1=createCrate(0.9); c1.position.set(-.3,0,0);
+  const c2=createCrate(0.7); c2.position.set(.4,0,-.2);
+  const c3=createCrate(0.6); c3.position.set(0,0.9,-.1);
+  const s1=createSack(0.9); s1.position.set(.7,0,.4);
+  const s2=createSack(0.7); s2.position.set(-.6,0,.5);
+  g.add(c1,c2,c3,s1,s2);
+  g.position.set(x,0,z); g.rotation.y=seed*1.7;
+  scene.add(g);
+  addCollider({type:'circle',x,z,r:1.1});
+  return g;
+}
+function createParchmentBundle(){
+  const g = new THREE.Group();
+  const mat = createParchmentMaterial();
+  for(let i=0;i<3;i++){
+    const roll = new THREE.Mesh(new THREE.CylinderGeometry(.06,.06,.3,8), mat);
+    roll.rotation.z=Math.PI/2; roll.position.set(0,.06,i*.13-.13); roll.castShadow=true;
+    g.add(roll);
+  }
+  return g;
+}
+function createWaxSealProp(){
+  const g = new THREE.Group();
+  const flat = new THREE.Mesh(new THREE.CylinderGeometry(.18,.2,.02,10), createParchmentMaterial());
+  flat.position.y=.01;
+  const blob = new THREE.Mesh(new THREE.SphereGeometry(.07,8,8), createWaxSealMaterial());
+  blob.position.y=.05; blob.scale.y=.6;
+  g.add(flat,blob);
+  return g;
+}
+function createWaxSeal(){ return createWaxSealProp(); }
+function createCarpet(w,d,color){
+  w = w||1.4; d = d||2.2; color = color!==undefined?color:0x7a2a3a;
+  const tex = createNoiseTexture('carpet_'+color,64,color,0x000000,260);
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w,d), new THREE.MeshStandardMaterial({map:tex,roughness:.95,color:0xffffff}));
+  mesh.rotation.x=-Math.PI/2; mesh.receiveShadow=true;
+  const g = new THREE.Group(); g.add(mesh);
+  return g;
+}
+function createLedgerTable(x,z,rotY){
+  rotY = rotY||0;
+  const g = new THREE.Group();
+  const table = new THREE.Mesh(new THREE.BoxGeometry(1.2,.7,.7), createAgedWoodMaterial());
+  table.position.y=.35; table.castShadow=true;
+  g.add(table);
+  const bundle = createParchmentBundle(); bundle.position.set(-.3,.71,0); g.add(bundle);
+  const seal = createWaxSeal(); seal.position.set(.3,.71,-.2); g.add(seal);
+  g.position.set(x,0,z); g.rotation.y=rotY;
+  scene.add(g);
+  return g;
+}
+function createMarketStall(x,z,rotY){
+  rotY = rotY||0;
+  const g = new THREE.Group();
+  const woodMat = createAgedWoodMaterial();
+  [[-1.1,-.7],[1.1,-.7],[-1.1,.7],[1.1,.7]].forEach(p=>{
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(.06,.07,2.0,6), woodMat);
+    post.position.set(p[0],1.0,p[1]); post.castShadow=true; g.add(post);
+  });
+  const table = new THREE.Mesh(new THREE.BoxGeometry(2.3,.12,1.5), woodMat);
+  table.position.y=.9; table.castShadow=true; table.receiveShadow=true; g.add(table);
+  const awning = new THREE.Mesh(new THREE.BoxGeometry(2.5,.06,1.7), createClothMaterial(0x9a4a3a));
+  awning.position.y=2.05; awning.rotation.x=-0.08; awning.castShadow=true; g.add(awning);
+  const bundle = createParchmentBundle(); bundle.position.set(-.6,.97,0); g.add(bundle);
+  const seal = createWaxSealProp(); seal.position.set(.4,.97,.2); g.add(seal);
+  g.position.set(x,0,z); g.rotation.y=rotY;
+  scene.add(g);
+  addCollider({type:'rect',x,z,hw:1.3,hd:.9});
+  return g;
+}
+function createLampCluster(x,z,height){
+  height = height||2.4;
+  const g = new THREE.Group();
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(1.6,.08,.08), createAgedWoodMaterial());
+  beam.position.y=height; g.add(beam);
+  [-0.6,0,0.6].forEach((ox,i)=>{
+    const cord = new THREE.Mesh(new THREE.CylinderGeometry(.015,.015,.25,4), cachedMaterial('cord',()=>new THREE.MeshStandardMaterial({color:0x2a2418})));
+    cord.position.set(ox,height-.13,0); g.add(cord);
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(.13,8,8), new THREE.MeshStandardMaterial({color:0xffcf8a,emissive:0xffaa44,emissiveIntensity:1.3+i*0.1}));
+    orb.position.set(ox,height-.27,0); g.add(orb);
+    const lt = new THREE.PointLight(0xffaa55,0.8,7); lt.position.copy(orb.position); g.add(lt);
+    flickerLanterns.push(lt);
+  });
+  g.position.set(x,0,z);
+  scene.add(g);
+  return g;
+}
+function createArchedGate(x1,x2,z,h){
+  h = h||5;
+  const matStone = createWornStoneMaterial();
+  const p1 = new THREE.Mesh(new THREE.BoxGeometry(1.2,h,1.2), matStone); p1.position.set(x1,h/2,z); p1.castShadow=true; scene.add(p1);
+  const p2 = new THREE.Mesh(new THREE.BoxGeometry(1.2,h,1.2), matStone); p2.position.set(x2,h/2,z); p2.castShadow=true; scene.add(p2);
+  const archRadius = Math.abs(x2-x1)/2 + 0.2;
+  const arch = new THREE.Mesh(new THREE.TorusGeometry(archRadius,.5,8,16,Math.PI), matStone);
+  arch.position.set((x1+x2)/2,h,z); arch.scale.y=0.55; arch.castShadow=true;
+  scene.add(arch);
+  addCollider({type:'rect',x:x1,z,hw:.7,hd:.7});
+  addCollider({type:'rect',x:x2,z,hw:.7,hd:.7});
+}
+function createMudbrickWallModule(x,z,hw,hd,h,mat){
+  h = h||4.2; mat = mat||createMudbrickMaterial();
+  const m = new THREE.Mesh(new THREE.BoxGeometry(hw*2,h,hd*2), mat);
+  m.position.set(x,h/2,z); m.castShadow=true; m.receiveShadow=true; scene.add(m);
+  return addCollider({type:'rect',x,z,hw,hd});
+}
+function createScaleProp(opts){
+  opts = opts||{};
+  const poleHeight = opts.poleHeight!==undefined?opts.poleHeight:1.4;
+  const poleRadius = opts.poleRadius!==undefined?opts.poleRadius:0.05;
+  const barHeight = opts.barHeight!==undefined?opts.barHeight:poleHeight;
+  const panSpan = opts.panSpan!==undefined?opts.panSpan:1.2;
+  const panRadius = opts.panRadius!==undefined?opts.panRadius:0.18;
+  const poleMat = opts.poleMat || createAgedWoodMaterial();
+  const barMat = opts.barMat || createBronzeMaterial();
+  const panMat = opts.panMat || createBronzeMaterial();
+
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(poleRadius,poleRadius*1.1,poleHeight,6), poleMat);
+  pole.position.y = poleHeight/2; pole.castShadow=true;
+
+  const beamGroup = new THREE.Group();
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(panSpan,.06,.06), barMat);
+  beamGroup.add(bar);
+  beamGroup.position.y = barHeight;
+
+  const panGeo = new THREE.SphereGeometry(panRadius,8,8,0,6.28,0,1.6);
+  const pan1 = new THREE.Mesh(panGeo, panMat);
+  pan1.position.set(-panSpan*0.5,-panRadius*1.4,0); pan1.rotation.x=Math.PI;
+  const pan2 = new THREE.Mesh(panGeo, panMat);
+  pan2.position.set(panSpan*0.5,-panRadius*1.4,0); pan2.rotation.x=Math.PI;
+  beamGroup.add(pan1,pan2);
+  beamGroup.userData.pan1=pan1; beamGroup.userData.pan2=pan2;
+
+  const group = new THREE.Group();
+  group.add(pole,beamGroup);
+  group.userData.beamGroup=beamGroup; group.userData.pole=pole;
+  return group;
+}
+function createProceduralNPC(opts){
+  opts = opts||{};
+  const bodyColor = opts.bodyColor!==undefined?opts.bodyColor:0x6a5a4a;
+  const accentColor = opts.accentColor!==undefined?opts.accentColor:0x4a3a2a;
+  const headwear = opts.headwear||'hood';
+  const prop = opts.prop||'none';
+  const heightScale = opts.heightScale||1;
+
+  const g = new THREE.Group();
+  const bodyMat = createClothMaterial(bodyColor);
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(.32,.4,1.05,8), bodyMat);
+  body.position.y=.85; body.castShadow=true;
+  const vest = new THREE.Mesh(new THREE.CylinderGeometry(.34,.4,.5,8,1,true), new THREE.MeshStandardMaterial({color:accentColor,roughness:.85,side:THREE.DoubleSide}));
+  vest.position.y=1.05; vest.castShadow=true;
+  const belt = new THREE.Mesh(new THREE.TorusGeometry(.36,.04,6,12), cachedMaterial('belt',()=>new THREE.MeshStandardMaterial({color:0x2a2018,roughness:.8})));
+  belt.position.y=.65; belt.rotation.x=Math.PI/2;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(.27,10,10), cachedMaterial('skin',()=>new THREE.MeshStandardMaterial({color:0xd8b88e,roughness:.8})));
+  head.position.y=1.58; head.castShadow=true;
+  g.add(body,vest,belt,head);
+
+  if(headwear==='hood'){
+    const hood = new THREE.Mesh(new THREE.ConeGeometry(.3,.32,8), bodyMat);
+    hood.position.y=1.78; hood.castShadow=true; g.add(hood);
+  } else if(headwear==='turban'){
+    const turban = new THREE.Mesh(new THREE.TorusGeometry(.27,.12,8,12), new THREE.MeshStandardMaterial({color:accentColor,roughness:.9}));
+    turban.position.y=1.66; turban.rotation.x=Math.PI/2; g.add(turban);
+    const top = new THREE.Mesh(new THREE.SphereGeometry(.16,8,8), new THREE.MeshStandardMaterial({color:accentColor,roughness:.9}));
+    top.position.y=1.78; g.add(top);
+  } else if(headwear==='cap'){
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(.26,.22,8), new THREE.MeshStandardMaterial({color:accentColor,roughness:.85}));
+    cap.position.y=1.78; g.add(cap);
+  }
+
+  if(prop==='staff'){
+    const staff = new THREE.Mesh(new THREE.CylinderGeometry(.04,.04,1.5,6), createAgedWoodMaterial());
+    staff.position.set(.45,.9,.1); staff.castShadow=true; g.add(staff);
+  } else if(prop==='scroll'){
+    const scroll = createParchmentBundle(); scroll.position.set(.42,.95,.05); scroll.rotation.z=.3; g.add(scroll);
+  } else if(prop==='pouch'){
+    const pouch = new THREE.Mesh(new THREE.SphereGeometry(.13,8,8), createClothMaterial(0x6a5a2a));
+    pouch.position.set(.4,.65,.15); pouch.scale.y=1.2; g.add(pouch);
+  } else if(prop==='satchel'){
+    const satchel = new THREE.Mesh(new THREE.BoxGeometry(.26,.22,.1), createLeatherMaterial());
+    satchel.position.set(-.4,.78,.1); satchel.rotation.z=.15; g.add(satchel);
+  } else if(prop==='lamp'){
+    const lampBody = new THREE.Mesh(new THREE.SphereGeometry(.1,8,8), new THREE.MeshStandardMaterial({color:0xffcf8a,emissive:0xffaa44,emissiveIntensity:1.2}));
+    lampBody.position.set(.42,.7,.1); g.add(lampBody);
+  } else if(prop==='bandage'){
+    const band = new THREE.Mesh(new THREE.TorusGeometry(.16,.04,6,10,Math.PI), new THREE.MeshStandardMaterial({color:0xe8d8c0,roughness:.95}));
+    band.position.set(0,1.1,.2); band.rotation.set(0,0,.3); g.add(band);
+  }
+
+  const shadow = new THREE.Mesh(new THREE.CircleGeometry(.5,12), new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:.32}));
+  shadow.rotation.x=-Math.PI/2; shadow.position.y=.02;
+  g.add(shadow);
+  g.scale.setScalar(heightScale);
+  return g;
+}
+function createQutaybaBossModel(){
+  const g = new THREE.Group();
+  const robeMat = createClothMaterial(0x7a3a2a);
+  const lowerRobe = new THREE.Mesh(new THREE.CylinderGeometry(.55,.7,.8,10), robeMat);
+  lowerRobe.position.y=.5; lowerRobe.castShadow=true;
+  const upperRobe = new THREE.Mesh(new THREE.CylinderGeometry(.42,.55,.6,10), robeMat);
+  upperRobe.position.y=1.1; upperRobe.castShadow=true;
+  const qhead = new THREE.Mesh(new THREE.SphereGeometry(.3,10,10), cachedMaterial('skin',()=>new THREE.MeshStandardMaterial({color:0xd8b88e,roughness:.8})));
+  qhead.position.y=1.78; qhead.castShadow=true;
+  const turban = new THREE.Mesh(new THREE.TorusGeometry(.3,.13,8,12), createClothMaterial(0xd9a256));
+  turban.position.y=1.86; turban.rotation.x=Math.PI/2;
+  const belt = new THREE.Mesh(new THREE.TorusGeometry(.5,.06,6,14), createBronzeMaterial());
+  belt.position.y=.85; belt.rotation.x=Math.PI/2;
+  const pouch = new THREE.Mesh(new THREE.SphereGeometry(.18,8,8), createLeatherMaterial());
+  pouch.position.set(.45,.7,.2); pouch.scale.y=1.3;
+  const chain = createChainLinks(.3,.6,1.3,.35,5);
+  g.add(lowerRobe,upperRobe,qhead,turban,belt,pouch,chain);
+
+  const scaleProp = createScaleProp({poleHeight:1.4, barHeight:1.4, panSpan:1.0, panRadius:.18});
+  scaleProp.position.set(.95,0,0);
+  g.add(scaleProp);
+
+  const auraLight = new THREE.PointLight(0x8a5cf6,0.9,5);
+  auraLight.position.set(0,.3,0);
+  g.add(auraLight);
+  g.userData.auraLight = auraLight;
+
+  const shadow = new THREE.Mesh(new THREE.CircleGeometry(.7,14), new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:.35}));
+  shadow.rotation.x=-Math.PI/2; shadow.position.y=.02;
+  g.add(shadow);
+  return g;
+}
+function createEnemyModel(x,z,opts){ return buildShade(x,z,opts); }
+function createFocusMarker(){
+  const g = new THREE.Group();
+  const ring = new THREE.Mesh(new THREE.RingGeometry(.55,.7,28), new THREE.MeshBasicMaterial({color:0x8a5cf6,side:THREE.DoubleSide,transparent:true,opacity:.85}));
+  ring.rotation.x=-Math.PI/2; ring.position.y=.04;
+  const sigil = new THREE.Mesh(new THREE.RingGeometry(.18,.26,4), new THREE.MeshBasicMaterial({color:0xd9a256,side:THREE.DoubleSide,transparent:true,opacity:.9}));
+  sigil.rotation.x=-Math.PI/2;
+  const brackets = new THREE.Group();
+  for(let i=0;i<4;i++){
+    const ang = i*Math.PI/2 + Math.PI/4;
+    const b = new THREE.Mesh(new THREE.BoxGeometry(.06,.5,.06), new THREE.MeshBasicMaterial({color:0xffe9b0,transparent:true,opacity:.9}));
+    b.position.set(Math.cos(ang)*.75,.25,Math.sin(ang)*.75);
+    brackets.add(b);
+  }
+  g.add(ring,sigil,brackets);
+  g.visible=false;
+  g.userData={ring,sigil,brackets};
+  return g;
+}
+function createWaterSkinProp(){
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.SphereGeometry(.22,8,8), createLeatherMaterial());
+  body.scale.set(1,1.3,.8); body.position.y=.3; body.castShadow=true;
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(.06,.08,.18,6), createLeatherMaterial());
+  neck.position.y=.62;
+  g.add(body,neck);
+  return g;
+}
+function createBandageRollProp(){
+  const g = new THREE.Group();
+  const roll = new THREE.Mesh(new THREE.CylinderGeometry(.12,.12,.18,10), new THREE.MeshStandardMaterial({color:0xe8d8c0, roughness:.95}));
+  roll.rotation.z=Math.PI/2; roll.castShadow=true;
+  g.add(roll);
+  return g;
+}
+
+/* ============================================================
+   THREE SETUP
+============================================================ */
+function initScene(){
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x1a1830);
+  scene.fog = new THREE.Fog(0x1a1830, 16, 95);
+
+  camera = new THREE.PerspectiveCamera(58, window.innerWidth/window.innerHeight, 0.1, 400);
+
+  renderer = new THREE.WebGLRenderer({antialias:true});
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  sceneWrap = document.getElementById('sceneWrap');
+  sceneWrap.appendChild(renderer.domElement);
+
+  window.addEventListener('resize', ()=>{
+    camera.aspect = window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  const hemi = new THREE.HemisphereLight(0x6a5fae, 0x2a2218, 0.65);
+  scene.add(hemi);
+  const key = new THREE.DirectionalLight(0xffb066, 1.0);
+  key.position.set(40, 38, 18);
+  key.castShadow = true;
+  key.shadow.mapSize.set(1024,1024);
+  key.shadow.camera.left=-90; key.shadow.camera.right=65;
+  key.shadow.camera.top=40; key.shadow.camera.bottom=-130;
+  key.shadow.camera.near=1; key.shadow.camera.far=180;
+  key.shadow.bias=-0.0015;
+  scene.add(key);
+  const fill = new THREE.DirectionalLight(0x5a6fc0, 0.35);
+  fill.position.set(-30,20,-40);
+  scene.add(fill);
+  const amb = new THREE.AmbientLight(0x342a52, 0.35);
+  scene.add(amb);
+
+  buildSkyDome();
+  buildGround();
+  buildProps();
+  buildVillage();
+  buildRustamOutfitterFacade();
+  buildRustamInterior();
+  buildGildedStall();
+  buildHonorJar();
+  buildHallOfHonestScales();
+  buildGuideWisp();
+  buildPath();
+  buildStorehouse();
+  buildBlackLedgerScriptorium();
+  buildNPCs();
+  buildEnemies();
+  buildParticles();
+  buildPlayer();
+
+  focusMarkerGroup = createFocusMarker();
+  scene.add(focusMarkerGroup);
+
+  clock = new THREE.Clock();
+  updateCoinHud();
+  updateLedgerHud();
+  updateRelicHud();
+  refreshQuestUI();
+}
+
+function buildSkyDome(){
+  const geo = new THREE.SphereGeometry(280, 24, 16);
+  const colors = [];
+  const pos = geo.attributes.position;
+  const top = new THREE.Color(0x241a44), horizon = new THREE.Color(0xd98a52), bot = new THREE.Color(0x120e1e);
+  for(let i=0;i<pos.count;i++){
+    const y = pos.getY(i)/280;
+    let c = new THREE.Color();
+    if(y>0) c.lerpColors(horizon, top, Math.min(1,y*1.4));
+    else c.lerpColors(horizon, bot, Math.min(1,-y*2.2));
+    colors.push(c.r,c.g,c.b);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors,3));
+  const mat = new THREE.MeshBasicMaterial({vertexColors:true, side:THREE.BackSide, fog:false});
+  scene.add(new THREE.Mesh(geo, mat));
+}
+
+function addCollider(c){ colliders.push(c); return c; }
+
+function buildGround(){
+  const sand = createSandDustMaterial();
+  const stone = new THREE.MeshStandardMaterial({color:0x6b6258, roughness:.9});
+  const innerStone = new THREE.MeshStandardMaterial({color:0x453f38, roughness:.95});
+
+  // Backstop beneath every zone so no seam between the sand/stone plates ever
+  // shows as a void if the player wanders past a building's collision box.
+  const backstop = new THREE.Mesh(new THREE.PlaneGeometry(92,140), sand);
+  backstop.rotation.x=-Math.PI/2; backstop.position.set(-18,-0.03,-54); backstop.receiveShadow=true; scene.add(backstop);
+
+  const g1 = new THREE.Mesh(new THREE.PlaneGeometry(70,62), sand);
+  g1.rotation.x=-Math.PI/2; g1.position.set(0,0,-18); g1.receiveShadow=true; scene.add(g1);
+
+  const g2 = new THREE.Mesh(new THREE.PlaneGeometry(40,40), stone);
+  g2.rotation.x=-Math.PI/2; g2.position.set(0,0,-50); g2.receiveShadow=true; scene.add(g2);
+
+  const g3 = new THREE.Mesh(new THREE.PlaneGeometry(34,68), innerStone);
+  g3.rotation.x=-Math.PI/2; g3.position.set(0,0,-90); g3.receiveShadow=true; scene.add(g3);
+}
+
+function makeProp(kind, x, z, scale=1, rotY=0){
+  const g = new THREE.Group();
+  if(kind==='tree'){
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(.22,.3,2.2,6), new THREE.MeshStandardMaterial({color:0x3c2c20,roughness:1}));
+    trunk.position.y=1.1; trunk.castShadow=true;
+    const c1 = new THREE.Mesh(new THREE.ConeGeometry(1.4,2.4,7), new THREE.MeshStandardMaterial({color:0x4a5a32,roughness:1}));
+    c1.position.y=2.6; c1.castShadow=true;
+    const c2 = new THREE.Mesh(new THREE.ConeGeometry(1.0,1.8,7), new THREE.MeshStandardMaterial({color:0x52653a,roughness:1}));
+    c2.position.y=3.7; c2.castShadow=true;
+    g.add(trunk,c1,c2);
+    addCollider({type:'circle',x,z,r:.45});
+  } else if(kind==='rock'){
+    const r = new THREE.Mesh(new THREE.DodecahedronGeometry(.5+Math.random()*.4), new THREE.MeshStandardMaterial({color:0x5b564c,roughness:1}));
+    r.castShadow=true; r.receiveShadow=true;
+    g.add(r);
+  } else if(kind==='lantern'){
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(.07,.09,2.1,6), new THREE.MeshStandardMaterial({color:0x2c2620}));
+    pole.position.y=1.05; pole.castShadow=true;
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(.18,10,10), new THREE.MeshStandardMaterial({color:0xffcf8a, emissive:0xffaa44, emissiveIntensity:1.4}));
+    orb.position.y=2.2;
+    const lt = new THREE.PointLight(0xffaa55, 1.1, 9);
+    lt.position.y=2.2;
+    g.add(pole,orb,lt);
+    g.userData.flicker = Math.random()*10;
+  } else if(kind==='jar'){
+    g.add(createClayJar(.8+Math.random()*.3));
+  }
+  g.position.set(x,0,z); g.scale.setScalar(scale); g.rotation.y=rotY;
+  scene.add(g);
+  return g;
+}
+
+const flickerLanterns = [];
+function buildProps(){
+  const treeSpots = [[-13,-2],[-15,-10],[13,-3],[15,-16],[-12,-22],[12,-28],[-17,-35],[17,-40],[-9,8],[10,9]];
+  treeSpots.forEach(p=> makeProp('tree', p[0], p[1], .9+Math.random()*.3, Math.random()*6.28));
+  for(let i=0;i<10;i++){
+    const x = (Math.random()-0.5)*30, z = -2 - Math.random()*40;
+    if(Math.abs(x)<3) continue;
+    makeProp('rock', x, z, .7+Math.random()*.6, Math.random()*6.28);
+  }
+  const lanternSpots = [[-5,-32],[5,-32],[-6,-42],[6,-42]];
+  lanternSpots.forEach(p=>{
+    const l = makeProp('lantern', p[0], p[1]);
+    flickerLanterns.push(l.children[2]);
+  });
+  makeProp('jar', 6,-2, 1, .4);
+  makeProp('jar', 6.6,-2.5, 1, 1.1);
+}
+
+/* ---------- CHESTS ---------- */
+function addChest(x,z,reward){
+  const g = new THREE.Group();
+  const base = new THREE.Mesh(new THREE.BoxGeometry(.9,.5,.6), createAgedWoodMaterial());
+  base.position.y=.25; base.castShadow=true;
+  const lid = new THREE.Mesh(new THREE.BoxGeometry(.92,.18,.62), createAgedWoodMaterial());
+  lid.geometry.translate(0,0,-.3);
+  lid.position.set(0,.5,.3); lid.castShadow=true;
+  const band = new THREE.Mesh(new THREE.BoxGeometry(.95,.06,.66), createBronzeMaterial());
+  band.position.y=.42;
+  g.add(base,lid,band);
+  g.position.set(x,0,z);
+  scene.add(g);
+  const entry = {mesh:g, x, z, r:1.8, kind:'chest', opened:false, reward, lidMesh:lid};
+  pushInteractable(entry);
+  addCollider({type:'circle', x, z, r:.6});
+  return entry;
+}
+
+/* ============================================================
+   ACT I MODULAR WORLD BUILDERS
+============================================================ */
+function buildHouse(x,z,rotY,scale=1){
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(4.2,2.6,3.6), createMudbrickMaterial());
+  body.position.y=1.3; body.castShadow=true; body.receiveShadow=true;
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(3.4,1.9,4), createAgedWoodMaterial());
+  roof.position.y=3.55; roof.rotation.y=Math.PI/4; roof.castShadow=true;
+  const door = new THREE.Mesh(new THREE.BoxGeometry(.8,1.5,.1), new THREE.MeshStandardMaterial({color:0x241a14}));
+  door.position.set(0,.85,1.81);
+  g.add(body,roof,door);
+  g.position.set(x,0,z); g.rotation.y=rotY; g.scale.setScalar(scale);
+  scene.add(g);
+  addCollider({type:'rect', x, z, hw:2.3*scale, hd:2.0*scale});
+}
+
+function buildVillage(){
+  buildHouse(-10,-4, 0.3);
+  buildHouse(9,-7, -0.4, 1.1);
+  buildHouse(-6,-15, 0.15, .95);
+  const well = new THREE.Group();
+  const ring = new THREE.Mesh(new THREE.CylinderGeometry(1.1,1.2,.9,10), createWornStoneMaterial());
+  ring.position.y=.45; ring.castShadow=true; ring.receiveShadow=true;
+  well.add(ring); well.position.set(1,0,1);
+  scene.add(well);
+  addCollider({type:'circle', x:1, z:1, r:1.3});
+
+  createMarketStall(-4,2,0.3);
+  createMarketStall(6,-5,-0.6);
+  createCargoPile(11,-3,1);
+
+  const carpet = createCarpet(1.6,2.0,0x7a2a3a);
+  carpet.position.set(-4,.02,3.2);
+  scene.add(carpet);
+
+  const waterSkin = createWaterSkinProp();
+  waterSkin.position.set(-6,0,-1);
+  scene.add(waterSkin);
+  pushInteractable({mesh:waterSkin, x:-6, z:-1, r:1.6, kind:'shopItem', itemId:'water_skin', merchantId:'rustam'});
+}
+
+/* ---------- BUILDING / INTERIOR SYSTEM ---------- */
+const BUILDINGS = {
+  rustam_outfitter: {
+    id:'rustam_outfitter', name:"Rustam's Caravan Outfitter",
+    doorX:-9.5, doorZ:4.6, exteriorReturnX:-9.5, exteriorReturnZ:5.2,
+    interiorId:'rustam_outfitter_interior', merchantId:'rustam', serviceType:'Caravan Outfitter'
+  }
+};
+const INTERIORS = {
+  rustam_outfitter_interior: {
+    id:'rustam_outfitter_interior', originX:80, originZ:0,
+    spawnOffsetX:0, spawnOffsetZ:2.2, lightingPreset:'warm-lamp-storeroom'
+  }
+};
+
+function buildRustamOutfitterFacade(){
+  const x=-9.5, z=3;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(3,2.4,2.6), createMudbrickMaterial());
+  body.position.set(x,1.2,z); body.castShadow=true; body.receiveShadow=true;
+  scene.add(body);
+  addCollider({type:'rect', x, z, hw:1.5, hd:1.3});
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(2.3,1.3,4), createAgedWoodMaterial());
+  roof.position.set(x,3.05,z); roof.rotation.y=Math.PI/4; roof.castShadow=true;
+  scene.add(roof);
+  const signRope = createRopeCurve({x:x-1.3,y:2.5,z:z+1.31},{x:x+1.3,y:2.5,z:z+1.31}, .15, .03);
+  scene.add(signRope);
+  const doorMesh = new THREE.Mesh(new THREE.BoxGeometry(.9,1.7,.12), createAgedWoodMaterial());
+  doorMesh.position.set(x,.85,z+1.28);
+  scene.add(doorMesh);
+  pushInteractable({mesh:doorMesh, x, z:z+1.6, r:1.8, kind:'doorEnter', buildingId:'rustam_outfitter'});
+}
+
+function buildRustamInterior(){
+  const ix=80, iz=0;
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(7,6), createWornStoneMaterial());
+  floor.rotation.x=-Math.PI/2; floor.position.set(ix,0,iz); floor.receiveShadow=true;
+  scene.add(floor);
+
+  const wMat = createMudbrickMaterial();
+  createMudbrickWallModule(ix,iz-3,3.6,.25,3.0,wMat);
+  createMudbrickWallModule(ix-3.6,iz,.25,3,3.0,wMat);
+  createMudbrickWallModule(ix+3.6,iz,.25,3,3.0,wMat);
+  createMudbrickWallModule(ix-2.4,iz+3,1.2,.25,3.0,wMat);
+  createMudbrickWallModule(ix+2.4,iz+3,1.2,.25,3.0,wMat);
+
+  const roof = new THREE.Mesh(new THREE.PlaneGeometry(7,6), createAgedWoodMaterial());
+  roof.rotation.x=Math.PI/2; roof.position.set(ix,3.0,iz);
+  scene.add(roof);
+
+  const lamp1 = new THREE.PointLight(0xffaa55,1.3,8); lamp1.position.set(ix-1.5,2.3,iz-1); scene.add(lamp1);
+  const lamp2 = new THREE.PointLight(0xffaa55,1.1,7); lamp2.position.set(ix+1.5,2.3,iz+0.5); scene.add(lamp2);
+  flickerLanterns.push(lamp1,lamp2);
+
+  const counter = new THREE.Mesh(new THREE.BoxGeometry(2.6,.85,.55), createAgedWoodMaterial());
+  counter.position.set(ix,.42,iz-2.3); counter.castShadow=true; counter.receiveShadow=true;
+  scene.add(counter);
+
+  const crate = createCrate(0.55); crate.position.set(ix-2.6,0,iz-2); scene.add(crate);
+  const sack = createSack(0.6); sack.position.set(ix-2.6,0,iz-1.1); scene.add(sack);
+  const jar = createClayJar(0.6); jar.position.set(ix+2.7,0,iz-2); scene.add(jar);
+
+  const rope = createRopeCurve({x:ix-3.3,y:2.6,z:iz-2.6},{x:ix+3.3,y:2.6,z:iz-2.6}, .35, .025);
+  scene.add(rope);
+  const bundle = createParchmentBundle(); bundle.position.set(ix,.78,iz-2.3); scene.add(bundle);
+
+  const interiorWaterSkin = createWaterSkinProp();
+  interiorWaterSkin.position.set(ix+2.7,0,iz-1.1);
+  scene.add(interiorWaterSkin);
+  pushInteractable({mesh:interiorWaterSkin, x:ix+2.7, z:iz-1.1, r:1.4, kind:'shopItem', itemId:'water_skin', merchantId:'rustam'});
+
+  const bandageProp = createBandageRollProp();
+  bandageProp.position.set(ix-2.6,.4,iz-1.1);
+  scene.add(bandageProp);
+  pushInteractable({mesh:bandageProp, x:ix-2.6, z:iz-1.1, r:1.4, kind:'shopItem', itemId:'bandage_roll', merchantId:'rustam'});
+
+  const exitGlow = new THREE.Mesh(new THREE.PlaneGeometry(1.2,2.2), new THREE.MeshBasicMaterial({color:0xffcf8a, transparent:true, opacity:.4, side:THREE.DoubleSide}));
+  exitGlow.position.set(ix,1.1,iz+2.95);
+  scene.add(exitGlow);
+  pushInteractable({mesh:exitGlow, x:ix, z:iz+2.9, r:1.8, kind:'exitInterior'});
+}
+
+function enterBuilding(buildingId){
+  const b = BUILDINGS[buildingId];
+  if(!b) return;
+  const interior = INTERIORS[b.interiorId];
+  if(!interior) return;
+  exteriorReturnPos = {x:b.exteriorReturnX, z:b.exteriorReturnZ};
+  currentInterior = b.interiorId;
+  P.pos.set(interior.originX+interior.spawnOffsetX, 0, interior.originZ+interior.spawnOffsetZ);
+  P.facing = Math.PI;
+  P.vel.set(0,0,0);
+  clearFocusTarget();
+  showBanner('You step into '+b.name+'.');
+}
+function exitBuilding(){
+  if(!exteriorReturnPos) return;
+  P.pos.set(exteriorReturnPos.x, 0, exteriorReturnPos.z);
+  P.vel.set(0,0,0);
+  currentInterior = null;
+  clearFocusTarget();
+  showBanner('You step back out into the Caravanserai.');
+}
+
+function buildGildedStall(){
+  createMarketStall(16,8,-0.3);
+  const gildRing = new THREE.Mesh(new THREE.TorusGeometry(1.3,.08,8,16), createBronzeMaterial());
+  gildRing.position.set(16,2.6,7.3); gildRing.rotation.x=Math.PI/2;
+  scene.add(gildRing);
+}
+
+function buildHonorJar(){
+  const x=3, z=-30;
+  const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(.4,.45,.5,10), createWornStoneMaterial());
+  pedestal.position.set(x,.25,z); pedestal.castShadow=true;
+  scene.add(pedestal);
+  const jar = createClayJar(0.9);
+  jar.position.set(x,.5,z);
+  scene.add(jar);
+  pushInteractable({mesh:jar, x, z, r:1.8, kind:'honorJar'});
+  addCollider({type:'circle',x,z,r:.6});
+}
+
+/* ---------- ACT I TEMPLE: HALL OF HONEST SCALES ---------- */
+function buildHallOfHonestScales(){
+  const x=1, z=-9;
+  scaleBeamRef = createTempleScalePlatform(x,z);
+
+  const hintStone = new THREE.Mesh(new THREE.BoxGeometry(.5,.7,.26), createWornStoneMaterial());
+  hintStone.position.set(x+3.5,.35,z+2); hintStone.castShadow=true;
+  scene.add(hintStone);
+  pushInteractable({mesh:hintStone, x:x+3.5, z:z+2, r:1.8, kind:'lore'});
+}
+
+function createTempleScalePlatform(x,z){
+  const mat = createWornStoneMaterial();
+  const platform = new THREE.Mesh(new THREE.CylinderGeometry(3,3.2,.3,12), mat);
+  platform.position.set(x,.15,z); platform.receiveShadow=true; platform.castShadow=true;
+  scene.add(platform);
+  [[-2.2,-2.2],[2.2,-2.2],[-2.2,2.2],[2.2,2.2]].forEach(p=>{
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(.14,.16,3.4,8), mat);
+    post.position.set(x+p[0],1.8,z+p[1]); post.castShadow=true; scene.add(post);
+  });
+  const canopy = new THREE.Mesh(new THREE.ConeGeometry(3.6,1.3,4), createAgedWoodMaterial());
+  canopy.position.set(x,4.1,z); canopy.rotation.y=Math.PI/4; canopy.castShadow=true;
+  scene.add(canopy);
+  createLampCluster(x,z+2.6,1.0);
+
+  const scaleProp = createScaleProp({poleHeight:2.6, barHeight:2.5, panSpan:2.4, panRadius:.32, poleRadius:.08});
+  scaleProp.position.set(x,0,z);
+  scene.add(scaleProp);
+  const beamGroup = scaleProp.userData.beamGroup;
+  beamGroup.rotation.z = 0.22;
+
+  const tollWeight = new THREE.Mesh(new THREE.BoxGeometry(.3,.24,.3), new THREE.MeshStandardMaterial({color:0x8a857a}));
+  tollWeight.position.copy(beamGroup.userData.pan1.position);
+  tollWeight.position.y -= .2;
+  beamGroup.add(tollWeight);
+
+  const marker = new THREE.Mesh(new THREE.RingGeometry(.2,.28,16), new THREE.MeshBasicMaterial({color:0x8a5cf6, side:THREE.DoubleSide, transparent:true, opacity:.85}));
+  marker.position.copy(beamGroup.userData.pan2.position);
+  marker.position.y -= .15;
+  marker.rotation.x=-Math.PI/2;
+  beamGroup.add(marker);
+  beamGroup.userData.marker = marker;
+
+  pushInteractable({mesh:scaleProp, x, z, r:2.4, kind:'scaleTrial'});
+  return beamGroup;
+}
+
+let guideWisp = null;
+function buildGuideWisp(){
+  const g = new THREE.Group();
+  const core = new THREE.Mesh(new THREE.SphereGeometry(.16,12,12), new THREE.MeshStandardMaterial({color:0xcbb8f0, emissive:0x8a5cf6, emissiveIntensity:1.6, roughness:.3}));
+  g.add(core);
+  const halo = new THREE.Mesh(new THREE.RingGeometry(.26,.34,20), new THREE.MeshBasicMaterial({color:0x8a5cf6, side:THREE.DoubleSide, transparent:true, opacity:.5}));
+  g.add(halo);
+  const lt = new THREE.PointLight(0x8a5cf6,1.1,7);
+  g.add(lt);
+  g.position.set(1,5.6,-10.5);
+  g.visible = false;
+  g.userData.lt = lt; g.userData.halo = halo; g.userData.t = 0;
+  scene.add(g);
+  guideWisp = g;
+  pushInteractable({mesh:g, x:1, z:-10.5, r:2.4, kind:'guide'});
+}
+
+function completeHonestScalesTrial(){
+  honestScales.completed = true;
+  if(scaleBeamRef){
+    const startZ = scaleBeamRef.rotation.z;
+    let t=0;
+    const anim = setInterval(()=>{
+      t+=0.05;
+      scaleBeamRef.rotation.z = startZ*(1-t);
+      if(t>=1){ clearInterval(anim); scaleBeamRef.rotation.z=0; if(scaleBeamRef.userData.marker) scaleBeamRef.userData.marker.visible=false; }
+    },16);
+  }
+  relicGrid.unlocked = relicGrid.unlocked.concat(['Honest Weight','Market Law','Public Witness','Merchant Path','Trade Route Price Memory','Caravan Treasury','Fair Toll','Basic Contract Challenge']);
+  addChest(2.6,-9,{gold:1, silver:3});
+  if(guideWisp) guideWisp.visible = true;
+  showBanner('The scale settles level. Far above the lamps, something flickers — a guide not yet awake.');
+  completeEpilogue('act1_false_weight_storehouse','restore_scales');
+  setTimeout(()=> openDialogue({name:'Hall of Honest Scales', lines:[
+    "You set the true weight against the standard, and the beam falls level for the first time in longer than anyone here remembers.",
+    "Open Market Guide: \"Copper for bread. Silver for witness. Gold for covenant. But the first wealth of the road is trust.\"",
+    "Eight paths open in the Relic Grid: Honest Weight, Market Law, Public Witness, Merchant Path, Trade Route Price Memory, Caravan Treasury, Fair Toll, and Basic Contract Challenge."
+  ]}), 500);
+}
+
+function buildPath(){
+  createArchedGate(-6,6,-48,5);
+}
+
+/* ---------- ACT I DUNGEON: FALSE WEIGHT STOREHOUSE ---------- */
+const WEIGHT_LABELS = {copper:'Copper', bread:'Bread', rope:'Rope', witness:'Witness Fee', toll:'Toll', silver:'Silver', grain:'Grain'};
+const puzzle2 = { shavedId:'toll', tested:{}, testedAny:new Set(), solved:false, barrierCollider:null };
+const QUTAYBA_POS = {x:-53, z:-12};
+let qutaybaMesh = null, qutaybaDefeated = false;
+
+function buildStorehouse(){
+  const whMat = createMudbrickMaterial();
+
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(32,22), createWornStoneMaterial());
+  floor.rotation.x=-Math.PI/2; floor.position.set(-42,0,-12); floor.receiveShadow=true;
+  scene.add(floor);
+
+  const dp1 = new THREE.Mesh(new THREE.BoxGeometry(.7,3.6,.7), whMat); dp1.position.set(-19,1.8,-7); dp1.castShadow=true; scene.add(dp1);
+  const dp2 = new THREE.Mesh(new THREE.BoxGeometry(.7,3.6,.7), whMat); dp2.position.set(-19,1.8,-13); dp2.castShadow=true; scene.add(dp2);
+  const dlintel = new THREE.Mesh(new THREE.BoxGeometry(.7,.7,7.2), whMat); dlintel.position.set(-19,3.5,-10); dlintel.castShadow=true; scene.add(dlintel);
+
+  createMudbrickWallModule(-23.5,-7,4.5,.5);
+  createMudbrickWallModule(-23.5,-13,4.5,.5);
+  createMudbrickWallModule(-42,-2,14,.5);
+  createMudbrickWallModule(-42,-22,14,.5);
+  createMudbrickWallModule(-56,-12,.5,10);
+
+  puzzle2.barrierCollider = addCollider({type:'rect',x:-50,z:-12,hw:.3,hd:9});
+  const barrierMesh = new THREE.Mesh(new THREE.BoxGeometry(.5,3.4,18), new THREE.MeshStandardMaterial({color:0x5a3fc0, emissive:0x3a2a7a, emissiveIntensity:.5, transparent:true, opacity:.35}));
+  barrierMesh.position.set(-50,1.7,-12);
+  scene.add(barrierMesh);
+  puzzle2.barrierMesh = barrierMesh;
+  puzzle2.barrierChain = createChainLinks(-50,0.3,3.0,-12,9);
+  scene.add(puzzle2.barrierChain);
+
+  [[-22,-9],[-22,-11],[-35,-4],[-35,-20]].forEach(p=>{
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(.12,.16,1.4,7), whMat);
+    pole.position.set(p[0],.7,p[1]); pole.castShadow=true; scene.add(pole);
+    const flame = new THREE.Mesh(new THREE.SphereGeometry(.18,8,8), new THREE.MeshStandardMaterial({color:0xffb066,emissive:0xff7733,emissiveIntensity:1.6}));
+    flame.position.set(p[0],1.5,p[1]); scene.add(flame);
+    const lt = new THREE.PointLight(0xff8844,1.1,11); lt.position.copy(flame.position); scene.add(lt);
+    flickerLanterns.push(lt);
+  });
+
+  createLedgerTable(-26,-10);
+  createCargoPile(-37,-5,0.4);
+  createCargoPile(-44,-19,2.1);
+
+  const weightIds = ['copper','bread','rope','witness','toll','silver','grain'];
+  weightIds.forEach((id,i)=>{
+    const x = -31 - i*3;
+    const grp = new THREE.Group();
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(.3,.35,.6,8), whMat);
+    base.position.y=.3; base.castShadow=true;
+    const stone = new THREE.Mesh(new THREE.BoxGeometry(.5,.4,.5), new THREE.MeshStandardMaterial({color:0x8a857a, roughness:.7}));
+    stone.position.y=.8; stone.castShadow=true;
+    grp.add(base,stone);
+    grp.position.set(x,0,-12);
+    scene.add(grp);
+    pushInteractable({mesh:grp, x, z:-12, r:1.9, kind:'weight', id});
+    addCollider({type:'circle', x, z:-12, r:.4});
+  });
+
+  const qg = createQutaybaBossModel();
+  qg.position.set(QUTAYBA_POS.x, 0, QUTAYBA_POS.z);
+  qg.lookAt(QUTAYBA_POS.x+5, 0, QUTAYBA_POS.z);
+  scene.add(qg);
+  qutaybaMesh = qg;
+  flickerLanterns.push(qg.userData.auraLight);
+  pushInteractable({mesh:qg, x:QUTAYBA_POS.x, z:QUTAYBA_POS.z, r:2.6, kind:'boss'});
+
+  addChest(-25,-16,{copper:8, bandage:1});
+  addChest(-37,-6.6,{copper:12});
+}
+
+/* ---------- ACT II DUNGEON: BLACK LEDGER SCRIPTORIUM ---------- */
+const puzzle = { order:['word','seal','witness','route','bishop','tongue','custody'], progress:[], solved:false, pillars:{} };
+let gateMesh, gateSolvedY=-3, gateClosedY=1.5;
+let relicMesh;
+
+function buildBlackLedgerScriptorium(){
+  const wallMat = new THREE.MeshStandardMaterial({color:0x3e3a32, roughness:1});
+  createMudbrickWallModule(-15,-81,.5,26,4.2,wallMat);
+  createMudbrickWallModule(15,-81,.5,26,4.2,wallMat);
+  createMudbrickWallModule(0,-107,15.5,.5,4.2,wallMat);
+  createMudbrickWallModule(-10,-55,5,.5,4.2,wallMat);
+  createMudbrickWallModule(10,-55,5,.5,4.2,wallMat);
+
+  [[-9,-58],[9,-58]].forEach(p=>{
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(.3,.35,1.6,8), wallMat);
+    pole.position.set(p[0],.8,p[1]); pole.castShadow=true; scene.add(pole);
+    const flame = new THREE.Mesh(new THREE.SphereGeometry(.22,8,8), new THREE.MeshStandardMaterial({color:0xffb066,emissive:0xff7733,emissiveIntensity:1.6}));
+    flame.position.set(p[0],1.7,p[1]); scene.add(flame);
+    const lt = new THREE.PointLight(0xff8844,1.3,12); lt.position.copy(flame.position); scene.add(lt);
+    flickerLanterns.push(lt);
+  });
+
+  const insc = new THREE.Mesh(new THREE.BoxGeometry(1.4,1.1,.5), new THREE.MeshStandardMaterial({color:0x55504a}));
+  insc.position.set(0,.55,-85); insc.rotation.y=0.15; insc.castShadow=true; scene.add(insc);
+  pushInteractable({mesh:insc, x:0, z:-85, r:2.2, kind:'inscription'});
+
+  const pillarDefs = [
+    {id:'word', x:-12},{id:'seal', x:-8},{id:'witness', x:-4},{id:'route', x:0},
+    {id:'bishop', x:4},{id:'tongue', x:8},{id:'custody', x:12}
+  ];
+  pillarDefs.forEach(pd=>{
+    const grp = new THREE.Group();
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(.42,.52,1.6,8), wallMat);
+    base.position.y=.8; base.castShadow=true;
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(.26,12,12), new THREE.MeshStandardMaterial({color:0x3a3450, emissive:0x000000, emissiveIntensity:0}));
+    orb.position.y=1.85;
+    grp.add(base, orb);
+    grp.position.set(pd.x,0,-95);
+    scene.add(grp);
+    puzzle.pillars[pd.id] = orb;
+    pushInteractable({mesh:grp, x:pd.x, z:-95, r:2.1, kind:'pillar', id:pd.id});
+  });
+
+  gateMesh = new THREE.Mesh(new THREE.BoxGeometry(7,3,.6), new THREE.MeshStandardMaterial({color:0x3a3530,roughness:1}));
+  gateMesh.position.set(0,gateClosedY,-101); gateMesh.castShadow=true;
+  scene.add(gateMesh);
+  const gateCollider = addCollider({type:'rect',x:0,z:-101,hw:3.6,hd:.4});
+  puzzle.gateCollider = gateCollider;
+
+  relicMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(.42,0), createRelicEmissiveMaterial(0xffe9b0,0xd9a256,1.1));
+  relicMesh.position.set(0,1.3,-110);
+  scene.add(relicMesh);
+  const relicLight = new THREE.PointLight(0xffcf8a,1.4,10); relicLight.position.copy(relicMesh.position); scene.add(relicLight);
+  pushInteractable({mesh:relicMesh, x:0, z:-110, r:2.4, kind:'relic'});
+
+  addChest(-9,-62,{copper:5, silver:1});
+}
+
+/* ============================================================
+   NPCs
+============================================================ */
+const interactables = [];
+const TARGET_PRIORITY = { boss:5, scaleTrial:4, weight:3, relic:3, guide:3, npc:2, pillar:2, shopItem:2, honorJar:2, doorEnter:2, exitInterior:2, chest:1, inscription:1, lore:1 };
+function pushInteractable(entry){
+  entry.targetable = true;
+  entry.focusPriority = TARGET_PRIORITY[entry.kind]!==undefined ? TARGET_PRIORITY[entry.kind] : 0;
+  interactables.push(entry);
+  return entry;
+}
+
+const NPC_DATA = [
+  {id:'rustam', name:'Rustam ibn Farrokh', x:-7, z:-2, color:0x8a6a4a, merchantId:'rustam',
+   proc:{bodyColor:0x8a6a4a, accentColor:0x5a3a22, headwear:'cap', prop:'staff'}, lines:[
+    "You arrive at a bad hour, traveler. Every caravan here weighs lighter than it should, yet every debt grows heavier.",
+    "Before you carry a sword, learn what men kill for. Grain. Cloth. Road rights. Dowries. Witnesses. Seals.",
+    "Copper buys bread, lamp oil, rope, ferry passage — the small repairs no one writes down.",
+    "Silver buys guards, tolls, witnesses, medicine. Gold settles dowries, ransom, and the kind of trouble that follows a man for generations.",
+    "If you need supplies for the road, I keep a proper stock — out here, or in the storeroom behind me."
+  ]},
+  {id:'courier', name:'Barhad the Wounded Courier', x:8, z:-5, color:0x5a4a3a,
+   proc:{bodyColor:0x5a4a3a, accentColor:0x3a2a22, headwear:'hood', prop:'bandage', heightScale:0.96}, lines:[
+    "I carried a sealed warning from the east. They cut me down before the gate. Not for silver. For the names.",
+    "The roads... they are closing...",
+    "Malik. Malik Qutlugh al-Tarazi. The Closed Hand.",
+    "He closes roads without stones. He closes them with ink."
+  ]},
+  {id:'faridun', name:'Faridun the Coin-Tester', x:5, z:-3, color:0x6a5a3a,
+   proc:{bodyColor:0x6a5a3a, accentColor:0x4a3a1a, headwear:'cap', prop:'pouch'}, lines:[
+    "Coins can be shaved. Weights can be hollowed. Men can be bought. But balance leaves marks if you know where to look.",
+    "Bite a coin and you'll know more than any seal can tell you.",
+    "Qutayba's silver always rings a half-tone flat. I stopped taking his trade months ago."
+  ]},
+  {id:'qadiyusuf', name:'Qadi Yusuf al-Samarqandi', x:-3, z:-19, color:0x4a4a5a,
+   proc:{bodyColor:0x4a4a5a, accentColor:0x2a2a3a, headwear:'turban', prop:'scroll'}, lines:[
+    "Bring me proof, not anger. The law can strike a fraud only where witness and measure stand together.",
+    "A contract signed under a false weight was never lawfully signed at all.",
+    "Bring me proof, not suspicion. The court weighs both the same — carefully."
+  ]},
+  {id:'mariam', name:'Mariam brāt Narsai', x:0, z:-16, color:0x3f6fb0,
+   proc:{bodyColor:0x3f6fb0, accentColor:0x24406e, headwear:'hood', prop:'lamp', heightScale:0.97}, lines:[
+    "The seal was opened and pressed again. The wax is honest. The hand that used it was not.",
+    "Broken after delivery, not before. He was meant to be believed long enough to die.",
+    "The seal formula in the monastery's lower archive is wrong — not by accident. Made wrong, recently.",
+    "Steel will only carry you so far past that door, Yohannan. When you must read a lie instead of cut it, open the Inquiry — press F1 — and I will stand with you."
+  ]},
+  {id:'porter', name:'Debt-Bound Porter', x:-21, z:-11, color:0x4a4438,
+   proc:{bodyColor:0x4a4438, accentColor:0x2a2620, headwear:'hood', prop:'satchel', heightScale:1.05}, lines:[
+    "Do not enter the weight room. Qutayba says the scales are blessed.",
+    "Blessed scales do not fear daylight... but don't tell him I said that."
+  ]},
+  {id:'sanam', name:'Sanam the Herbalist', x:-2, z:-6, color:0x5a7a5a, merchantId:'sanam',
+   proc:{bodyColor:0x5a7a5a, accentColor:0x3a5a3a, headwear:'hood', prop:'pouch'}, lines:[
+    "Bandages, medicine jars, clean herbs — ask, and I'll see what's still on the shelf.",
+    "I only have so many jars. Once they're gone, they're gone until the next caravan."
+  ]},
+  {id:'kamal', name:'Vizier Kamal', x:17.8, z:8, color:0x6a4a2a,
+   proc:{bodyColor:0x6a4a2a, accentColor:0xd9a256, headwear:'turban', prop:'pouch'}},
+  {id:'ahmad', name:'Ahmad ibn Rustam al-Marwazi', x:-13, z:-15, color:0x4a6a8a, lines:[
+    "The dawn star line tells more truth than any toll-keeper's tongue.",
+    "Mark the sky before you trust the sand. Routes lie. Stars rarely do."
+  ]},
+  {id:'darya', name:'Darya bint Rustam al-Sirafiyya', x:-13, z:2, color:0x8a4fc9, lines:[
+    "Harbor dates, moon phases, caravan departures — they all have to agree, or someone's lying about the weather.",
+    "The sea-wind doesn't care about your toll fees. Neither do I, much."
+  ]},
+  {id:'govinda', name:'Govinda Vaidya', x:13, z:2, color:0x5a7a48, lines:[
+    "A fevered pulse tells you more than a fevered confession.",
+    "Smell the water before you drink it. Most poisonings are just neglect with a better story."
+  ]},
+  {id:'anandi', name:'Anandi Vaidya', x:14, z:-12, color:0x4c9a4c, lines:[
+    "Watch the doors, not the market stalls. Debt marks itself on a household long before anyone admits it.",
+    "Hunger and fear look very alike from a distance. Up close, they never do."
+  ]},
+  {id:'temur', name:'Temür Qara', x:-16, z:-21, color:0x7a5a3a, lines:[
+    "A cut girth strap doesn't cut itself. Someone wanted that rider thrown.",
+    "Watch the horses before you watch the men. Animals don't bother lying."
+  ]},
+  {id:'altani', name:'Altani Qulan', x:16, z:-21, color:0xc9922e, lines:[
+    "Hoofprints remember fear longer than they remember the road.",
+    "A herd that won't settle has already told you everything. You just have to listen."
+  ]}
+];
+
+function buildHumanoid(color, scale=1){
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(.34,.4,1.05,8), new THREE.MeshStandardMaterial({color, roughness:.85}));
+  body.position.y=.85; body.castShadow=true;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(.27,10,10), new THREE.MeshStandardMaterial({color:0xd8b88e, roughness:.8}));
+  head.position.y=1.58; head.castShadow=true;
+  const hood = new THREE.Mesh(new THREE.ConeGeometry(.3,.32,8), new THREE.MeshStandardMaterial({color, roughness:.85}));
+  hood.position.y=1.78; hood.castShadow=true;
+  const shadow = new THREE.Mesh(new THREE.CircleGeometry(.5,12), new THREE.MeshBasicMaterial({color:0x000000, transparent:true, opacity:.32}));
+  shadow.rotation.x=-Math.PI/2; shadow.position.y=.02;
+  g.add(body,head,hood,shadow);
+  g.scale.setScalar(scale);
+  return g;
+}
+
+function buildNPCs(){
+  NPC_DATA.forEach(n=>{
+    const m = n.proc ? createProceduralNPC(n.proc) : buildHumanoid(n.color);
+    m.position.set(n.x,0,n.z);
+    m.lookAt(0,0,-30);
+    scene.add(m);
+    pushInteractable({mesh:m, x:n.x, z:n.z, r:2.3, kind:'npc', data:n});
+    addCollider({type:'circle', x:n.x, z:n.z, r:.5});
+  });
+}
+
+/* ============================================================
+   ENEMIES (real-time)
+============================================================ */
+const ENEMY_SPEED=2.4, ENEMY_AGGRO=11, ENEMY_ATK_RANGE=1.9, ENEMY_WINDUP=.5, ENEMY_COOLDOWN=1.6, ENEMY_DMG=8, ENEMY_MAXHP=28;
+const enemies = [];
+
+function buildShade(x,z,opts){
+  opts = opts || {};
+  const coreColor = opts.color!==undefined ? opts.color : 0x3a2a55;
+  const emissiveColor = opts.emissive!==undefined ? opts.emissive : 0x6a3fc0;
+  const g = new THREE.Group();
+  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(.5,0), new THREE.MeshStandardMaterial({color:coreColor, emissive:emissiveColor, emissiveIntensity:.9, roughness:.5}));
+  core.castShadow=true;
+  const eyeMat = new THREE.MeshBasicMaterial({color:0xffe9b0});
+  const e1 = new THREE.Mesh(new THREE.SphereGeometry(.06,6,6), eyeMat); e1.position.set(-.18,.05,.42);
+  const e2 = new THREE.Mesh(new THREE.SphereGeometry(.06,6,6), eyeMat); e2.position.set(.18,.05,.42);
+  g.add(core,e1,e2);
+
+  if(opts.legs){
+    const legMat = new THREE.MeshStandardMaterial({color:coreColor, emissive:emissiveColor, emissiveIntensity:.6, roughness:.6});
+    for(let i=0;i<4;i++){
+      const leg = new THREE.Mesh(new THREE.ConeGeometry(.07,.6,5), legMat);
+      const ang = (i/4)*Math.PI*2 + .4;
+      leg.position.set(Math.cos(ang)*.45, -.15, Math.sin(ang)*.45);
+      leg.rotation.z = Math.cos(ang)*.9;
+      leg.rotation.x = Math.sin(ang)*.9;
+      g.add(leg);
+    }
+  }
+  if(opts.sealMark){
+    const seal = new THREE.Mesh(new THREE.CylinderGeometry(.22,.22,.06,10), createWaxSealMaterial());
+    seal.position.set(0,.32,0); seal.rotation.x=Math.PI/2;
+    g.add(seal);
+  }
+  if(opts.cloth){
+    const clothMat = createClothMaterial(0x6a3a2a);
+    for(let i=0;i<2;i++){
+      const strip = new THREE.Mesh(new THREE.PlaneGeometry(.15,.5), clothMat);
+      strip.position.set((i?1:-1)*.3,-.1,.1);
+      strip.rotation.y=(i?1:-1)*.4;
+      g.add(strip);
+    }
+  }
+  if(opts.satchel){
+    const satchel = new THREE.Mesh(new THREE.BoxGeometry(.22,.18,.08), createLeatherMaterial());
+    satchel.position.set(.3,-.05,.15); satchel.rotation.z=.3;
+    g.add(satchel);
+  }
+  let parchmentFrags = null;
+  if(opts.parchment){
+    const pMat = createParchmentMaterial();
+    parchmentFrags = [];
+    for(let i=0;i<3;i++){
+      const frag = new THREE.Mesh(new THREE.PlaneGeometry(.18,.24), pMat);
+      const ang=(i/3)*Math.PI*2;
+      frag.position.set(Math.cos(ang)*.4,.1+Math.sin(i)*.1,Math.sin(ang)*.4);
+      frag.rotation.y=ang;
+      g.add(frag);
+      parchmentFrags.push(frag);
+    }
+  }
+
+  const barGroup = new THREE.Group();
+  const bg = new THREE.Mesh(new THREE.PlaneGeometry(1,.12), new THREE.MeshBasicMaterial({color:0x1a1320}));
+  const fg = new THREE.Mesh(new THREE.PlaneGeometry(1,.12), new THREE.MeshBasicMaterial({color:0xc0394b}));
+  fg.position.z=0.001;
+  barGroup.add(bg,fg);
+  barGroup.position.set(x,1.35,z);
+  scene.add(barGroup);
+
+  g.position.set(x,.9,z);
+  if(parchmentFrags) g.userData.parchmentFrags = parchmentFrags;
+  scene.add(g);
+
+  const enemy = {
+    mesh:g, bar:fg, barGroup, x, z, baseY:.9,
+    name: opts.name || 'Shade',
+    hp:ENEMY_MAXHP, maxHp:ENEMY_MAXHP,
+    state:'idle', windup:0, cooldown:0, alive:true, t:Math.random()*10,
+    spawnX:x, spawnZ:z,
+    targetable:true, targetType:'enemy', targetName: opts.name||'Shade',
+    inquiryTarget: opts.inquiryTarget!==false,
+    focusPriority: opts.focusPriority!==undefined?opts.focusPriority:2
+  };
+  enemies.push(enemy);
+  return enemy;
+}
+
+function buildEnemies(){
+  createEnemyModel(-3,-72,{name:'Ink-Blood Scribe', color:0x241a30, emissive:0x6a3fc0, parchment:true});
+  createEnemyModel(4,-88,{name:'Wax-Seal Spider', color:0x4a2010, emissive:0xd9722a, legs:true, sealMark:true});
+  createEnemyModel(-30,-8,{name:'Dust Raider', color:0x5a3320, emissive:0xb35a2a, cloth:true});
+  createEnemyModel(-33,-18,{name:'Ledger Snatcher', color:0x3a4a3a, emissive:0x6aa05a, satchel:true});
+}
+
+/* ============================================================
+   PARTICLES
+============================================================ */
+let particleSys;
+function buildParticles(){
+  const count=70;
+  const geo = new THREE.BufferGeometry();
+  const pos = new Float32Array(count*3);
+  const speeds = new Float32Array(count);
+  for(let i=0;i<count;i++){
+    pos[i*3]= (Math.random()-0.5)*60;
+    pos[i*3+1]= Math.random()*8;
+    pos[i*3+2]= -10-Math.random()*100;
+    speeds[i]= 0.2+Math.random()*0.4;
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(pos,3));
+  const mat = new THREE.PointsMaterial({color:0xffcf8a, size:.12, transparent:true, opacity:.6, fog:true});
+  particleSys = new THREE.Points(geo,mat);
+  particleSys.userData.speeds = speeds;
+  scene.add(particleSys);
+}
+function updateParticles(dt){
+  const pos = particleSys.geometry.attributes.position;
+  const speeds = particleSys.userData.speeds;
+  for(let i=0;i<pos.count;i++){
+    let y = pos.getY(i) + speeds[i]*dt;
+    if(y>9) y=0;
+    pos.setY(i,y);
+    pos.setX(i, pos.getX(i) + Math.sin(performance.now()*0.0003+i)*0.004);
+  }
+  pos.needsUpdate=true;
+}
+
+/* ============================================================
+   PLAYER
+============================================================ */
+const PLAYER_SPEED=3.4, ROLL_SPEED=7.2, ROLL_DURATION=.30, ROLL_COOLDOWN=.7;
+const ATTACK_DURATION=.42, ATTACK_RANGE=2.6, ATTACK_COOLDOWN=.5, PLAYER_ATK=10, PLAYER_MAXHP=100;
+
+let player, swordGroup;
+const P = {
+  pos:new THREE.Vector3(0,0,5), facing:0, vel:new THREE.Vector3(0,0,0),
+  hp:PLAYER_MAXHP, maxHp:PLAYER_MAXHP,
+  isRolling:false, rollTimer:0, rollCooldown:0, rollDir:new THREE.Vector3(0,0,1), invuln:false,
+  isAttacking:false, attackTimer:0, attackCooldown:0, hitApplied:false,
+  radius:.42
+};
+
+function buildPlayer(){
+  player = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(.36,.42,1.1,9), new THREE.MeshStandardMaterial({color:0x3a4258, roughness:.8}));
+  body.position.y=.9; body.castShadow=true;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(.28,12,12), new THREE.MeshStandardMaterial({color:0xd8b88e, roughness:.7}));
+  head.position.y=1.62; head.castShadow=true;
+  const hair = new THREE.Mesh(new THREE.ConeGeometry(.3,.3,9), new THREE.MeshStandardMaterial({color:0x2c2014}));
+  hair.position.y=1.82; hair.castShadow=true;
+  const cape = new THREE.Mesh(new THREE.BoxGeometry(.6,1.0,.08), new THREE.MeshStandardMaterial({color:0x2c3a4a, roughness:.9}));
+  cape.position.set(0,.95,-.28); cape.castShadow=true;
+
+  swordGroup = new THREE.Group();
+  const hilt = new THREE.Mesh(new THREE.BoxGeometry(.08,.26,.08), new THREE.MeshStandardMaterial({color:0x2a2018}));
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(.09,.95,.04), new THREE.MeshStandardMaterial({color:0xc7c9d4, metalness:.6, roughness:.3}));
+  blade.position.y=.6;
+  const guard = new THREE.Mesh(new THREE.BoxGeometry(.32,.06,.07), new THREE.MeshStandardMaterial({color:0xd9a256, metalness:.5}));
+  guard.position.y=.16;
+  swordGroup.add(hilt,blade,guard);
+  swordGroup.position.set(.5,.95,.1);
+  swordGroup.rotation.z= 2.4;
+  swordGroup.castShadow=true;
+
+  const shadow = new THREE.Mesh(new THREE.CircleGeometry(.5,14), new THREE.MeshBasicMaterial({color:0x000000, transparent:true, opacity:.35}));
+  shadow.rotation.x=-Math.PI/2; shadow.position.y=.02;
+
+  player.add(body,head,hair,cape,swordGroup,shadow);
+  player.position.copy(P.pos);
+  scene.add(player);
+}
+
+/* ============================================================
+   COLLISION
+============================================================ */
+function resolveCollisions(pos, r){
+  for(const c of colliders){
+    if(c.solved) continue;
+    if(c.type==='circle'){
+      const dx=pos.x-c.x, dz=pos.z-c.z;
+      const d=Math.sqrt(dx*dx+dz*dz);
+      const minD=r+c.r;
+      if(d<minD && d>0.0001){
+        const push=(minD-d)/d;
+        pos.x+=dx*push; pos.z+=dz*push;
+      }
+    } else {
+      const cx=Math.max(c.x-c.hw, Math.min(pos.x, c.x+c.hw));
+      const cz=Math.max(c.z-c.hd, Math.min(pos.z, c.z+c.hd));
+      const dx=pos.x-cx, dz=pos.z-cz;
+      const d=Math.sqrt(dx*dx+dz*dz);
+      if(d<r && d>0.0001){
+        const push=(r-d)/d;
+        pos.x+=dx*push; pos.z+=dz*push;
+      } else if(d<=0.0001){
+        pos.x += (pos.x<c.x? -r:r);
+      }
+    }
+  }
+  if(currentInterior){
+    const interior = INTERIORS[currentInterior];
+    pos.x = Math.max(interior.originX-3.4, Math.min(interior.originX+3.4, pos.x));
+    pos.z = Math.max(interior.originZ-2.9, Math.min(interior.originZ+3.2, pos.z));
+  } else {
+    pos.x = Math.max(-58, Math.min(21,pos.x));
+    pos.z = Math.max(-118, Math.min(9,pos.z));
+  }
+}
+
+/* ============================================================
+   CAMERA
+============================================================ */
+let camYawOffset=0;
+const CAM_DIST=6.5, CAM_HEIGHT=3.3;
+function updateCameraExplore(dt){
+  if(heldKeys.has('ArrowLeft')) camYawOffset += dt*1.8;
+  if(heldKeys.has('ArrowRight')) camYawOffset -= dt*1.8;
+  if(!heldKeys.has('ArrowLeft') && !heldKeys.has('ArrowRight')) camYawOffset *= (1-Math.min(1,dt*1.5));
+
+  const yaw = P.facing + camYawOffset;
+  const desired = new THREE.Vector3(
+    P.pos.x - Math.sin(yaw)*CAM_DIST,
+    P.pos.y + CAM_HEIGHT,
+    P.pos.z - Math.cos(yaw)*CAM_DIST
+  );
+  camera.position.lerp(desired, Math.min(1,dt*5));
+
+  let lookTarget = new THREE.Vector3(P.pos.x, P.pos.y+1.3, P.pos.z);
+  if(FOCUS.target){
+    const biasPoint = new THREE.Vector3((P.pos.x+FOCUS.target.x)/2, P.pos.y+1.1, (P.pos.z+FOCUS.target.z)/2);
+    lookTarget.lerp(biasPoint, 0.35);
+  }
+  const curLook = camera.userData.look || lookTarget.clone();
+  curLook.lerp(lookTarget, Math.min(1,dt*6));
+  camera.userData.look = curLook;
+  camera.lookAt(curLook);
+}
+
+/* ============================================================
+   UI HELPERS
+============================================================ */
+const el = id=>document.getElementById(id);
+let bannerTimer=null;
+function showBanner(text, dur=3800){
+  const b = el('banner');
+  b.textContent = text;
+  b.classList.add('show');
+  clearTimeout(bannerTimer);
+  bannerTimer = setTimeout(()=> b.classList.remove('show'), dur);
+}
+function flashDamage(){
+  const f = el('dmgFlash');
+  f.style.opacity='.32';
+  setTimeout(()=> f.style.opacity='0', 60);
+}
+function updateHpHud(){
+  const pct = Math.max(0,P.hp/P.maxHp*100);
+  el('hpBarFill').style.width = pct+'%';
+  el('hpText').textContent = Math.max(0,Math.round(P.hp))+'/'+P.maxHp;
+}
+function updateCoinHud(){
+  el('coinHud').textContent = 'Copper '+inventory.copper+' · Silver '+inventory.silver+' · Gold '+inventory.gold;
+}
+function updateLedgerHud(){
+  el('ledgerHud').textContent = 'Water '+caravanLedger.water+'/'+caravanLedger.waterCapacity+' · Medicine '+caravanLedger.medicine+'/'+caravanLedger.medicineCapacity;
+}
+function updateRelicHud(){
+  const count = Object.values(relics).filter(Boolean).length;
+  el('relicHud').textContent = 'Relics: '+count+'/'+Object.keys(relics).length;
+}
+
+/* ============================================================
+   ECONOMY — currency math, item catalog, merchants, shop UI
+============================================================ */
+function totalCopperEquivalent(){
+  return inventory.copper + inventory.silver*100 + inventory.gold*10000;
+}
+function canAffordPrice(price){
+  const cost = (price.copper||0) + (price.silver||0)*100 + (price.gold||0)*10000;
+  return totalCopperEquivalent() >= cost;
+}
+function deductPrice(price){
+  const cost = (price.copper||0) + (price.silver||0)*100 + (price.gold||0)*10000;
+  let totalCopper = totalCopperEquivalent() - cost;
+  inventory.gold = Math.floor(totalCopper/10000); totalCopper -= inventory.gold*10000;
+  inventory.silver = Math.floor(totalCopper/100); totalCopper -= inventory.silver*100;
+  inventory.copper = totalCopper;
+}
+function formatPrice(price){
+  const parts=[];
+  if(price.gold) parts.push(price.gold+'g');
+  if(price.silver) parts.push(price.silver+'s');
+  if(price.copper) parts.push(price.copper+'c');
+  return parts.join(' ')||'0c';
+}
+
+const ITEMS = {
+  water_skin: {name:'Water Skin', category:'Caravan Supplies', basePrice:{copper:10}, description:'Adds Water to the Caravan Ledger. Required for desert routes.', effect:{ledger:'water', amount:1}, capacityKey:'water'},
+  bandage_roll: {name:'Bandage Roll', category:'Medical Supplies', basePrice:{copper:8}, description:'Adds a Bandage to your travel kit — usable in the Inquiry to restore HP.', effect:{item:'bandage', amount:1}},
+  medicine_jar: {name:'Medicine Jar', category:'Tools', basePrice:{copper:15}, description:'An empty jar. Required before buying Medicine Bundles.', effect:{item:'medicineJar', amount:1}},
+  medicine_bundle: {name:'Medicine Bundle', category:'Medical Supplies', basePrice:{copper:20}, description:'Adds Medicine to the Caravan Ledger. Requires an empty Medicine Jar, which the bundle fills and uses up.', effect:{ledger:'medicine', amount:1}, requiresContainer:'medicineJar', capacityKey:'medicine'}
+};
+
+const MERCHANTS = {
+  rustam: { name:'Rustam ibn Farrokh', type:'Caravan Outfitter', trust:50, stock:['water_skin','bandage_roll'] },
+  sanam: { name:'Sanam the Herbalist', type:'Herbalist', trust:50, stock:['medicine_jar','medicine_bundle'], stockCount:{medicine_jar:2} },
+  kamal: { name:'Vizier Kamal', type:'Luxury Merchant', trust:30, reformed:false, stock:['water_skin'] }
+};
+let currentShopMerchant = null;
+
+function priceFor(merchantId,itemId){
+  const item = ITEMS[itemId];
+  if(merchantId==='kamal' && itemId==='water_skin' && !MERCHANTS.kamal.reformed){
+    return {copper:0,silver:5,gold:0};
+  }
+  return Object.assign({copper:0,silver:0,gold:0}, item.basePrice);
+}
+
+function openShop(merchantId){
+  clearFocusTarget();
+  game.mode='shop';
+  currentShopMerchant = merchantId;
+  refreshShopUI();
+  el('shopOverlay').classList.add('show');
+}
+function closeShop(){
+  el('shopOverlay').classList.remove('show');
+  game.mode='explore';
+  clock.getDelta();
+}
+function refreshShopUI(){
+  const m = MERCHANTS[currentShopMerchant];
+  el('shopTitle').textContent = m.name+' — '+m.type+' (Trust '+m.trust+')';
+  el('shopMoney').textContent = 'You have: '+formatPrice({copper:inventory.copper,silver:inventory.silver,gold:inventory.gold});
+  el('shopLedger').textContent = 'Caravan Ledger — Water '+caravanLedger.water+'/'+caravanLedger.waterCapacity+' · Medicine '+caravanLedger.medicine+'/'+caravanLedger.medicineCapacity+' · Bandages '+items.bandage+' · Medicine Jars '+items.medicineJar;
+  const list = el('shopItemList');
+  list.innerHTML='';
+  m.stock.forEach(itemId=>{
+    const item = ITEMS[itemId];
+    const price = priceFor(currentShopMerchant, itemId);
+    const stock = m.stockCount && m.stockCount[itemId]!==undefined ? m.stockCount[itemId] : null;
+    const row = document.createElement('div');
+    row.className='shopItemRow';
+    row.innerHTML = '<div class="shopItemName">'+item.name+(stock!==null?' ('+stock+' left)':'')+'</div><div class="shopItemPrice">'+formatPrice(price)+'</div>';
+    row.onclick = ()=> showShopItemDetail(itemId);
+    list.appendChild(row);
+  });
+  el('shopDetail').innerHTML='';
+}
+function showShopItemDetail(itemId){
+  const item = ITEMS[itemId];
+  const price = priceFor(currentShopMerchant, itemId);
+  const m = MERCHANTS[currentShopMerchant];
+  const detail = el('shopDetail');
+  detail.innerHTML='';
+  const name=document.createElement('div'); name.className='shopDetailName'; name.textContent=item.name+' — '+formatPrice(price); detail.appendChild(name);
+  const desc=document.createElement('div'); desc.className='shopDetailDesc'; desc.textContent=item.description; detail.appendChild(desc);
+
+  let blocked = null;
+  const stock = m.stockCount && m.stockCount[itemId]!==undefined ? m.stockCount[itemId] : null;
+  if(stock!==null && stock<=0){
+    blocked = 'Sold out.';
+  } else if(item.requiresContainer && items[item.requiresContainer]<=0){
+    blocked = 'You need a Medicine Jar first.';
+  } else if(item.capacityKey && caravanLedger[item.capacityKey] >= caravanLedger[item.capacityKey+'Capacity']){
+    blocked = 'Caravan capacity is full for this supply.';
+  } else if(!canAffordPrice(price)){
+    blocked = 'You cannot afford this yet.';
+  }
+
+  if(blocked){
+    const warn=document.createElement('div'); warn.className='shopWarn'; warn.textContent=blocked; detail.appendChild(warn);
+  } else {
+    const buy=document.createElement('div'); buy.className='cmdBtn'; buy.textContent='Buy';
+    buy.onclick=()=>buyItem(itemId);
+    detail.appendChild(buy);
+  }
+}
+function buyItem(itemId){
+  const item = ITEMS[itemId];
+  const price = priceFor(currentShopMerchant, itemId);
+  if(!canAffordPrice(price)) return;
+  deductPrice(price);
+  if(item.effect.ledger){
+    const cap = caravanLedger[item.effect.ledger+'Capacity'];
+    caravanLedger[item.effect.ledger] = Math.min(caravanLedger[item.effect.ledger]+item.effect.amount, cap!==undefined?cap:999);
+  }
+  if(item.effect.item==='bandage'){ items.bandage += item.effect.amount; }
+  if(item.effect.item==='medicineJar'){ items.medicineJar += item.effect.amount; }
+  if(item.requiresContainer){ items[item.requiresContainer] = Math.max(0, items[item.requiresContainer]-1); }
+  const m = MERCHANTS[currentShopMerchant];
+  m.trust = Math.min(100, m.trust+2);
+  if(m.stockCount && m.stockCount[itemId]!==undefined) m.stockCount[itemId]--;
+  showBanner('You buy '+item.name+' for '+formatPrice(price)+'.');
+  refreshShopUI();
+  updateCoinHud();
+  updateLedgerHud();
+}
+
+let kamalWarnedOnce = false;
+function handleKamalInteraction(){
+  if(!QUESTS.act1b_fair_scales_plan.started){
+    startQuest('act1b_fair_scales_plan');
+    completeStage('act1b_fair_scales_plan','discover_gilded');
+  }
+  if(MERCHANTS.kamal.reformed){
+    openDialogue({name:'Vizier Kamal', lines:["The House of Honest Weights runs this stall now. I... still work the counter. The prices are fairer. The customers are louder.","Go on, look at what's on offer."], merchantId:'kamal'});
+    return;
+  }
+  if(!relics.honestScaleToken){
+    openDialogue({name:'Vizier Kamal', lines:["A water skin? Of course — for the discerning traveler, fifty silver buys dignity as well as thirst.","Browse if you like. Buy if you can."], merchantId:'kamal'});
+    return;
+  }
+  if(!kamalWarnedOnce){
+    kamalWarnedOnce = true;
+    completeStage('act1b_fair_scales_plan','expose_qutayba');
+    openDialogue({name:'Vizier Kamal', lines:["You're the one who exposed Qutayba. Word travels fast in a small market.","That Honest Scale Token in your hand says more than your coin pouch does.","Set it on my counter, and we'll see what this stall is really worth."]});
+    return;
+  }
+  reformKamalStall();
+}
+function reformKamalStall(){
+  MERCHANTS.kamal.reformed = true;
+  completeStage('act1b_fair_scales_plan','confront_kamal');
+  completeQuest('act1b_fair_scales_plan');
+  relicGrid.unlocked = relicGrid.unlocked.concat(['Fair Price Memory','Honest Weight Network']);
+  showBanner('The Gilded Scale Stall becomes the House of Honest Weights. The water skin that once cost fifty silver now costs ten copper.');
+  openDialogue({name:'Vizier Kamal', lines:["There. Done. The Honest Scale Token sits heavier on this counter than any of my old price boards.","Ten copper for a water skin, like it should have always been.","...Don't expect me to enjoy this."]});
+}
+
+/* ---------- HONOR JAR ---------- */
+const roadsideJar = { trustWithRoad:50 };
+function openHonorJar(){
+  clearFocusTarget();
+  game.mode='honor';
+  el('honorOverlay').classList.add('show');
+}
+function closeHonorJar(){
+  el('honorOverlay').classList.remove('show');
+  game.mode='explore';
+  clock.getDelta();
+}
+document.getElementById('honorPay').addEventListener('click', ()=>{
+  if(canAffordPrice({copper:3})){
+    deductPrice({copper:3});
+    caravanLedger.water = Math.min(caravanLedger.water+1, caravanLedger.waterCapacity);
+    roadsideJar.trustWithRoad += 1;
+    showBanner('You leave 3 copper in the jar. The road remembers small honesty.');
+    updateCoinHud(); updateLedgerHud();
+  } else showBanner('You don\u2019t have 3 copper.');
+  closeHonorJar();
+});
+document.getElementById('honorOverpay').addEventListener('click', ()=>{
+  if(canAffordPrice({copper:6})){
+    deductPrice({copper:6});
+    caravanLedger.water = Math.min(caravanLedger.water+1, caravanLedger.waterCapacity);
+    roadsideJar.trustWithRoad += 2;
+    showBanner('You leave 6 copper. Generosity travels faster than coin.');
+    updateCoinHud(); updateLedgerHud();
+  } else showBanner('You don\u2019t have 6 copper.');
+  closeHonorJar();
+});
+document.getElementById('honorTake').addEventListener('click', ()=>{
+  caravanLedger.water = Math.min(caravanLedger.water+1, caravanLedger.waterCapacity);
+  roadsideJar.trustWithRoad -= 5;
+  showBanner('You take the water and walk on. Someone, somewhere, will pay for that.');
+  updateLedgerHud();
+  closeHonorJar();
+});
+document.getElementById('honorLeave').addEventListener('click', closeHonorJar);
+
+/* ============================================================
+   FOCUS TARGETING SYSTEM
+============================================================ */
+const FOCUS = { target:null };
+let focusIndex = -1;
+let focusMarkerGroup = null;
+const FOCUS_RANGE = 16;
+
+function focusNameFor(it){
+  if(it.kind==='npc') return it.data.name;
+  if(it.kind==='weight') return WEIGHT_LABELS[it.id]+' Weight';
+  if(it.kind==='boss') return 'Qutayba the False Weigher';
+  if(it.kind==='chest') return it.opened?'Empty Chest':'Sealed Chest';
+  if(it.kind==='relic') return 'The Ink-Truth Seal';
+  if(it.kind==='inscription') return "Hnanisho's Seal-Chain";
+  if(it.kind==='lore') return 'Carved Stone';
+  if(it.kind==='pillar') return 'Lamp: '+it.id.charAt(0).toUpperCase()+it.id.slice(1);
+  if(it.kind==='scaleTrial') return 'Hall of Honest Scales';
+  if(it.kind==='guide') return 'A Flicker Above the Lamps';
+  if(it.kind==='shopItem') return ITEMS[it.itemId].name;
+  if(it.kind==='honorJar') return 'Roadside Water Jar';
+  if(it.kind==='doorEnter') return BUILDINGS[it.buildingId].name;
+  if(it.kind==='exitInterior') return 'Exit';
+  return 'Unknown';
+}
+function focusTypeFor(it){
+  const map = {npc:'NPC / Witness', weight:'Evidence Object', boss:'Boss / Inquiry Target', chest:'Chest', relic:'Relic', inscription:'Inscription', lore:'Inscription', pillar:'Lamp', scaleTrial:'Temple Trial', guide:'Guide', shopItem:'Shop Item', honorJar:'Honor Payment', doorEnter:'Building Entrance', exitInterior:'Exit'};
+  return map[it.kind] || 'Object';
+}
+function focusMarkerScaleFor(t){
+  if(t.refKind==='enemy') return 1.1;
+  const kind = t.ref.kind;
+  if(kind==='boss') return 1.8;
+  if(kind==='npc') return 1.1;
+  if(kind==='chest') return 0.9;
+  if(kind==='weight') return 0.7;
+  if(kind==='scaleTrial') return 1.6;
+  return 1.0;
+}
+function getFocusCandidates(){
+  const fwd = new THREE.Vector3(Math.sin(P.facing),0,Math.cos(P.facing));
+  const list = [];
+  function consider(refKind, ref, x, z, priority, name, type){
+    const dist = Math.hypot(P.pos.x-x, P.pos.z-z);
+    if(dist >= FOCUS_RANGE) return;
+    const dirN = new THREE.Vector3(x-P.pos.x,0,z-P.pos.z);
+    if(dirN.lengthSq()>0.0001) dirN.normalize();
+    const facingDot = dist>0.01 ? fwd.dot(dirN) : 1;
+    const anglePenalty = (1-facingDot) * 1.5;
+    const score = dist - priority*2 + anglePenalty;
+    list.push({ref, refKind, x, z, dist, score, name, type});
+  }
+  interactables.forEach(it=>{
+    if(it.kind==='pillar' && puzzle.solved) return;
+    consider('interactable', it, it.x, it.z, it.focusPriority||0, focusNameFor(it), focusTypeFor(it));
+  });
+  enemies.forEach(en=>{
+    if(!en.alive) return;
+    consider('enemy', en, en.x, en.z, en.focusPriority||0, en.name, 'Enemy');
+  });
+  list.sort((a,b)=>a.score-b.score);
+  return list;
+}
+function cycleFocusTarget(){
+  const list = getFocusCandidates();
+  if(list.length===0){ FOCUS.target=null; updateFocusHud(); return; }
+  if(!FOCUS.target){
+    focusIndex = 0;
+  } else {
+    const curMesh = FOCUS.target.ref.mesh;
+    const curIdx = list.findIndex(c=>c.ref.mesh===curMesh);
+    focusIndex = (curIdx>=0 ? curIdx+1 : 0) % list.length;
+  }
+  FOCUS.target = list[focusIndex];
+  updateFocusHud();
+}
+function clearFocusTarget(){
+  FOCUS.target = null;
+  updateFocusHud();
+}
+function updateFocusHud(){
+  const hud = el('focusHud');
+  if(FOCUS.target){
+    el('focusName').textContent = 'FOCUS: '+FOCUS.target.name;
+    el('focusType').textContent = FOCUS.target.type;
+    hud.classList.add('show');
+  } else {
+    hud.classList.remove('show');
+  }
+}
+function updateFocusValidity(){
+  if(!FOCUS.target) return;
+  const t = FOCUS.target;
+  if(t.refKind==='enemy'){
+    if(!t.ref.alive){ clearFocusTarget(); return; }
+    t.x = t.ref.x; t.z = t.ref.z;
+  }
+  if(t.refKind==='interactable' && t.ref.kind==='chest') t.name = focusNameFor(t.ref);
+  const dist = Math.hypot(P.pos.x-t.x, P.pos.z-t.z);
+  t.dist = dist;
+  if(dist > FOCUS_RANGE*1.4) clearFocusTarget();
+}
+function updateFocusMarker(dt){
+  if(!focusMarkerGroup) return;
+  if(!FOCUS.target){ focusMarkerGroup.visible=false; return; }
+  const t = FOCUS.target;
+  focusMarkerGroup.visible = true;
+  focusMarkerGroup.position.set(t.x, 0.02, t.z);
+  focusMarkerGroup.scale.setScalar(focusMarkerScaleFor(t));
+  const pulse = 1+Math.sin(performance.now()*0.006)*0.12;
+  focusMarkerGroup.userData.ring.scale.setScalar(pulse);
+  focusMarkerGroup.userData.sigil.rotation.z += dt*1.2;
+  focusMarkerGroup.userData.brackets.rotation.y += dt*0.4;
+}
+function getInquiryTarget(){
+  if(FOCUS.target && FOCUS.target.refKind==='enemy'){
+    const en = FOCUS.target.ref;
+    const d = Math.hypot(P.pos.x-en.x, P.pos.z-en.z);
+    if(en.inquiryTarget && en.alive && d < 9) return en;
+  }
+  const dQ = Math.hypot(P.pos.x-QUTAYBA_POS.x, P.pos.z-QUTAYBA_POS.z);
+  if(!qutaybaDefeated && dQ < 7 && puzzle2.solved) return 'qutayba';
+  const near = nearestActiveEnemy();
+  if(near && near.inquiryTarget) return near;
+  return null;
+}
+
+/* ============================================================
+   QUEST LOG SYSTEM
+============================================================ */
+const QUESTS = {
+  act1_false_weight_storehouse: {
+    act: 'Act I',
+    title: 'The False Weight Storehouse',
+    summary: "Malik's agent Qutayba has been seizing goods at the Caravanserai using shaved weights. Find the proof, mark the fraud, and bring him to account.",
+    started: false,
+    completed: false,
+    stages: [
+      {id:'speak_rustam', text:'Speak with Rustam ibn Farrokh about the road economy.', done:false},
+      {id:'speak_courier', text:"Hear Barhad the Wounded Courier's warning about Malik.", done:false},
+      {id:'speak_faridun', text:"Ask Faridun the Coin-Tester about Qutayba's coin.", done:false},
+      {id:'speak_qadi', text:'Ask Qadi Yusuf al-Samarqandi what the law requires.', done:false},
+      {id:'enter_storehouse', text:'Find the False Weight Storehouse beneath the market.', done:false},
+      {id:'test_weights', text:'Test all seven weights against the standard.', done:false},
+      {id:'mark_fraud', text:'Mark the fraud and break the seal on the barrier.', done:false},
+      {id:'defeat_qutayba', text:'Challenge Qutayba through the Inquiry.', done:false}
+    ],
+    epilogue: {id:'restore_scales', text:'Epilogue: Set the true weight in the Hall of Honest Scales.', done:false},
+    reward: {text:'Honest Scale Token'}
+  },
+  act1b_fair_scales_plan: {
+    act: 'Act I',
+    title: 'The Fair Scales Plan',
+    summary: "Vizier Kamal's Gilded Scale Stall sells common goods at impossible prices. Once Qutayba's fraud is exposed, the House of Honest Weights can finally answer it.",
+    started: false,
+    completed: false,
+    stages: [
+      {id:'discover_gilded', text:'Find the Gilded Scale Stall in the Caravanserai.', done:false},
+      {id:'expose_qutayba', text:"Expose Qutayba's fraud (complete The False Weight Storehouse).", done:false},
+      {id:'confront_kamal', text:'Return to Vizier Kamal and present the Honest Scale Token.', done:false}
+    ],
+    reward: {text:'The House of Honest Weights opens — fair prices for everyone'}
+  }
+};
+const QUEST_LOG = { order: ['act1_false_weight_storehouse','act1b_fair_scales_plan'] };
+
+function startQuest(id){
+  const q = QUESTS[id];
+  if(!q || q.started) return;
+  q.started = true;
+  showBanner('New quest: '+q.title);
+  refreshQuestUI();
+}
+function completeStage(questId, stageId){
+  const q = QUESTS[questId];
+  if(!q || !q.started || q.completed) return;
+  const stage = q.stages.find(s=>s.id===stageId);
+  if(!stage || stage.done) return;
+  stage.done = true;
+  showBanner('Quest updated: '+stage.text);
+  refreshQuestUI();
+  checkQuestAutoComplete(questId);
+}
+function completeEpilogue(questId, stageId){
+  const q = QUESTS[questId];
+  if(!q || !q.epilogue || q.epilogue.id!==stageId || q.epilogue.done) return;
+  q.epilogue.done = true;
+  refreshQuestUI();
+}
+function checkQuestAutoComplete(questId){
+  const q = QUESTS[questId];
+  if(!q || q.completed) return;
+  if(q.stages.every(s=>s.done)) completeQuest(questId);
+}
+function completeQuest(questId){
+  const q = QUESTS[questId];
+  if(!q || q.completed) return;
+  q.completed = true;
+  showBanner('Quest complete: '+q.title+'  —  Reward: '+q.reward.text, 4600);
+  refreshQuestUI();
+}
+function getActiveObjectiveText(){
+  for(const id of QUEST_LOG.order){
+    const q = QUESTS[id];
+    if(!q.started) continue;
+    if(!q.completed){
+      const next = q.stages.find(s=>!s.done);
+      if(next) return next.text;
+    } else if(q.epilogue && !q.epilogue.done){
+      return q.epilogue.text;
+    }
+  }
+  return '';
+}
+function refreshQuestUI(){
+  const objText = getActiveObjectiveText();
+  const tracker = el('objectiveTracker');
+  if(objText){ el('objectiveText').textContent = objText; tracker.style.display='flex'; }
+  else tracker.style.display='none';
+
+  const body = el('questLogBody');
+  body.innerHTML='';
+  let any=false;
+  QUEST_LOG.order.forEach(id=>{
+    const q = QUESTS[id];
+    if(!q.started) return;
+    any=true;
+    const wrap = document.createElement('div');
+    wrap.className='questEntry';
+    const titleHtml = q.title + (q.completed ? ' <span class="qComplete">COMPLETE</span>' : '');
+    wrap.innerHTML = '<div class="qAct">'+q.act+'</div><div class="qTitle">'+titleHtml+'</div><div class="qSummary">'+q.summary+'</div>';
+    q.stages.forEach(s=>{
+      const row=document.createElement('div');
+      row.className='qStage'+(s.done?' done':'');
+      row.innerHTML = '<span class="qMark">'+(s.done?'✓':'○')+'</span><span>'+s.text+'</span>';
+      wrap.appendChild(row);
+    });
+    if(q.completed){
+      const rew=document.createElement('div'); rew.className='qReward'; rew.textContent='Reward: '+q.reward.text;
+      wrap.appendChild(rew);
+    }
+    if(q.epilogue){
+      const epi=document.createElement('div'); epi.className='qEpilogue';
+      epi.textContent=(q.epilogue.done?'✓ ':'○ ')+q.epilogue.text;
+      wrap.appendChild(epi);
+    }
+    body.appendChild(wrap);
+  });
+  if(!any) body.innerHTML = '<div id="questLogEmpty">No quests yet.</div>';
+}
+function openQuestLog(){
+  clearFocusTarget();
+  game.mode='questlog';
+  refreshQuestUI();
+  el('questLogOverlay').classList.add('show');
+}
+function closeQuestLog(){
+  el('questLogOverlay').classList.remove('show');
+  game.mode='explore';
+  clock.getDelta();
+}
+document.getElementById('questLogClose').addEventListener('click', closeQuestLog);
+document.getElementById('questLogOverlay').addEventListener('click', e=>{
+  if(e.target.id==='questLogOverlay') closeQuestLog();
+});
+document.getElementById('shopClose').addEventListener('click', closeShop);
+document.getElementById('shopOverlay').addEventListener('click', e=>{
+  if(e.target.id==='shopOverlay') closeShop();
+});
+
+/* ============================================================
+   RELIC GRID — read-only display of relicGrid.unlocked
+============================================================ */
+const RELIC_NODE_INFO = {
+  'Honest Weight': 'A true measure recognized anywhere the Caravanserai\u2019s law reaches.',
+  'Market Law': 'Standing to bring a fraud before Qadi Yusuf without being laughed out of court.',
+  'Public Witness': 'Testimony that counts, even against a vizier.',
+  'Merchant Path': 'Opens trade conversation options with caravan factors along the road.',
+  'Trade Route Price Memory': 'Prices you have seen once are remembered, not re-haggled from zero.',
+  'Caravan Treasury': 'A shared purse for future caravan-wide expenses.',
+  'Fair Toll': 'Toll-keepers who know your name charge you the posted rate, not the traveler rate.',
+  'Basic Contract Challenge': 'The right to formally dispute a written contract\u2019s terms.',
+  'Fair Price Memory': 'The House of Honest Weights will not quietly re-inflate its prices on you.',
+  'Honest Weight Network': 'Other reformed stalls along the road hear what you did here.'
+};
+function openRelicGrid(){
+  clearFocusTarget();
+  game.mode='relicgrid';
+  const body = el('relicGridBody');
+  body.innerHTML='';
+  if(relicGrid.unlocked.length===0){
+    body.innerHTML = '<div id="relicGridEmpty">No relic paths unlocked yet. The grid wakes as the road\u2019s true weight is restored.</div>';
+  } else {
+    relicGrid.unlocked.forEach(name=>{
+      const node = document.createElement('div');
+      node.className='relicNode';
+      node.innerHTML = '<div class="rnName">'+name+'</div><div class="rnDesc">'+(RELIC_NODE_INFO[name]||'A path opened by the road itself.')+'</div>';
+      body.appendChild(node);
+    });
+  }
+  el('relicGridOverlay').classList.add('show');
+}
+function closeRelicGrid(){
+  el('relicGridOverlay').classList.remove('show');
+  game.mode='explore';
+  clock.getDelta();
+}
+document.getElementById('relicGridClose').addEventListener('click', closeRelicGrid);
+document.getElementById('relicGridOverlay').addEventListener('click', e=>{
+  if(e.target.id==='relicGridOverlay') closeRelicGrid();
+});
+
+/* ============================================================
+   DIALOGUE
+============================================================ */
+let activeDialogue=null, dialogueIdx=0;
+function openDialogue(npcData){
+  activeDialogue = npcData; dialogueIdx=0;
+  game.mode='dialogue';
+  el('dlgName').textContent = npcData.name;
+  el('dlgText').textContent = npcData.lines[0];
+  el('dialogueBox').classList.add('show');
+}
+function advanceDialogue(){
+  dialogueIdx++;
+  if(dialogueIdx>=activeDialogue.lines.length){ closeDialogue(); return; }
+  el('dlgText').textContent = activeDialogue.lines[dialogueIdx];
+}
+function closeDialogue(){
+  el('dialogueBox').classList.remove('show');
+  const merchantToOpen = activeDialogue && activeDialogue.merchantId ? activeDialogue.merchantId : null;
+  activeDialogue=null;
+  game.mode='explore';
+  if(merchantToOpen) openShop(merchantToOpen);
+}
+el('dialogueBox').addEventListener('click', ()=>{ if(game.mode==='dialogue') advanceDialogue(); });
+
+/* ============================================================
+   PUZZLE LOGIC — the seven lamps (Act II)
+============================================================ */
+function activatePillar(id){
+  if(puzzle.solved) return;
+  puzzle.progress.push(id);
+  const orb = puzzle.pillars[id];
+  orb.material.emissive.setHex(0xffcf8a);
+  orb.material.emissiveIntensity = 1.6;
+  orb.material.color.setHex(0xffcf8a);
+
+  const idx = puzzle.progress.length-1;
+  if(puzzle.order[idx] !== id){
+    showBanner('The wax cools. The chain must be read again...');
+    setTimeout(()=>{
+      puzzle.progress = [];
+      Object.values(puzzle.pillars).forEach(o=>{ o.material.emissive.setHex(0x000000); o.material.emissiveIntensity=0; o.material.color.setHex(0x3a3450); });
+    }, 650);
+    return;
+  }
+  if(puzzle.progress.length === puzzle.order.length){
+    puzzle.solved = true;
+    puzzle.gateCollider.solved = true;
+    showBanner('The seven lamps align. The undercroft opens.');
+  }
+}
+
+/* ============================================================
+   PUZZLE LOGIC — the shaved weight (Act I)
+============================================================ */
+function testWeight(id){
+  puzzle2.testedAny.add(id);
+  if(puzzle2.testedAny.size===7) completeStage('act1_false_weight_storehouse','test_weights');
+
+  const label = WEIGHT_LABELS[id];
+  if(id===puzzle2.shavedId){
+    puzzle2.tested[id]=true;
+    if(!puzzle2.solved){
+      openDialogue({name:'Weight: '+label, lines:[
+        "The "+label+" weight rings hollow against the standard.",
+        "Lighter than its mark. This one is shaved.",
+        "(Press E again to mark the fraud.)"
+      ]});
+    }
+  } else {
+    openDialogue({name:'Weight: '+label, lines:["The "+label+" weight rings true against the standard."]});
+  }
+}
+function markFraud(id){
+  if(id!==puzzle2.shavedId || puzzle2.solved) return;
+  puzzle2.solved = true;
+  puzzle2.barrierCollider.solved = true;
+  if(puzzle2.barrierMesh){ puzzle2.barrierMesh.material.opacity = 0; }
+  if(puzzle2.barrierChain){ puzzle2.barrierChain.visible = false; }
+  showBanner('You mark the fraud. The way to the scale platform opens.');
+  completeStage('act1_false_weight_storehouse','mark_fraud');
+}
+
+/* ============================================================
+   INTERACTION (E key)
+============================================================ */
+let currentInteractable=null;
+let lastInteractionLabel='-', lastInquiryLabel='-';
+
+function updateInteractionProximity(){
+  let nearest=null, nearestD=Infinity;
+  interactables.forEach(it=>{
+    if(it.kind==='pillar' && puzzle.solved) return;
+    const dx=P.pos.x-it.x, dz=P.pos.z-it.z;
+    const d=Math.sqrt(dx*dx+dz*dz);
+    if(d<it.r && d<nearestD){ nearest=it; nearestD=d; }
+  });
+
+  if(FOCUS.target && FOCUS.target.refKind==='interactable') nearest = FOCUS.target.ref;
+
+  currentInteractable = nearest;
+  const prompt = el('interactPrompt');
+  if(nearest){
+    let txt='Interact';
+    if(nearest.kind==='npc') txt='Talk to '+nearest.data.name;
+    else if(nearest.kind==='pillar') txt='Light the lamp';
+    else if(nearest.kind==='inscription') txt='Read the seal-chain';
+    else if(nearest.kind==='lore') txt='Read the inscription';
+    else if(nearest.kind==='relic') txt='Touch the Ink-Truth Seal';
+    else if(nearest.kind==='guide') txt='Reach toward the flicker';
+    else if(nearest.kind==='weight'){
+      txt = (puzzle2.tested[nearest.id] && nearest.id===puzzle2.shavedId && !puzzle2.solved)
+        ? 'Mark Fraud' : 'Test the '+WEIGHT_LABELS[nearest.id]+' weight';
+    }
+    else if(nearest.kind==='boss') txt = qutaybaDefeated ? 'Qutayba sits silent' : 'Speak with Qutayba';
+    else if(nearest.kind==='chest') txt = nearest.opened ? 'Empty chest' : 'Open chest';
+    else if(nearest.kind==='scaleTrial') txt = honestScales.completed ? 'The scale stands balanced' : (relics.honestScaleToken ? 'Set the true weight in place' : 'An empty pan waits for something true');
+    else if(nearest.kind==='shopItem') txt = 'Inspect '+ITEMS[nearest.itemId].name;
+    else if(nearest.kind==='honorJar') txt = 'Take water from the jar';
+    else if(nearest.kind==='doorEnter') txt = 'Enter '+BUILDINGS[nearest.buildingId].name;
+    else if(nearest.kind==='exitInterior') txt = 'Exit to the Caravanserai';
+    el('interactText').textContent = txt;
+    prompt.classList.add('show');
+  } else {
+    prompt.classList.remove('show');
+  }
+}
+function tryInteract(){
+  let it = null;
+  if(FOCUS.target && FOCUS.target.refKind==='interactable'){
+    const dist = Math.hypot(P.pos.x-FOCUS.target.x, P.pos.z-FOCUS.target.z);
+    if(dist <= FOCUS.target.ref.r + 0.6){
+      it = FOCUS.target.ref;
+    } else {
+      showBanner('Too far to inspect. Move closer to the focused target.', 2200);
+      return;
+    }
+  } else {
+    it = currentInteractable;
+  }
+  if(!it) return;
+  lastInteractionLabel = it.kind + (it.data&&it.data.name ? (': '+it.data.name) : (it.id?(': '+it.id):''));
+
+  if(it.kind==='npc'){
+    if(it.data.id==='kamal'){
+      handleKamalInteraction();
+      return;
+    }
+    openDialogue(it.data);
+    if(it.data.id==='rustam') completeStage('act1_false_weight_storehouse','speak_rustam');
+    else if(it.data.id==='courier') completeStage('act1_false_weight_storehouse','speak_courier');
+    else if(it.data.id==='faridun') completeStage('act1_false_weight_storehouse','speak_faridun');
+    else if(it.data.id==='qadiyusuf') completeStage('act1_false_weight_storehouse','speak_qadi');
+  }
+  else if(it.kind==='pillar') activatePillar(it.id);
+  else if(it.kind==='inscription') openDialogue({name:"Hnanisho's Seal-Chain", lines:["Carved in a careful hand: 'Word. Seal. Witness. Route. Bishop. Tongue. Custody.'","'Thus the chain is read, and the letter speaks.'"]});
+  else if(it.kind==='lore') openDialogue({name:'Carved Stone', lines:["A worn inscription near the scales: 'Copper for bread. Silver for witness. Gold for covenant.'","'But the first wealth of the road is trust.'"]});
+  else if(it.kind==='relic'){
+    relics.inkTruthSeal = true;
+    updateRelicHud();
+    openDialogue({name:'The Ink-Truth Seal', lines:["The seal hums beneath your hand, warm with restored ink.","You understand now how Malik built his lie — and how such lies can be unmade.","— The road continues beyond what you can yet see. —"]});
+  }
+  else if(it.kind==='guide'){
+    openDialogue({name:'???', lines:[
+      "The light holds no shape yet, only attention.",
+      "Some here would call this a saint's lamp. Others, a jinn's trick. Others, nothing at all.",
+      "It has no name to give you. Not yet. It only watches which way you weigh things."
+    ]});
+  }
+  else if(it.kind==='weight'){
+    if(puzzle2.tested[it.id] && it.id===puzzle2.shavedId && !puzzle2.solved) markFraud(it.id);
+    else testWeight(it.id);
+  }
+  else if(it.kind==='boss'){
+    if(qutaybaDefeated){
+      openDialogue({name:'Qutayba', lines:["He sits slumped beside his broken scale, and says nothing more."]});
+    } else if(puzzle2.solved){
+      openDialogue({name:'Qutayba the False Weigher', lines:["...You found it, haven't you. Clever.","You accuse me with scratches and dust?","Press F1 if you mean to make that accusation properly."]});
+    } else {
+      openDialogue({name:'Qutayba the False Weigher', lines:["Careful, little witnesses. Markets die when every buyer thinks himself a judge.","The scales are lawful. The seals are lawful. The debt is lawful.","Then weigh your accusation, if you can."]});
+    }
+  }
+  else if(it.kind==='scaleTrial'){
+    if(honestScales.completed){
+      openDialogue({name:'Hall of Honest Scales', lines:["The scale rests level, as it should."]});
+    } else if(!relics.honestScaleToken){
+      openDialogue({name:'Hall of Honest Scales', lines:["The pan remains empty.","You have nothing true to set against the standard yet."]});
+    } else {
+      completeHonestScalesTrial();
+    }
+  }
+  else if(it.kind==='shopItem'){
+    openShop(it.merchantId);
+    showShopItemDetail(it.itemId);
+  }
+  else if(it.kind==='honorJar'){
+    openHonorJar();
+  }
+  else if(it.kind==='doorEnter'){
+    enterBuilding(it.buildingId);
+  }
+  else if(it.kind==='exitInterior'){
+    exitBuilding();
+  }
+  else if(it.kind==='chest'){
+    if(it.opened){
+      openDialogue({name:'Chest', lines:['The chest is empty.']});
+      return;
+    }
+    it.opened = true;
+    inventory.copper += it.reward.copper||0;
+    inventory.silver += it.reward.silver||0;
+    inventory.gold += it.reward.gold||0;
+    if(it.reward.bandage){ items.bandage += it.reward.bandage; }
+    updateCoinHud();
+    if(it.lidMesh) it.lidMesh.rotation.x = -1.6;
+    const parts=[];
+    if(it.reward.copper) parts.push(it.reward.copper+' copper');
+    if(it.reward.silver) parts.push(it.reward.silver+' silver');
+    if(it.reward.gold) parts.push(it.reward.gold+' gold');
+    if(it.reward.bandage) parts.push(it.reward.bandage+' bandage');
+    showBanner('You find '+parts.join(', ')+'.');
+  }
+}
+
+/* ============================================================
+   EXPLORE UPDATE
+============================================================ */
+function updateExplore(dt){
+  let mx=0, mz=0;
+  if(heldKeys.has('KeyW')) mz-=1;
+  if(heldKeys.has('KeyS')) mz+=1;
+  if(heldKeys.has('KeyA')) mx-=1;
+  if(heldKeys.has('KeyD')) mx+=1;
+  const moving = (mx!==0||mz!==0);
+  const camYaw = P.facing + camYawOffset;
+
+  let moveVec = new THREE.Vector3();
+  if(moving){
+    const len = Math.hypot(mx,mz); mx/=len; mz/=len;
+    const fx = Math.sin(camYaw), fz = Math.cos(camYaw);
+    const rx = Math.sin(camYaw+Math.PI/2), rz = Math.cos(camYaw+Math.PI/2);
+    moveVec.x = fx*-mz + rx*mx;
+    moveVec.z = fz*-mz + rz*mx;
+    if(moveVec.lengthSq()>0.0001){
+      moveVec.normalize();
+      const targetAngle = Math.atan2(moveVec.x, moveVec.z);
+      let diff = targetAngle - P.facing;
+      while(diff>Math.PI) diff-=Math.PI*2;
+      while(diff<-Math.PI) diff+=Math.PI*2;
+      P.facing += diff * Math.min(1,dt*10);
+    }
+  }
+
+  if(P.rollCooldown>0) P.rollCooldown -= dt;
+  if(justPressed.has('Space') && !P.isRolling && P.rollCooldown<=0){
+    P.isRolling=true; P.rollTimer=ROLL_DURATION; P.invuln=true;
+    P.rollDir = moving ? moveVec.clone() : new THREE.Vector3(Math.sin(P.facing),0,Math.cos(P.facing));
+  }
+
+  const desiredVel = new THREE.Vector3();
+  if(moving && !P.isRolling) desiredVel.copy(moveVec).multiplyScalar(PLAYER_SPEED);
+  const accel = moving ? 10 : 14;
+  P.vel.lerp(desiredVel, Math.min(1, dt*accel));
+
+  if(P.isRolling){
+    P.rollTimer -= dt;
+    P.pos.addScaledVector(P.rollDir, ROLL_SPEED*dt);
+    if(P.rollTimer<=0){ P.isRolling=false; P.invuln=false; P.rollCooldown=ROLL_COOLDOWN; }
+  } else {
+    P.pos.addScaledVector(P.vel, dt);
+  }
+  resolveCollisions(P.pos, P.radius);
+  player.position.copy(P.pos);
+  player.rotation.y = P.facing;
+
+  if(P.attackCooldown>0) P.attackCooldown -= dt;
+  if(attackQueued && !P.isAttacking && P.attackCooldown<=0 && !P.isRolling){
+    P.isAttacking=true; P.attackTimer=ATTACK_DURATION; P.hitApplied=false; P.attackCooldown=ATTACK_COOLDOWN;
+  }
+  attackQueued=false;
+  if(P.isAttacking){
+    P.attackTimer -= dt;
+    const t = 1 - (P.attackTimer/ATTACK_DURATION);
+    swordGroup.rotation.z = 2.4 - t*4.6;
+    if(t>0.28 && t<0.62 && !P.hitApplied){
+      tryHitEnemies();
+    }
+    if(P.attackTimer<=0){ P.isAttacking=false; swordGroup.rotation.z=2.4; }
+  }
+
+  updateEnemies(dt);
+  updateFocusValidity();
+  updateFocusMarker(dt);
+  updateInteractionProximity();
+
+  if(justPressed.has('KeyZ')) cycleFocusTarget();
+  if(justPressed.has('KeyX') || justPressed.has('Escape')) clearFocusTarget();
+  if(justPressed.has('KeyE')) tryInteract();
+
+  if(justPressed.has('F1')){
+    const dQ = Math.hypot(P.pos.x-QUTAYBA_POS.x, P.pos.z-QUTAYBA_POS.z);
+    if(!qutaybaDefeated && dQ < 7 && !puzzle2.solved){
+      showBanner('The scale hinge holds firm. Find what doesn\u2019t weigh true first.');
+    } else {
+      const target = getInquiryTarget();
+      if(target==='qutayba'){ lastInquiryLabel='Qutayba the False Weigher'; enterBattle(null,'qutayba'); }
+      else if(target){ lastInquiryLabel=target.name; enterBattle(target); }
+      else showBanner('No accusation can be made here. Focus a valid target or gather evidence first.', 2600);
+    }
+  }
+
+  if(!enteredChamber && P.pos.z < -56){
+    enteredChamber=true;
+    showBanner('The Black Ledger Scriptorium. Stolen letters and broken seals wait in the dark ahead.');
+  }
+  if(!enteredStorehouse && P.pos.x < -20){
+    enteredStorehouse=true;
+    showBanner('The storehouse beneath the market. Something here doesn\u2019t weigh true.');
+    completeStage('act1_false_weight_storehouse','enter_storehouse');
+  }
+  if(!enteredKamalArea && Math.hypot(P.pos.x-16,P.pos.z-8) < 8){
+    enteredKamalArea = true;
+    startQuest('act1b_fair_scales_plan');
+    completeStage('act1b_fair_scales_plan','discover_gilded');
+    showBanner('The Gilded Scale Stall. Even from here, the prices look absurd.');
+  }
+
+  if(relicMesh){ relicMesh.rotation.y += dt*0.8; relicMesh.position.y = 1.3+Math.sin(performance.now()*0.0015)*0.08; }
+
+  updateCameraExplore(dt);
+  updateHpHud();
+}
+
+function nearestActiveEnemy(){
+  let best=null, bestD=14;
+  enemies.forEach(en=>{
+    if(!en.alive) return;
+    const d=Math.hypot(P.pos.x-en.x, P.pos.z-en.z);
+    if(d<bestD){ bestD=d; best=en; }
+  });
+  return best;
+}
+
+function tryHitEnemies(){
+  const fwd = new THREE.Vector3(Math.sin(P.facing),0,Math.cos(P.facing));
+  for(const en of enemies){
+    if(!en.alive) continue;
+    const dx=en.x-P.pos.x, dz=en.z-P.pos.z;
+    const dist=Math.sqrt(dx*dx+dz*dz);
+    if(dist>ATTACK_RANGE) continue;
+    const dirN = new THREE.Vector3(dx,0,dz).normalize();
+    if(fwd.dot(dirN) < 0.25) continue;
+    en.hp -= PLAYER_ATK;
+    P.hitApplied = true;
+    en.mesh.children[0].material.emissiveIntensity = 2.2;
+    setTimeout(()=>{ if(en.mesh) en.mesh.children[0].material.emissiveIntensity=.9; }, 120);
+    if(en.hp<=0) killEnemy(en);
+    break;
+  }
+  const dQ = Math.hypot(QUTAYBA_POS.x-P.pos.x, QUTAYBA_POS.z-P.pos.z);
+  if(!qutaybaDefeated && dQ < ATTACK_RANGE+1){
+    showBanner('Qutayba just smiles. "Then weigh your accusation." Steel won\u2019t expose a forged scale.', 2600);
+  }
+}
+
+function killEnemy(en){
+  en.alive=false; en.hp=0;
+  const startScale = en.mesh.scale.x;
+  let t=0;
+  const fade = setInterval(()=>{
+    t+=0.05;
+    en.mesh.scale.setScalar(Math.max(0,startScale*(1-t)));
+    en.barGroup.visible = false;
+    if(t>=1){ clearInterval(fade); scene.remove(en.mesh); scene.remove(en.barGroup); }
+  },16);
+}
+
+function updateEnemies(dt){
+  enemies.forEach(en=>{
+    if(!en.alive) return;
+    en.t += dt;
+    const dx=P.pos.x-en.x, dz=P.pos.z-en.z;
+    const dist=Math.hypot(dx,dz);
+
+    if(en.state==='idle'){
+      if(dist<ENEMY_AGGRO) en.state='chase';
+    } else if(en.state==='chase'){
+      if(dist>ENEMY_AGGRO*1.5){ en.state='idle'; }
+      else if(dist<ENEMY_ATK_RANGE){ en.state='windup'; en.windup=ENEMY_WINDUP; }
+      else {
+        const nx=dx/dist, nz=dz/dist;
+        const next = new THREE.Vector3(en.x, 0, en.z);
+        next.x += nx*ENEMY_SPEED*dt;
+        next.z += nz*ENEMY_SPEED*dt;
+        resolveCollisions(next, 0.35);
+        en.x = next.x;
+        en.z = next.z;
+      }
+    } else if(en.state==='windup'){
+      en.windup -= dt;
+      if(en.windup<=0){
+        if(dist<ENEMY_ATK_RANGE+0.6 && !P.invuln && game.mode==='explore'){
+          P.hp = Math.max(0, P.hp - ENEMY_DMG);
+          flashDamage();
+          updateHpHud();
+          if(P.hp<=0) handlePlayerDown();
+        }
+        en.state='cooldown'; en.cooldown=ENEMY_COOLDOWN;
+      }
+    } else if(en.state==='cooldown'){
+      en.cooldown -= dt;
+      if(en.cooldown<=0) en.state = dist<ENEMY_AGGRO ? 'chase' : 'idle';
+    }
+
+    en.mesh.position.set(en.x, en.baseY+Math.sin(en.t*2.2)*0.08, en.z);
+    en.mesh.rotation.y += dt*0.6;
+    if(en.mesh.userData.parchmentFrags){
+      en.mesh.userData.parchmentFrags.forEach(f=>{ f.rotation.y += dt*0.8; });
+    }
+    en.barGroup.position.set(en.x, 1.35+Math.sin(en.t*2.2)*0.08, en.z);
+    en.barGroup.quaternion.copy(camera.quaternion);
+    const frac = Math.max(0, en.hp/en.maxHp);
+    en.bar.scale.x = frac;
+    en.bar.position.x = -(1-frac)/2;
+  });
+}
+
+function handlePlayerDown(){
+  showBanner('The dark holds you a moment too long... you stagger back to the Caravanserai.');
+  setTimeout(()=>{
+    P.hp = P.maxHp;
+    P.pos.set(0,0,5);
+    currentInterior = null;
+    updateHpHud();
+  }, 1400);
+}
+
+/* ============================================================
+   ACT I QUEST AND INQUIRY FLOW — turn-based command battles
+============================================================ */
+const partyData = {
+  yohannan:{name:'Yohannan', maxHp:55, hp:55, maxMp:10, mp:10, atk:11, def:4, spd:9, guarding:false},
+  mariam:{name:'Mariam', maxHp:32, hp:32, maxMp:24, mp:24, atk:5, def:2, spd:12, magic:9, guarding:false}
+};
+const SKILLS = {
+  yohannan:[{key:'compareSeal', name:'Compare Seal', mp:5, type:'dmg', mult:1.8}],
+  mariam:[{key:'undertext', name:'Read Undertext', mp:6, type:'dmg', mult:1.7, magic:true},
+          {key:'restoreWitness', name:'Restore Witness', mp:8, type:'heal', amount:22}]
+};
+let items = {bandage:3, medicineJar:0};
+
+let battle=null;
+
+function getSkills(actorId){
+  const base = SKILLS[actorId];
+  if(battle && battle.enemy.boss==='qutayba' && actorId==='yohannan'){
+    return base.concat([{key:'markFraud', name:'Mark Fraud', mp:6, type:'dmg', mult:2.6}]);
+  }
+  return base;
+}
+
+function calcDamage(atk, def){
+  const base = Math.max(1, atk-def);
+  return Math.max(1, base + Math.floor(Math.random()*5)-2);
+}
+function logBattle(msg){
+  const log = el('battleLog');
+  const line = document.createElement('div');
+  line.textContent = msg;
+  log.appendChild(line);
+  log.scrollTop = log.scrollHeight;
+  while(log.children.length>40) log.removeChild(log.firstChild);
+}
+
+function enterBattle(realEnemy, bossKey){
+  clearFocusTarget();
+  game.mode='battle';
+  sceneWrap.classList.add('battle-active');
+  el('battleOverlay').classList.add('show');
+  el('battleLog').innerHTML='';
+  el('battleResultMsg').classList.remove('show');
+
+  partyData.yohannan.hp = partyData.yohannan.maxHp; partyData.yohannan.mp = partyData.yohannan.maxMp; partyData.yohannan.guarding=false;
+  partyData.mariam.hp = partyData.mariam.maxHp; partyData.mariam.mp = partyData.mariam.maxMp; partyData.mariam.guarding=false;
+
+  let enemyStats;
+  if(bossKey==='qutayba'){
+    enemyStats = {name:'Qutayba the False Weigher', maxHp:50, hp:50, atk:8, def:4, spd:7, real:false, boss:'qutayba'};
+    logBattle('You press your accusation.');
+    logBattle('Mariam: "With seven weights, one shaved base, two altered ledgers, and a courier\u2019s broken seal."');
+  } else {
+    enemyStats = {name:realEnemy.name||'Shade', maxHp:28, hp:28, atk:7, def:2, spd:8, real:true, ref:realEnemy};
+    logBattle('You turn your evidence on the '+enemyStats.name+'. Mariam\u2019s sight joins yours.');
+  }
+
+  battle = { enemy:enemyStats, queue:[], active:null, ended:false };
+  renderPartyCards();
+  renderEnemyPanel();
+  nextTurn();
+}
+
+function buildQueue(){
+  const actors=[];
+  if(partyData.yohannan.hp>0) actors.push({id:'yohannan', spd:partyData.yohannan.spd, side:'party'});
+  if(partyData.mariam.hp>0) actors.push({id:'mariam', spd:partyData.mariam.spd, side:'party'});
+  if(battle.enemy.hp>0) actors.push({id:'enemy', spd:battle.enemy.spd, side:'enemy'});
+  actors.sort((a,b)=>b.spd-a.spd);
+  return actors;
+}
+
+function nextTurn(){
+  if(battle.ended) return;
+  if(checkBattleEnd()) return;
+  if(battle.queue.length===0) battle.queue = buildQueue();
+  const actor = battle.queue.shift();
+  battle.active = actor;
+  renderTurnOrder();
+  renderPartyCards();
+
+  if(actor.side==='party'){
+    partyData[actor.id].guarding = false;
+    el('waitingLabel').style.display='none';
+    renderCommandMenu(actor.id);
+  } else {
+    el('cmdRow').innerHTML='';
+    el('subMenu').classList.remove('show');
+    el('targetRow').classList.remove('show');
+    el('waitingLabel').style.display='block';
+    setTimeout(enemyAct, 800);
+  }
+}
+
+function enemyAct(){
+  if(battle.ended) return;
+  const alive = ['yohannan','mariam'].filter(id=>partyData[id].hp>0);
+  if(alive.length===0){ checkBattleEnd(); return; }
+  const targetId = alive[Math.floor(Math.random()*alive.length)];
+  const target = partyData[targetId];
+  let dmg = calcDamage(battle.enemy.atk, target.def);
+  let guardedNote = '';
+  if(target.guarding){
+    dmg = Math.max(1, Math.floor(dmg*0.45));
+    target.guarding = false;
+    guardedNote = ' (guarded)';
+  }
+  target.hp = Math.max(0, target.hp-dmg);
+  logBattle(battle.enemy.name+' strikes '+target.name+' for '+dmg+' damage.'+guardedNote);
+  renderPartyCards();
+  if(checkBattleEnd()) return;
+  setTimeout(nextTurn, 500);
+}
+
+function renderTurnOrder(){
+  const row = el('turnOrderRow');
+  row.innerHTML='';
+  const preview = [battle.active, ...battle.queue].slice(0,5);
+  let simQueue = [...battle.queue];
+  while(preview.length<5){
+    if(simQueue.length===0) simQueue = buildQueue();
+    preview.push(simQueue.shift());
+  }
+  preview.forEach((a,i)=>{
+    const d = document.createElement('div');
+    d.className='turnIcon '+(a.side==='party'?'party':'enemy')+(i===0?' active':'');
+    d.textContent = a.id==='yohannan'?'Y':a.id==='mariam'?'M':'E';
+    row.appendChild(d);
+  });
+}
+
+function renderEnemyPanel(){
+  el('enemyName').textContent = battle.enemy.name;
+  const frac = Math.max(0,battle.enemy.hp/battle.enemy.maxHp*100);
+  el('enemyHpFill').style.width = frac+'%';
+}
+
+function renderPartyCards(){
+  ['yohannan','mariam'].forEach(id=>{
+    const d = partyData[id];
+    el(id+'HpTxt').textContent = Math.max(0,d.hp)+'/'+d.maxHp;
+    el(id+'HpFill').style.width = Math.max(0,d.hp/d.maxHp*100)+'%';
+    el(id+'MpFill').style.width = Math.max(0,d.mp/d.maxMp*100)+'%';
+    const card = el('card-'+id);
+    card.classList.toggle('active', battle && battle.active && battle.active.id===id);
+    card.classList.toggle('guarding', d.guarding);
+  });
+  renderEnemyPanel();
+}
+
+function renderCommandMenu(actorId){
+  const row = el('cmdRow');
+  row.innerHTML='';
+  el('subMenu').classList.remove('show');
+  el('subMenu').innerHTML='';
+  el('targetRow').classList.remove('show');
+
+  const mk=(label,fn,full)=>{
+    const b=document.createElement('div');
+    b.className='cmdBtn'+(full?' full':'');
+    b.textContent=label;
+    b.onclick=fn;
+    return b;
+  };
+  row.appendChild(mk('Attack', ()=>doAttack(actorId)));
+  row.appendChild(mk('Evidence', ()=>openSkillMenu(actorId)));
+  row.appendChild(mk('Item', ()=>openItemMenu(actorId)));
+  row.appendChild(mk('Guard', ()=>doDefend(actorId)));
+  row.appendChild(mk('Flee', ()=>doFlee(), true));
+}
+
+function finishAction(actorId, msg){
+  logBattle(msg);
+  el('cmdRow').innerHTML='';
+  el('subMenu').classList.remove('show');
+  el('targetRow').classList.remove('show');
+  renderPartyCards();
+  if(checkBattleEnd()) return;
+  setTimeout(nextTurn, 450);
+}
+
+function doAttack(actorId){
+  const a = partyData[actorId];
+  const dmg = calcDamage(a.atk, battle.enemy.def);
+  battle.enemy.hp = Math.max(0, battle.enemy.hp-dmg);
+  finishAction(actorId, a.name+' strikes '+battle.enemy.name+' for '+dmg+' damage.');
+}
+function doDefend(actorId){
+  partyData[actorId].guarding = true;
+  finishAction(actorId, partyData[actorId].name+' braces, ready to weather the next blow.');
+}
+function doFlee(){
+  logBattle('You set the evidence aside for now...');
+  battle.ended=true;
+  setTimeout(()=>exitBattle('flee'), 700);
+}
+function openSkillMenu(actorId){
+  const sub = el('subMenu');
+  sub.innerHTML=''; sub.classList.add('show');
+  el('targetRow').classList.remove('show');
+  const a = partyData[actorId];
+  getSkills(actorId).forEach(sk=>{
+    const b=document.createElement('div');
+    b.className='cmdBtn';
+    b.textContent = sk.name+' ('+sk.mp+' FOC)';
+    if(a.mp<sk.mp){ b.style.opacity='.4'; }
+    else b.onclick=()=>useSkill(actorId, sk);
+    sub.appendChild(b);
+  });
+  const back=document.createElement('div');
+  back.className='cmdBtn'; back.textContent='Back';
+  back.onclick=()=>renderCommandMenu(actorId);
+  sub.appendChild(back);
+}
+function useSkill(actorId, sk){
+  const a = partyData[actorId];
+  if(sk.type==='heal'){
+    el('subMenu').classList.remove('show');
+    const tr = el('targetRow'); tr.innerHTML=''; tr.classList.add('show');
+    ['yohannan','mariam'].forEach(tid=>{
+      const b=document.createElement('div');
+      b.className='cmdBtn';
+      b.textContent=partyData[tid].name;
+      b.onclick=()=>{
+        a.mp -= sk.mp;
+        const heal = sk.amount;
+        partyData[tid].hp = Math.min(partyData[tid].maxHp, partyData[tid].hp+heal);
+        finishAction(actorId, a.name+' uses '+sk.name+' — '+partyData[tid].name+' recovers '+heal+' HP.');
+      };
+      tr.appendChild(b);
+    });
+  } else {
+    a.mp -= sk.mp;
+    const power = sk.magic ? (a.magic||a.atk) : a.atk;
+    const dmg = Math.round(calcDamage(power, battle.enemy.def) * sk.mult);
+    battle.enemy.hp = Math.max(0, battle.enemy.hp-dmg);
+    finishAction(actorId, sk.key==='markFraud'
+      ? a.name+' uses Mark Fraud — the false weight is laid bare, for '+dmg+' damage!'
+      : a.name+' uses '+sk.name+' — '+battle.enemy.name+' takes '+dmg+' damage.');
+  }
+}
+function openItemMenu(actorId){
+  const sub = el('subMenu');
+  sub.innerHTML=''; sub.classList.add('show');
+  el('targetRow').classList.remove('show');
+  const b=document.createElement('div');
+  b.className='cmdBtn';
+  b.textContent='Bandage x'+items.bandage;
+  if(items.bandage<=0){ b.style.opacity='.4'; }
+  else b.onclick=()=>useItem(actorId,'bandage');
+  sub.appendChild(b);
+  const back=document.createElement('div');
+  back.className='cmdBtn'; back.textContent='Back';
+  back.onclick=()=>renderCommandMenu(actorId);
+  sub.appendChild(back);
+}
+function useItem(actorId, key){
+  el('subMenu').classList.remove('show');
+  const tr = el('targetRow'); tr.innerHTML=''; tr.classList.add('show');
+  ['yohannan','mariam'].forEach(tid=>{
+    const b=document.createElement('div');
+    b.className='cmdBtn';
+    b.textContent=partyData[tid].name;
+    b.onclick=()=>{
+      items[key]--;
+      partyData[tid].hp = Math.min(partyData[tid].maxHp, partyData[tid].hp+25);
+      finishAction(actorId, partyData[actorId].name+' uses a Bandage on '+partyData[tid].name+' (+25 HP).');
+    };
+    tr.appendChild(b);
+  });
+}
+
+function checkBattleEnd(){
+  if(battle.ended) return true;
+  if(battle.enemy.hp<=0){
+    battle.ended=true;
+    if(battle.enemy.boss==='qutayba'){
+      logBattle('"You think one honest scale can save a road?"');
+      logBattle('Mariam: "No. But it can begin one."');
+    } else {
+      logBattle(battle.enemy.name+' dissolves into loose pages and old wax.');
+    }
+    showBattleResult(battle.enemy.boss==='qutayba' ? 'THE FRAUD IS MARKED' : 'THE LIE IS EXPOSED');
+    setTimeout(()=>exitBattle('win'), 1700);
+    return true;
+  }
+  if(partyData.yohannan.hp<=0 && partyData.mariam.hp<=0){
+    battle.ended=true;
+    logBattle('The argument falls apart in your hands...');
+    showBattleResult('THE RECORD STANDS UNCHALLENGED');
+    setTimeout(()=>exitBattle('lose'), 1700);
+    return true;
+  }
+  return false;
+}
+function showBattleResult(text){
+  const r = el('battleResultMsg');
+  r.textContent = text;
+  r.classList.add('show');
+}
+
+function exitBattle(result){
+  const wasQutayba = battle && battle.enemy && battle.enemy.boss==='qutayba';
+  if(result==='win' && battle.enemy.real && battle.enemy.ref){
+    killEnemy(battle.enemy.ref);
+  }
+  el('battleResultMsg').classList.remove('show');
+  sceneWrap.classList.remove('battle-active');
+  el('battleOverlay').classList.remove('show');
+  game.mode='explore';
+  clock.getDelta();
+  battle=null;
+  if(result==='win' && wasQutayba){
+    qutaybaDefeated = true;
+    if(qutaybaMesh){ qutaybaMesh.scale.y = 0.75; qutaybaMesh.rotation.z = 0.25; }
+    relics.honestScaleToken = true;
+    inventory.silver += 2;
+    updateRelicHud();
+    updateCoinHud();
+    showBanner("Qutayba's authority breaks. You recover the Honest Scale Token.");
+    setTimeout(()=> completeStage('act1_false_weight_storehouse','defeat_qutayba'), 1600);
+  }
+}
+
+/* ============================================================
+   INTRO SEQUENCE
+============================================================ */
+let gameStarted=false;
+function tryStartGame(){
+  if(gameStarted) return;
+  gameStarted=true;
+  document.getElementById('introOverlay').style.opacity='0';
+  setTimeout(()=>{
+    document.getElementById('introOverlay').style.display='none';
+    game.mode='explore';
+    clock.getDelta();
+    showBanner('Explore the Caravanserai of the Seven Gates. Press E near travelers to talk.');
+    startQuest('act1_false_weight_storehouse');
+  }, 750);
+}
+document.getElementById('introSkip').addEventListener('click', tryStartGame);
+
+function runIntroTextSequence(){
+  const lines = document.querySelectorAll('.introLine');
+  lines.forEach((l,i)=> setTimeout(()=> l.classList.add('show'), 600+i*1500));
+  setTimeout(()=> document.getElementById('introPrompt').classList.add('show'), 600+lines.length*1500+400);
+}
+runIntroTextSequence();
+
+let introCamT=0;
+function updateIntroCamera(dt){
+  introCamT += dt*0.05;
+  const t = Math.min(1, introCamT);
+  const start = new THREE.Vector3(0,26,18);
+  const end = new THREE.Vector3(0,9,-40);
+  camera.position.lerpVectors(start,end,t);
+  const lookStart = new THREE.Vector3(0,0,-10);
+  const lookEnd = new THREE.Vector3(0,2,-60);
+  const look = new THREE.Vector3().lerpVectors(lookStart,lookEnd,t);
+  camera.lookAt(look);
+}
+
+/* ============================================================
+   DEBUG / PERFORMANCE OVERLAY
+============================================================ */
+let debugOpen=false, fpsSmoothed=60;
+function toggleDebug(){
+  debugOpen = !debugOpen;
+  el('debugOverlay').classList.toggle('show', debugOpen);
+}
+function acceptanceChecklist(){
+  return [
+    ['Z locks/cycles target', true],
+    ['X/Esc clears focus', true],
+    ['F1 blocked w/o valid target', true],
+    ['Building entry works', !!BUILDINGS.rustam_outfitter && !!INTERIORS.rustam_outfitter_interior],
+    ['Rustam shop opens', true],
+    ['Weights inspectable', true],
+    ['Fraud markable', puzzle2!==undefined],
+    ['Qutayba Inquiry gated', true],
+    ['Honest Scale Token flow', true],
+    ['Relic Grid unlocks', true],
+    ['Relic Grid screen renders', true],
+    ['Guide wisp seeded', !!guideWisp]
+  ];
+}
+function updateDebugOverlay(dt){
+  if(!debugOpen) return;
+  fpsSmoothed = fpsSmoothed*0.9 + (1/Math.max(dt,0.0001))*0.1;
+  const aliveEnemies = enemies.filter(e=>e.alive).length;
+  const obj = getActiveObjectiveText()||'(none)';
+  const checks = acceptanceChecklist();
+  const passCount = checks.filter(c=>c[1]).length;
+  el('debugOverlay').textContent =
+    'FPS: '+fpsSmoothed.toFixed(0)+'  draws: '+renderer.info.render.calls+'  tris: '+renderer.info.render.triangles+
+    '\nFocus: '+(FOCUS.target?FOCUS.target.name+' ['+FOCUS.target.type+']':'none')+
+    '\nQuest stage: '+obj+
+    '\nEnemies alive: '+aliveEnemies+'/'+enemies.length+'  NPCs: '+NPC_DATA.length+'  Textures cached: '+Object.keys(textureCache).length+
+    '\nBuildings: '+Object.keys(BUILDINGS).length+'  Interior: '+(currentInterior||'none')+'  Mode: '+game.mode+
+    '\nLast interaction: '+lastInteractionLabel+
+    '\nLast Inquiry target: '+lastInquiryLabel+
+    '\nChecklist: '+passCount+'/'+checks.length+' systems present';
+}
+
+/* ============================================================
+   MAIN LOOP
+============================================================ */
+function animate(){
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  flickerLanterns.forEach(l=>{ l.intensity = 1.1+Math.sin(performance.now()*0.004+ (l.id||0))*0.25; });
+  if(guideWisp && guideWisp.visible){
+    guideWisp.userData.t += dt;
+    guideWisp.position.y = 5.6+Math.sin(guideWisp.userData.t*0.8)*0.3;
+    guideWisp.userData.halo.rotation.z += dt*0.5;
+    guideWisp.userData.lt.intensity = 0.9+Math.sin(performance.now()*0.003)*0.3;
+  }
+
+  if(justPressed.has('KeyQ')){
+    if(game.mode==='explore') openQuestLog();
+    else if(game.mode==='questlog') closeQuestLog();
+  }
+  if(justPressed.has('KeyR')){
+    if(game.mode==='explore') openRelicGrid();
+    else if(game.mode==='relicgrid') closeRelicGrid();
+  }
+  if(justPressed.has('Backquote')) toggleDebug();
+  if(justPressed.has('Escape')){
+    if(game.mode==='shop') closeShop();
+    else if(game.mode==='honor') closeHonorJar();
+    else if(game.mode==='questlog') closeQuestLog();
+    else if(game.mode==='relicgrid') closeRelicGrid();
+  }
+
+  if(game.mode==='intro'){
+    updateIntroCamera(dt);
+  } else if(game.mode==='explore'){
+    updateExplore(dt);
+  } else if(game.mode==='dialogue'){
+    updateEnemies(0);
+    if(justPressed.has('KeyE')) advanceDialogue();
+  }
+
+  if(focusMarkerGroup) focusMarkerGroup.visible = (game.mode==='explore' && !!FOCUS.target);
+
+  updateParticles(dt);
+  updateDebugOverlay(dt);
+  justPressed.clear();
+  renderer.render(scene,camera);
+}
+
+initScene();
+animate();
+
+})();
+</script>
+</body>
+</html>

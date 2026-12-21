@@ -1,0 +1,227 @@
+In this video
+
+
+Chapters
+
+Transcript
+Search transcript
+Search transcript
+
+Chapter 1: Intro
+0:011 secondhey my name is lucas ridley with digital creator school i saw this really cool tutorial for blender by pia piali fjord
+0:088 secondsby polly fjord and i thought i'd try to recreate it as quickly as i can inside of maya let's go so the first thing we want to do is grab some animation for
+Chapter 2: Get Mocap
+0:1616 secondsour character for miximo you have to create an account pick your character first up here and then choose animations this is the y-bot character i'm choosing
+0:2323 secondsthe idle animation click download when you click download you want to make sure you have it with skin and i set mine to 24 frames a second because that's what we're going to be using inside of maya
+0:3232 secondsnow inside of fresh maya i'm going to go to file import and bring in that animation this way we know what scale to use when
+0:3939 secondswe're creating the tentacles then i'm going to create what i'm calling the tentacle rib by going to the poly modeling tool shelf and choosing the taurus and then i'm just going to reduce
+Chapter 3: Model Tentacle Rib
+0:4848 secondsthese subdivisions to three and five and if i want i can also extrude the
+0:5555 secondscenter pieces and just by going to right click and going to face and then uh clicking all of the faces and just
+1:031 minute, 3 secondscontrol clicking the ones in the middle so we deselect them and then i can hit control e to extrude and i'll just offset that by a small amount by holding
+1:111 minute, 11 secondsdown control and then i'll hit ctrl e again and increase the thickness by a little bit so now we have our rib and
+1:181 minute, 18 secondsthen we can go to the animation tab go to mash go to create mash network go to instancer and hit apply and close
+1:261 minute, 26 secondsnow we can go to the attribute editor and we can go to distribute and turn that to linear and then we can just turn the distance
+1:341 minute, 34 secondsdown to zero because we're going to be placing this on a curve that we create and we need to create the curve and this
+1:411 minute, 41 secondstorus in the scale that we want so i'm going to go to r and click the original torus here that is now hidden i'm just going to scale this up so that we have
+1:491 minute, 49 secondsit some kind of size that's going to be relative to this character then i'm gonna go to the front view and i'm going to create
+1:571 minute, 57 secondsa curve i got to the front view by holding down spacebar left clicking and then dragging my mouse i'm going to go to the curves tab and click this little button here to
+2:052 minutes, 5 secondscreate curves i'm just going to click three times so i'll go one two and three and then i'll hit enter
+2:142 minutes, 14 secondsnow we can go to the mash waiter here jump over to mash create a curve attribute by uh node by hitting add
+2:222 minutes, 22 secondscurve node and then we can just middle mouse drag curve one in here now that has attached our
+2:292 minutes, 29 secondstentacle rib to the curve node and we can just increase the step size here and we can go to distribute and then just increase however many that we
+2:372 minutes, 37 secondswant then we can rotate the original inline by holding down j and dragging the rotation manipulator there
+2:452 minutes, 45 secondsand then of course we can scale this however that we want that to go along the curve so now we can create the rig for the curve so let's isolate the curve
+Chapter 4: Create Tentacle Arm Rig
+2:532 minutes, 53 secondsby selecting it and going to iso isolate select then we can right click and choose control vertex and then select each one of the control vertices encode
+3:013 minutes, 1 secondto deform and click cluster and we just need to repeat this process you can hit g on your keyboard to repeat the last action
+3:123 minutes, 12 secondsnow let's rig those clusters to curves with a script i've created and you can download at the link in the description and i will demonstrate in that how to
+3:213 minutes, 21 secondscreate this button on your tool shelf so we can go and select each one of these cluster handles from the outliner uh shift left clicking and then just click
+3:283 minutes, 28 secondsthe script and now we have a control curve if we on isolate select for each one of these that is probably quite small so i'm
+3:363 minutes, 36 secondsgoing to shift select all of them and isolate select them and then now we can go in and right click to control vertex each one of these and then we can scale
+3:443 minutes, 44 secondsthem all up together you can scale them all up together by holding down r left clicking and going
+3:523 minutes, 52 secondsto component mode now we can un-isolate select and then scale these according to the scale of
+3:593 minutes, 59 secondsour rig now i can right click go back to object mode and i can hide these cluster handles because we don't need them anymore and they are now attached to
+4:074 minutes, 7 secondsthese curves and we can now animate the tentacle based on the position of these curves
+4:144 minutes, 14 secondsnow these last two at the ends are basically intended to follow this the ends or you could leave them free if
+4:234 minutes, 23 secondsyou want to follow the ends you can just select these and you can find their parent group and then the next one that it's supposed to
+4:304 minutes, 30 secondsbe parented to toggle down and then we just middle mouse drag that to that curve so now that will follow the end and then we can rotate those together
+4:384 minutes, 38 secondsand have the extra control there if we need it so now we basically only have three controls once we do that for the
+4:464 minutes, 46 secondsend as well so i'll find that one and the end so i'll toggle that one down and then middle mouse drag the secondary control into that one so now those
+4:554 minutes, 55 secondsfollow each other there and we still have that and then we just have one in the middle to control that middle position now let's create the end claw we'll
+Chapter 5: Modeling and rigging the claw
+5:035 minutes, 3 secondsfirst unhide the original torus so we have an idea of how big we want the claw pieces to be i'll go to poly modeling
+5:105 minutes, 10 secondscreate a cube and then just drag this out and we can get started basically modeling this thing and i'm going to
+5:175 minutes, 17 secondszoom in here with f right click go to vertex mode and then i'll just drag this out as far as i think i need
+5:265 minutes, 26 secondsfor that i'm going to hide the character for now so that we can model this and then i'll scale this up
+5:335 minutes, 33 secondsand go back to vertex mode scale that out to match the claw kind of triangle that we've set here and
+5:425 minutes, 42 secondsi'll grab the end pieces and then i'll just scale those together and scale those down slightly
+5:505 minutes, 50 secondsand then i can scale this end up if i want a little more thickness there and pull that back
+5:585 minutes, 58 secondsnow we can right click go to object mode and then go to the knife tool and hit control shift and then at 50 percent we can set a new edge loop then i'll right
+6:086 minutes, 8 secondsclick go back to object mode and then under rigging i will choose the joint tool and then i'll jump into the front
+6:166 minutes, 16 secondsview hit f and toggle down here and hit four and then we can hit a joint
+6:236 minutes, 23 secondson this and then i'll hold down shift to keep it in a straight line and go right on that edge loop that we created and then all
+6:316 minutes, 31 secondsthe way to the end and hit enter then i'll select both joints and then the geometry and go to skin under the rigging tab and go to bind skin now we
+6:406 minutes, 40 secondshave the claw if we jump back to five we can see the shaded mode and now we have the claw
+6:476 minutes, 47 secondswe can see that there's a little bit of waiting issue here on the end that this is influencing the end so we can just jump into paint weights very quickly
+6:556 minutes, 55 secondsunder the rigging tab we can click this icon and then we can jump into the tool settings here and
+7:027 minutes, 2 secondswe can dock this over here and jump to joint 1
+7:097 minutes, 9 secondsand jump to joint 2 and we can say replace and we can bring the value down to zero
+7:167 minutes, 16 secondsand we can increase our stroke brush here by going to radius and increasing that and we can just replace
+7:257 minutes, 25 secondsthese vertexes down here with zero so now that when we rotate this
+7:347 minutes, 34 secondsit should have no almost no influence on the end pieces there now what we can do is select the cube
+7:427 minutes, 42 secondsand go to edit duplicate special hit the option box window here pull this out and we want i'll hit reset
+7:507 minutes, 50 secondssettings and what we want is copy and duplicate input graph and we want two of them and when you hit apply or duplicate
+7:577 minutes, 57 secondsspecial to close that window and then all we have to do is rotate the joints and holding down j i can go one two
+8:068 minutes, 6 secondsthree four and then we can get this in line here by hitting the red button so that will isolate it on this axis and then do the
+8:148 minutes, 14 secondssame thing for the other claw so hold down j and then one two three four and then pull this in line
+8:228 minutes, 22 secondshere and then i'll look through the right view holding down space holding down spacebar left click
+8:298 minutes, 29 secondsright view and then i can line these up a little bit better hitting four and then i'm looking at the corners here so
+8:368 minutes, 36 secondsthat they all kind of match up to their corners and inspect down here and it looks like
+8:468 minutes, 46 secondsthey are matching up as well there i can go back to perspective then i can actually connect these up so
+8:548 minutes, 54 secondsthat they all work together so now to get all of these to work together we just need to make sure their rotation axes are all working in the same direction if hold
+9:019 minutes, 1 seconddown e left click and go to gimbal we can see that the z is showing up for all of these so what we
+9:089 minutes, 8 secondscan do is go to the joint here and go to rotate order and choose anything that has z at the beginning so now we hit e
+9:169 minutes, 16 secondswe can see that the rotate z is actually working in the axis that we would expect instead
+9:249 minutes, 24 secondsof similar to the world axis as it was so now we can do that for both sets of joints
+9:389 minutes, 38 secondsopen up windows node editor and we can bring in each one of these joints by clicking this button
+9:479 minutes, 47 secondsand it will map them out then we can simply map one joint to the other and i know joint one is the first joint i made so that's
+9:559 minutes, 55 secondsthe the main joint so all i need to do is toggle down rotate for both of those and then input rotate
+10:0310 minutes, 3 secondsz for both of these joints so that it is going to drive the rotate z of the other joint so only have to
+10:1110 minutes, 11 secondscontrol one so when i close this and rotate the first joint now they are all moving together and we
+10:1910 minutes, 19 secondscan do that for the second pair of joints here so i'll just select all three of those go back to windows node editor and i can
+10:2710 minutes, 27 secondsmap those in and out points here and joint 1 or rather this will be joint 2 now
+10:3810 minutes, 38 secondsyou can also click this button up here to toggle it down if it's difficult to do the double click method so i will map rotate z
+10:4710 minutes, 47 secondsof this joint so that it controls the other rotate z's
+10:5510 minutes, 55 secondsclick this toggle this down to get to rotate z and then i'll just map in that rotate z
+11:0211 minutes, 2 secondsinto that rotate z so now when i close this this one should control those others as well so now we can do whatever we want to
+11:1111 minutes, 11 secondswith that they are moving independently of each other so we can actually group all of these joints together by hitting ctrl g
+11:1811 minutes, 18 secondsand then now we can move that as a singular group i'll group the geometry and call that
+11:2511 minutes, 25 secondsclaw geo and i'll call this claw joints now all we have to do is
+11:3311 minutes, 33 secondsposition that where we want it the group of the claw joints there and we can rotate that down
+11:4211 minutes, 42 secondsinto position we can even scale this down if we want to better align
+11:5011 minutes, 50 secondswith the tentacle and we can also hide these two joints that we no longer will need to control so i will just select both of those and
+11:5911 minutes, 59 secondshit control h so that now we can only select the ones that matter so i'll rotate that out into a little better position here
+12:0812 minutes, 8 secondsso now we have our claw and we need to parent this to this control so they move together so we
+12:1612 minutes, 16 secondscan toggle this down and go to that control which is this one then let's control click the claw joints
+12:2312 minutes, 23 secondsgroup here and we can go to constrain parent constraint open the option box and make sure we have maintain offset on and add that
+12:3112 minutes, 31 secondsnow the if we go hold down e and left click we can go back to object mode so we can freely rotate and now we have
+12:3912 minutes, 39 secondsthe claw moving there now we can see that if we start rotating it sliding through the mesh there so if we want to
+12:4612 minutes, 46 secondshave a little cleaner geometry there we could just make a new torus and then control click the control
+12:5312 minutes, 53 secondsjoints group go to modify match transformations and then match all transformations
+13:0013 minutesand then we can choose the taurus here and scale it up
+13:0713 minutes, 7 secondsand rotate it into place so that we have a little bit of a different type of geometry here that'll help marry
+13:1613 minutes, 16 secondsthose two um situations and then we can move the joints out if we want to as well
+13:2713 minutes, 27 secondsso that they better match up with that torus
+13:3513 minutes, 35 secondsand now we can parent the torus to the control uh the claw joints group so that it will rotate with the
+13:4313 minutes, 43 secondsclaw themselves we can also change that if that doesn't
+13:5013 minutes, 50 secondsmatch the kind of style we want so we can go to this type of uh geometry and choose five as what we did
+13:5913 minutes, 59 secondsbefore or something a little smoother like 10 and then scale that up a little bit
+Chapter 6: Finish Rig
+14:1114 minutes, 11 secondshey i just wanted to take a second to say thanks for watching this video if you like comment subscribe it really helps and motivates me to create more
+14:1914 minutes, 19 secondsvideos and tutorials like this and don't forget to check out digitalcreatorschool.com for all of my other courses and of course if you're interested in working
+14:2814 minutes, 28 secondsin animation as a job i wrote an entire book about that you can get for seven bucks at ebook.digitalcreatorschool.com
+14:3514 minutes, 35 secondsso now we just need to clean up how our outliner looks because we're going to reference the scene in so i'm going to control hide the curve then i'm going to
+14:4314 minutes, 43 secondsdeselect everything and hit ctrl g to create a new group then i'm going to shift click the end control there and go to modify match
+14:5114 minutes, 51 secondstransformations match translation and now i want to group everything that's going to be moving the curve into this group and that is all of the controls so
+15:0015 minutesi'm going to jump over to all of these offsets and i'm going to move them into this new null group and call this
+15:0815 minutes, 8 secondsclaw mover group so now we can move the entire system
+15:1715 minutes, 17 secondsand we can rotate it independently so we have another layer of control there we could also create a new curve
+15:2615 minutes, 26 secondsthere as well if we want to control it with something visible so i can go to nurbs curves circle there and control click the claw
+15:3415 minutes, 34 secondsmover group go to modify match transfer rate match transformations match translation and then we can right click this go to
+15:4215 minutes, 42 secondscontrol vertex and then just make this kind of a unique looking curve by scaling in every other
+15:5115 minutes, 51 secondscontrol vertex there right click and now we have a cool independent control which we can then put under the claw mover
+15:5815 minutes, 58 secondsgroup and then put everything else by middle mouse dragging there we can say claw
+16:0616 minutes, 6 secondsmover control if you want to change the color of these just go to the attribute editor and go to the control shape toggle down object
+16:1516 minutes, 15 secondsdisplay toggle down drawing overrides enable overrides and then choose your color from the slider so now we finish creating our claw tentacle if we wanted
+Chapter 7: Add Inner Arm Model
+16:2416 minutes, 24 secondsto add some inner geometry to this in case when we stretch this out it's a little too far all we have to do is go
+16:3116 minutes, 31 secondsto curve go to create sweep mesh and create a mesh then all we have to do is just mess with
+16:3916 minutes, 39 secondsthe attributes of the sweep here if we want to we can have multiple uh there and we can increase the number
+16:4616 minutes, 46 secondsof instances we could scale them up we can also scale the profile by increasing them here
+16:5316 minutes, 53 secondsand we can decrease the number of instances if we want so i'll reduce the mesh size
+17:0117 minutes, 1 secondby going to scale instances and also scale profile until they get in the center of the
+17:0917 minutes, 9 secondstriangles you can also add a twist to those so that the so you can't see all the way through them and you can also increase that number there so now
+17:1817 minutes, 18 secondswe can select the control and zero that back out to get back to the default pose that we created at the beginning and we have the mesh inside created we
+17:2717 minutes, 27 secondshave the tentacle and we just need to clean up the outliner so i will shift select everything that we've created here including the torus and hit
+Chapter 8: Clean Up Outliner
+17:3517 minutes, 35 secondsctrl g and call this tentacle group
+17:3817 minutes, 38 seconds[Music]
+17:3917 minutes, 39 secondsnow i can actually delete the original character here because we're going to bring in references so i want to save
+17:4617 minutes, 46 secondsthis file out by itself so i'm just going to simply delete those and i'm going to hide the original mesh
+17:5417 minutes, 54 secondshere because we also don't need that at the world space control h and then i'm going to toggle that down
+18:0018 minutesand save this file i'll call this tentacle rig
+18:0818 minutes, 8 secondsand i'll save as i'll create a new scene and i will import the animation that we downloaded for the character by going to
+Chapter 9: Create Final Scene
+18:1718 minutes, 17 secondsfile import so now we have the character animation
+18:2418 minutes, 24 secondsback in now all i have to do is go to file reference editor hit the plus button and choose tentacle rig and reference that in so now we have
+18:3318 minutes, 33 secondsone arm all we have to do to create the other arms is to duplicate this reference a couple more times
+18:4018 minutes, 40 secondsso now we have four arms and we have this main control here where now we can rotate this
+18:4818 minutes, 48 secondsexactly how we want each arm to be displayed on the back of the character so we can just position these however we want
+Chapter 10: Connect Arms To Body
+18:5618 minutes, 56 secondsso now that we have positioned the arms the way we want them we just need to connect them to the body so we need to turn on the x-ray mode here and then
+19:0319 minutes, 3 secondschoose the chest joint and then toggle down the first tentacle group here we can go to claw mover group control click
+19:1019 minutes, 10 secondsthat and we can go to constrain parent constraint and make sure we have maintained offset and hit add then we can do that for each one of the other
+19:1819 minutes, 18 secondsgroups so i'll select the chest joint again toggle this one down go to claw mover group and hit g because that is the last command
+19:2619 minutes, 26 secondsa shortcut for the last command which is that constrain and then control click this one and repeat for the last as well
+19:4219 minutes, 42 secondsso now when this plays back they are attached to the body but we can also see that i forgot to turn off the time
+19:4819 minutes, 48 secondsinterval on the match network so any updates we want to make to the tentacle rig will go to this scene because we
+Chapter 11: Update Tentacle
+19:5519 minutes, 55 secondsreferenced it in so let's hop back in and we can make adjustments to that tentacle rig and it will update in this scene as well so let's save this scene
+20:0220 minutes, 2 secondsfirst back in this technical rig we can go to the mash waiter go to the curve node here and just turn off animation
+20:1020 minutes, 10 secondsspeed from 5.5 to zero now when it plays back it won't be animating now if we want to make any other adjustments like adding caps to the sweep mesh we can do
+20:1820 minutes, 18 secondsthat if we missed anything or if we want to add stuff we can do that as well so we can click caps here so those get
+20:2520 minutes, 25 secondsclosed off and we can adjust anything else and it will update in the scene that we were just in
+20:3120 minutes, 31 secondsso i'm going to pull this out and then grab these inner edges
+20:4120 minutes, 41 secondsand scale them in i'll hit save and then open up the scene we were just in and those updates will
+20:4820 minutes, 48 secondsbe in that scene now so now when we hit play those updates have gone through
+20:5620 minutes, 56 secondsand i can turn off x-ray mode and hit alt 1 to hide the curves now we can create an infinity plane which i have another video about then we
+Chapter 12: Add Shaders And Lights
+21:0521 minutes, 5 secondscan add shaders to the tentacles and to the background we could also add the shaders to the original tentacle rig file and then save that and then reopen
+21:1421 minutes, 14 secondsthis file so i can create a shader by clicking on the mesh right clicking going to assign new material and then i can choose an arnold shader
+21:2221 minutes, 22 secondsif i want go to ai standard surface is the common one and then we can jump over to that tab
+21:3021 minutes, 30 secondsand then change the color to whatever we want i can also change the color of the character if i want by selecting the mesh
+21:3821 minutes, 38 secondsand going to that material and changing it there if you want to create a shader for the
+21:4621 minutes, 46 secondsrig in this file we want to make sure that we're applying the shader to these two pieces of geometry because these are instances along the tentacle all of
+21:5421 minutes, 54 secondsthose ribs we aren't applying shaders to that where we want to apply the shader to the original torus that we created so we can click
+22:0122 minutes, 1 secondthat right click anywhere and choose assign new material ai standard surface and put in the color
+22:1022 minutes, 10 secondsthat we want make sure if you're putting in rgb values then you change it from rendering space to display space save and then reopen the animation file and
+22:1822 minutes, 18 secondsthose changes will be there now all we have to do is create some lights and we're almost done so i'll go to the rendering tab i'll click a spotlight and
+22:2522 minutes, 25 secondsthen i'll move it into place and i need to turn on spotlights in the viewport so i'll click or lights in general so i'll click this button and
+22:3422 minutes, 34 secondsi'll also turn on shadows and i'll rotate this spotlight into place alternatively i can go to panels look through selected and i can
+22:4222 minutes, 42 secondsmanually navigate around so that i can point the light exactly where i want it to like as if i'm
+22:5022 minutes, 50 secondslooking through it like a flashlight i can increase the cone angle i can also create some fall off here and and turn on decay
+22:5822 minutes, 58 secondsand then crank up the intensity to uh account for that decay and then jump back to perspective mode
+23:0723 minutes, 7 secondshere
+23:0823 minutes, 8 seconds[Music]
+23:1323 minutes, 13 secondsand i can control d duplicate it and move it around the scene to add some fill
+23:2023 minutes, 20 secondslights now to see this in the arnold render view you will want to adjust the arnold tab
+23:2723 minutes, 27 secondsuh exposure settings so if we open up arnold open arnold render view and hit play and aren't really matching the scene so
+23:3723 minutes, 37 secondswhat we can do is go down to the arnold tab here and make sure all the lights
+23:4323 minutes, 43 secondshave an increased exposure now some cool things about this setup is the fact that you can animate this
+Chapter 13: Animate Tentacle Arms
+23:5223 minutes, 52 secondsif i jump over to shading use default material it's a little easier to see the curves and i can
+23:5923 minutes, 59 secondsselect them and of course hit keyframes by clicking s i can hit keyframes and under the channel box i can see those as
+24:0624 minutes, 6 secondsred tick marks so i can adjust that by hitting s
+24:1024 minutes, 10 seconds[Music]
+24:1124 minutes, 11 secondsand i can pull that out scrub forward in time and adjust that animation and it will in fact animate between those two points if
+24:2024 minutes, 20 secondsi do pull the tentacle too far and the ribs get to be too much i can actually go to this tentacle rig setup
+24:2924 minutes, 29 secondsand find which mash network it has which is rig one here so then i can jump over to it and i can increase the amount of
+24:3724 minutes, 37 secondsdistribution so i can just increase the number 25 and just add as many ribs or reduce them as much as i need the
+Chapter 14: Export And Render Animation
+24:4624 minutes, 46 secondsquickest way to see your animation is to create a play blast by right clicking on the timeline and going to play blast and choosing quicktime if you don't have quicktime installed you need to install
+24:5424 minutes, 54 secondsit to get those codecs and then just save that out as a movie file to make sure that's saved out click that checkbox or if you want to create a
+25:0225 minutes, 2 secondsbatch render you need to go to the render settings over here going to rendering and get the render menu up and go to render sequence
+25:1025 minutes, 10 secondsbut first you want to make sure that your render settings are correct because the default ones don't actually render animation so we have to choose
+25:1925 minutes, 19 secondsname.number.extension and then we can choose the frame range which is 1 to 200 and we can set our resolution down here
+25:2725 minutes, 27 secondsto be something like 720 or 1080 it's going to take a lot longer if you choose 1080 and then we can adjust the camera
+25:3525 minutes, 35 secondssamples here if we want to increase them we can increase them from three to four or five and then we can go to render and render sequence
+25:4425 minutes, 44 secondsi hope you found this tutorial helpful if you want to learn more with me check out digitalcreatorschool.com where you have all the classes that i've taught it's
+Chapter 15: Learn More!
+25:5325 minutes, 53 secondsover 76 hours of tutorials and courses and it will get you on your way to learning maya and becoming an animator
+26:0126 minutes, 1 secondi'm about to open a mentorship program to the first few students and it's going to have many many many hours of new
+26:1026 minutes, 10 secondslessons that i just am getting done recording now and i'm going to have one-on-one reviews with enrolled
+26:1726 minutes, 17 secondsstudents so stay tuned for that that is called animators journey and you can sign up for notifications for that down
+26:2526 minutes, 25 secondsin the link in the description for animators journey please like comment and subscribe and i'll see you next time let me know if you want to see more
+26:3226 minutes, 32 secondsstuff like this thanks for watching
+

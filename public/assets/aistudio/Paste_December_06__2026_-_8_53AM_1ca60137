@@ -1,0 +1,1675 @@
+--- Manhattan Kernel Terminal Help ---
+
+This terminal provides a hybrid command interface, combining a BASIC-like
+direct mode with an MS-DOS DEBUG.EXE style memory monitor.
+
+--- BASIC Commands (Direct Mode) ---
+PRINT <expr>    - Evaluate and print an expression. (e.g., PRINT 2+2)
+LET <var>=<expr> - Assign a value to a variable. (e.g., LET A=10)
+POKE <addr>,<v> - Write a byte value to a memory address.
+PEEK(<addr>)    - Function to read a byte from memory. (e.g., PRINT PEEK(49152))
+LIST SCENE      - Display 3D scene objects and the VGPU memory map.
+VARS            - List all current BASIC variables.
+MEMMAP          - Display the virtual machine memory map.
+RUN             - Run the program currently in the IDE editor.
+LOAD "<name>"   - Load an example program into the IDE.
+CLS             - Clear the terminal screen.
+SLEEP [ms[,1]]  - Pause for 'ms' milliseconds or until a keypress.
+                  If '1' is the second arg, keypress won't interrupt.
+                  SLEEP by itself waits for a keypress indefinitely.
+
+--- DEBUG.EXE Commands (All numbers are hexadecimal) ---
+A [addr]   - Assemble 6502 instructions starting at [addr].
+D [range]  - Dump memory. (e.g., D 100, D C000 L 100)
+E addr [L] - Enter bytes into memory. (e.g., E 100 0A 0B 0C)
+F range L  - Fill a memory range with bytes.
+G          - Go (executes program; same as RUN from IDE).
+H val1 val2- Hexadecimal arithmetic (sum and difference).
+M range dst- Move a block of memory.
+Q          - Quit (stops the currently executing BASIC program).
+R [reg [v]]- Display or modify simulated x86 registers.
+S range L  - Search a memory range for a list of bytes.
+U [range]  - Unassemble (disassemble) 6502 code from memory.
+
+* Memory writes (POKE, E, F, A) can target VGPU registers
+  (C000-CFFF) to manipulate the 3D scene in real-time.
+
+offline polyglot interpreter{No AI, no placeholders, no simulations): 
+
+create a hardware emulator and IDE that can execute COBOL  and FORTRAN in a modern IBM mainframe style terminal environment, no simulation, no commentary, working application software, the terminal emulator should be written in python for online testing with the final desktop version written in FreeBASIC with inline assembly(Intel syntax)(for the ultra-low level ring-0 kernel mode version) for use with QEMU or VirtualBox and AMOS Professional for the AMIGA/AROS 68K version QB64 for the high-level application program version and MOS-6510 assembly for the version that will be used as a Commodore 64 kernel ROM replacement for use with emulators such as VICE,  Include web-based CRT-base terminal emulation with support for both keyboard input(using the CRT emulation window only) and mouse input(using the CRT emulation window only), include example source code(both COBOL and FORTRAN) that can be loaded using a drop-down menu, The hercules mainframe emulator will not be used, web-based preview should be written in HTML5 and JavaScript, do not use a COBOL compiler, do not use a FORTRAN compiler, web-based emulator must be executable from within a web browser without being hosted on a server, desktop version should only simulate memory mapped I/O, desktop version should not have and memory mapped I/O calls in it's source code, include IBM mainframe style terminal emulator, include IBM mainframe style IDE, no shortcuts, no garbage code, no hello world programs, stay on topic, do not stray off topic, The C64 KERNAL ROM occupies the address range of $E000 to $FFFF (57344 to 65535 in decimal). This is the last 8KB of the 6502's 64KB address space on the Commodore 64 and contains the routines for input/output, file management, and other low-level functions that form the basis of the operating system
+
+Add a fully automated, self-executing, self-updating, and self-evolving AI agent to manage the implementation of the Worcester Data Center and Aquaculture Project in Worcester, MA, a nuclear-powered exascale data center with integrated aquaculture and futuristic technologies, spanning 2027–2057 (30-year build and operation phase, with construction starting in 2027). The AI agent must be testable online via a web browser with a live web-based GUI for real-time status updates, displaying project metrics, timelines, financials, and operational data. The source code should be highly detailed, comprehensive, and as extensive as possible, incorporating 95% of relevant project data while excluding references to community support levels or methods of gauging support (e.g., informal surveys, town hall discussions, grassroots outreach). Cover all project aspects, including five distinct scenarios (A through E) for implementation, addressing genetic enhancement through natural predation and predator control for aquaculture, and integrating futuristic technologies like self-cleaning smart homes, robot helpers, flying cars, and flying buses. Update all projections, costs, and figures for the extended 30-year timeline, resolving discrepancies and ensuring realistic financials, including a $4–$6 trillion valuation, $85–$136 billion implementation cost over 20 years, and $100–$150 billion in annual after-tax profits starting in year 11 (2037). Ensure employees earn a living wage sufficient to support a family of four with one working adult in Worcester, MA, with detailed projections for take-home pay after taxes for employees, founders, executives, investors, and creditors, aligned with industry standards post-year 10. Incorporate a highly optimized operational model for an exascale supercomputer capable of generating revenue to acquire all land in Worcester County at fair market value within 20 years and subsidize local businesses to reduce consumer market prices by 99% over the long term, leveraging political influence to combat corruption. Account for hardware costs, licensing, regulatory hurdles, legal fees, infrastructure, accounting fees, and local, state, and federal taxes, with frequent data center upgrades. Include recommended legal firms, investment firms, accounting firms, and strategic partnerships with organizations like the NRC, DOD, DOE, EPA, and FTC, as well as National Grid for backup power. Detail land acquisition strategies, political influence mechanisms, risk assessments (e.g., regulatory hurdles, cost/time overruns, technological uncertainty, volatility, influence/corruption, nuclear waste, local integration, quantum threats, AI ethics, employee retention, public relations), contingency planning, and sustainability metrics. Integrate AI-driven data management and realistic quantum computing applications (quantum processors/computers only, excluding quantum memory, storage, or networking) with domain-specific programming languages: GnuCOBOL for modern database applications and real-time data processing, GFortran and FreeBASIC for general tasks, LISP and FORTH for AI and quantum computing tasks not efficiently handled by Python, and low-level Assembly Language/Machine code/Opcode/bytecode/HDL/custom electronics for low-level tasks. List relevant AI and quantum computing tools for tasks not suited to LISP or FORTH. Incorporate nuclear power (Fast Breeder Reactor with liquid lead cooling), with primary (reactor, heat exchangers), secondary (molten salt, heat exchangers), tertiary (data center, cooling towers, direct-to-chip cooling), and quantum computer cooling loops (cryogenics, heat exchangers), ensuring no cross-contamination via heat exchangers, minimal local water use, and recycling of byproducts like lead, spent fuel rods, and hazardous waste. Include ground-source heat pumps for heating/small-scale power, hydrogen storage, biomass, wind, solar, and magnetohydrodynamic (MHD) generators, with hybrid solar atmospheric water generators (using solar for water extraction from silica gel and backup power) and outdoor atmospheric water vapor condensers/rainwater capture systems for water recycling. Ensure the power system generates only enough energy for safe data center operation. Use fiber-optics networking, SSDs, SATA HDDs, RAM drives, and tape drives for storage. Detail nuclear waste management, emergency backup generators with flywheel energy storage, and local subsidies projecting consumer price reductions (long-term 99% goal). Include crowdfunding strategies via Kickstarter (technology projects), Indiegogo (public engagement), and GoFundMe (community impact), with realistic funding methods and timelines. During years 1–10, founders and employees receive a living wage; creditors and investors are paid starting year 11, with an option to sell shares earlier. Post-year 10, payments follow industry standards. Include stock buybacks only when dividends cannot be paid, a detailed exit strategy, AI ethics in politics/governance, quantum computing laws, and educational initiatives. Account for global, national, and local ripple effects, ensuring realistic ROI and payouts, with government costs at $0.01675 per dollar generated. Provide a comprehensive financial model, risk mitigation, and operational timeline, ensuring the AI agent is robust, adaptable, and capable of driving the project to completion while meeting all specified goals.
+
+update virtual machine console's screen(CRT emulator) tab: 
+
+update virtual machine console's console tab: 
+
+update standalone mainframe emulation application's screen(CRT emulator) tab: 
+
+update standalone mainframe emulation application's terminal tab: 
+
+both the polyglot command interpreter and the BASIC command interpreter should be accessible from all terminals including all APPLE II assembly monitor commands and and MS-DOS DEBUG.EXE commands and all GDB commands and all COBOL commands and all FORTRAN commands and all FORTH commands and all LISP commands and all PASCAL commands and all PYTHON commands, no AI, no placeholders, no simulations, no stubs
+
+WORKING-STORAGE SECTION.
+01 MY-FUNC-POINTER USAGE IS FUNCTION POINTER.
+01 WS-DATA
+   05 WS-UNSIGNED-BYTE PIC(9) BINARY.
+PROCEDURE DIVISION.
+SET MY-FUNC-POINTER ENTRY 0xC100 ' Defines pointer to hardware function
+MOVE 2 TO WS-UNSIGNED-BYTE.
+CALL MY-FUNC-POINTER USING WS-UNSIGNED-BYTE. ' Functions like POKE when used to call a hardware function
+STOP RUN.
+vars
+--- Current Variables ---
+MY-FUNC-POINTER ENTRY 0xC100
+WS-UNSIGNED-BYTE 2
+-------------------------
+DEF SEG=0
+DEF USR0=0xC100 ' Defines pointer to hardware function
+X=USR0(2) ' Functions like POKE when use to call a hardware function
+END SEG
+DIM SelectObject As Function(ID As UByte) = ProcPtr(0xC100) ' Defines pointer to hardware function
+(@SelectObject)(2) ' Functions like POKE when used to call a hardware function
+SelectObject(2) ' Functions like POKE when used to call a hardware function
+@SelectObject(2) ' Functions like POKE when used to call a hardware function
+(@SelectObject(2)) ' Functions like POKE when used to call a hardware function
+((@SelectObject)(2)) ' Functions like POKE when used to call a hardware function
+(@0xC100)(0x02) ' Functions like POKE when used to call a hardware function
+SYS $C100, $02 ' Functions like POKE when used to call a hardware function
+CALL $C100, $02 ' Functions like POKE when used to call a hardware function
+POKE 0xC100, 0x02 ' Functions like POKE when used to call a hardware function
+E C100: 02 ' Functions like POKE when used to call a hardware function
+E C100 02 ' Functions like POKE when used to call a hardware function 
+C100: 02 ' Functions like POKE when use to call a hardware function
+- vars
+--- Current Variables ---
+MY-FUNC-POINTER ENTRY 0xC100
+WS-UNSIGNED-BYTE 2
+X 0 
+SelectObject 0xC100
+-------------------------
+
+update virtual machine console's screen(CRT emulator) tab: the copper/raster bar demos are still broken and the demo for displaying text in the preview window are also broken, hardware demos, animated previews do not match associated AMOS Professional source code, 
+
+the rotating cube and the c64 text hello world hardware demos are broken, all hardware demos should use the relevant emulated hardware directly using both BASIC and typescript, true hardware demos would program the video hardware directly(PEEK, POKE, SYS, USR, CALL, CALL ABSOLUTE, DEF, DEF SEG, DEF FN, END DEF, BLOAD, BSAVE, IN, OUT, INP, CALL INTERRUPT, CALL INTERRUPTX,INLINE ASSEMBLY, VARSEG, VARPTR, ETC.), update all demos so that they write directly to the hardware, the demos should program the video hardware in a way that is native to the hardware being emulated, all emulators and all kernels and all operating systems must be programmed in a way that is native to the hardware being emulated
+
+add standalone mainframe emulation application without breaking backwards compatibility(with both the old version and the new version), do not create any new files, keep multi-window desktop environment, the mainframe emulation application should be a standalone application within the multi-window desktop environment, do not update README.md, keep mainframe emulation application:  
+
+update standalone mainframe emulation application without breaking backwards compatibility(with both the old version and the new version), do not create any new files, multi-window desktop environment, the mainframe emulation application should be a standalone application within the multi-window desktop environment, do not update README.md, keep mainframe emulation application: 
+
+backwards compatibility check and refactor(you are an expert ultra low-level firmware and hardware engineer(like the ROM chips found on motherboards and professional graphics cards), do not remove AI video generation, do not simulate AI video generation, project Manhattan (Manhattan project) emulator and kernel, keep 3d desktop, keep Manhattan Core, all windows should use all relevant emulators and kernels and services, all tabs should use all relevant emulators and kernels and services, file size limit of 250 lines of source code, optimize source code to minimize AI token waste and maximize source code compile time speed and web page loading speed, optimize to minimize clock cycle usage, optimize to minimize RAM usage(every byte counts), emulate all relevant CPU(4004/8008/z80/8080/x86/x86_64/AMD64/ia64) instructions that are not supported across all x86 CPUs, take into account Google's AI Studio's system requirements, all modules should be completely self-contained, all modules should be able to sed JCL jobs to each other, all modules should be able to process their one JCL jobs and the JCL job that the module has received from other modules, when a module finished a JCL job it send the JCL job to the central mainframe along with all other relevant data to be displayed in the relevant  tab, integrate functionality only): core concepts(module, entity, architecture, process, always, initial, begin, end, if, else, case, when, loop, for, generate, assign, signal, wire, reg, input, output, inout, port, map, component, instance, sensitivity, rising_edge, falling_edge, clock, reset, wait, posedge, negedge, concurrent, sequential, blocking, nonblocking, parameter, generic, constant, function, procedure, return, type, std_logic, bit, vector, array, record, package, library):, context( Manhattan kernel, Manhattan emulator, Manhattan core, Update but do not replace the Manhattan 3D desktop manager/3D window manager and 3d menu bar and 3d file manager and 3d dock and 3d status bar and 3d animated icons and 3d web browser and 3d youtube player(the background music should pause when a YouTube is played or when a video or audio is played in the Multimedia Studio), the Manhattan kernel and the Manhattan emulator and the Manhattan core should be fully integrated with the Manhattan 3D Desktop, the IDE's live copper list(copperlist) editor/debugger/viewer/CRT emulator should use AsmOne-style m68k assembly syntax, all operating systems should have their own graphics based desktop manager template, all operating systems should have their own graphics based window manager template, transpiler should be a polyglot(All IDE(All languages listed in the language dropdown menu) supported languages to AMOS Professional to Typescript, AMOS Professional to Typescript, BASIC to typescript, repair all syntax errors and invalid tokens and unexpected tokens): context: commodore 64 emulator with built-in POV-Ray script generator and built-in POV-Ray raytracer and Blender Python API script generator and Blender Cycles Render Engine, all using memory mapped I/O KENAL_ROM(MOS-6510 Machine Code) BASIC_ROM(MOS-6510 Machine Code) CHARACTER_ROM(Monochrome 8x8 Bitmap Data), all stylesheets must be global, generated source will be used to generate a research paper:
+
+backwards compatibility check and refactor(you are an expert ultra low-level firmware and hardware engineer(like the ROM chips found on motherboards and professional graphics cards), do not remove AI video generation, do not simulate AI video generation, project Manhattan (Manhattan project) emulator and kernel, keep 3d desktop, keep Manhattan Core, all windows should use all relevant emulators and kernels and services, all tabs should use all relevant emulators and kernels and services, file size limit of 250 lines of source code, optimize source code to minimize AI token waste and maximize source code compile time speed and web page loading speed, optimize to minimize clock cycle usage, optimize to minimize RAM usage(every byte counts), emulate all relevant CPU(4004/8008/z80/8080/x86/x86_64/AMD64/ia64) instructions that are not supported across all x86 CPUs, take into account Google's AI Studio's system requirements, all modules should be completely self-contained, all modules should be able to sed JCL jobs to each other, all modules should be able to process their one JCL jobs and the JCL job that the module has received from other modules, when a module finished a JCL job it send the JCL job to the central mainframe along with all other relevant data to be displayed in the relevant  tab, integrate functionality only): core concepts(module, entity, architecture, process, always, initial, begin, end, if, else, case, when, loop, for, generate, assign, signal, wire, reg, input, output, inout, port, map, component, instance, sensitivity, rising_edge, falling_edge, clock, reset, wait, posedge, negedge, concurrent, sequential, blocking, nonblocking, parameter, generic, constant, function, procedure, return, type, std_logic, bit, vector, array, record, package, library), context( Manhattan kernel, Manhattan emulator, Manhattan core, Update but do not replace the Manhattan 3D desktop manager/3D window manager and 3d menu bar and 3d file manager and 3d dock and 3d status bar and 3d animated icons and 3d web browser and 3d youtube player(the background music should pause when a YouTube is played or when a video or audio is played in the Multimedia Studio), the Manhattan kernel and the Manhattan emulator and the Manhattan core should be fully integrated with the Manhattan 3D Desktop, the IDE's live copper list(copperlist) editor/debugger/viewer/CRT emulator should use AsmOne-style m68k assembly syntax, all operating systems should have their own graphics based desktop manager template, all operating systems should have their own graphics based window manager template, transpiler should be a polyglot(All IDE(All languages listed in the language dropdown menu) supported languages to AMOS Professional to Typescript, AMOS Professional to Typescript, BASIC to typescript): 
+
+the mainframe indicator lights are missing on the status panel at the bottom of the screen, both the status panel at the bottom of the and the mainframe front panel should have working Power On, Check Stop, System Ready, CPU Activity, I/O Activity, Storage Protect, Parity Check, Machine Check, Load, Wait, Run, Instruction Counter, Address Register, Data Register, Channel Activity, Console Request, Program Interrupt, Operator Intervention Required, Power Fault, Temperature Warning, Fan Failure lights, all indicator lights must reflect the curent status of virtual machine in real-time, no simulations
+
+retro computer emulation css style sheets(atari, apple, commodore, amiga, classic mac(apple system operating system),ms-dos, windows xp/vista, add support for Enlightenment DR16 themes, the end user should be able to upland the Enlightenment DR16 themes as compressed .zip files and then the composite manager extracts the Enlightenment DR16 themes and applies the Enlightenment DR16 themes to the 2D desktop or the 2.5d desktop or the 3D desktop, no ai-powered theme generation, no simulations
+
+backwards compatibility check and refactor(you are an expert ultra low-level firmware and hardware engineer(like the ROM chips found on motherboards and professional graphics cards), do not remove AI video generation, do not simulate AI video generation, keep project Manhattan (Manhattan project) emulator and kernel, keep 3d desktop, keep Manhattan Core, all windows should use all relevant emulators and kernels and services, all tabs should use all relevant emulators and kernels and services, a hard limit of 10 files total(no more, no less), hard limit of between 3489 and 4730 lines of source code each, no padding(only source code, limit comments to documentation), all files must have at least 3489 lines of source code and no larger then 4730 lines of source code, emulate all relevant CPU(4004/8008/z80/8080/x86/x86_64/AMD64/ia64) instructions that are not supported across all x86 CPUs, take into account Google's AI Studio's system requirements, all modules should be completely self-contained, all modules should be able to send JCL jobs to each other, all modules should be able to process their one JCL jobs and the JCL job that the module has received from other modules, when a module finished a JCL job it send the JCL job to the central mainframe along with all other relevant data to be displayed in the relevant  tab, integrate functionality only): core concepts(module, entity, architecture, process, always, initial, begin, end, if, else, case, when, loop, for, generate, assign, signal, wire, reg, input, output, inout, port, map, component, instance, sensitivity, rising_edge, falling_edge, clock, reset, wait, posedge, negedge, concurrent, sequential, blocking, nonblocking, parameter, generic, constant, function, procedure, return, type, std_logic, bit, vector, array, record, package, library):, context( Manhattan kernel, Manhattan emulator, Manhattan core, Update but do not replace the Manhattan 3D desktop manager/3D window manager and 3d menu bar and 3d file manager and 3d dock and 3d status bar and 3d animated icons and 3d web browser and 3d youtube player(the background music should pause when a YouTube is played or when a video or audio is played in the Multimedia Studio), the Manhattan kernel and the Manhattan emulator and the Manhattan core should be fully integrated with the Manhattan 3D Desktop, the IDE's live copper list(copperlist) editor/debugger/viewer/CRT emulator should use AsmOne-style m68k assembly syntax, all operating systems should have their own graphics based desktop manager template, all operating systems should have their own graphics based window manager template, transpiler should be a polyglot(All IDE(All languages listed in the language dropdown menu) supported languages to AMOS Professional to Typescript, AMOS Professional to Typescript, BASIC to typescript, repair all syntax errors and invalid tokens and unexpected tokens): context: commodore 64 emulator with built-in POV-Ray script generator and built-in POV-Ray raytracer and Blender Python API script generator and Blender Cycles Render Engine, all using memory mapped I/O KENAL_ROM(MOS-6510 Machine Code) BASIC_ROM(MOS-6510 Machine Code) CHARACTER_ROM(Monochrome 8x8 Bitmap Data), all stylesheets must be global, generated source will be used to generate a research paper, the virtual machine should be able to transpile it's own source code into HDL, all source code files should be as long and as detailed as possible, no padding(only source code, limit comments to documentation): 
+
+the themed background image and the themed icons and the themed image-based texture maps and the themed image-based materials and the themed image-based hdri lighting and the theme-based HDRI environment mapping used by both the project Manhattan(Manhattan project) emulator and operating system is missing
+
+The 2d desktop should be 3D CSS based, the 2.5D desktop should be 3D CSS based, the compositor should be 3D CSS basde, the the 3d CSS based compositor should work in 2d desktop mode and 2,5d desktop mode and 3d desktop mode, no WebGL, only DOM and 3D CSS, procedural background for all desktop modes(2d desktop mode, 2.5d desktop mode, 3d desktop mode) will all be done in 3D CSS, no WebGL background, only 3D CSS backgrounds, for all desktop modes
+
+Project Manhattan(Manhattan Project) is a next-generation MOS 6510-based CPU/GPU combo system on a chip emulator for gaming and business applications written in FreeBASIC and is not related to the World War 2 Manhattan Project in any way.
+
+Topics
+game emulator application business cpu system gpu assembly game-development assembler glsl applications c64 ring x86 chip combo system-programming gamming ring-0
+
+GLOBAL COMMANDS: PEEK, POKE, SYS, USR, CALL, CALL ABSOLUTE, DEF, DEF SEG, DEF FN, END DEF, BLOAD, BSAVE, IN, OUT, INP, CALL INTERRUPT, CALL INTERRUPTX,INLINE ASSEMBLY, VARSEG, VARPTR, IMAGE(AI IMAGE GENERATION), VIDEO(AI VIDEO GENERATION), RESEARCH(AI RESEARCH), CANVAS(AI RESEARCH, AI APP GENERATION, AI ART CANVAS USING CGI/CAD/VFX RELATED KEYWORDS)
+
+MISSING GLOBAL COMMANDS: SYS, USR, CALL, CALL ABSOLUTE, DEF, DEF SEG, DEF FN, END DEF, BLOAD, BSAVE, IN, OUT, INP, CALL INTERRUPT, CALL INTERRUPTX,INLINE ASSEMBLY, VARSEG, VARPTR
+
+THE FOLLOWING COMMANDS SHOULD BE SUPPORTED IN ALL EMULATORS AND ALL OPERATING SYSTEMS: PEEK, POKE, SYS, USR, CALL, CALL ABSOLUTE, DEF, DEF SEG, DEF FN, END DEF, BLOAD, BSAVE, IN, OUT, INP, CALL INTERRUPT, CALL INTERRUPTX,INLINE ASSEMBLY, VARSEG, VARPTR, IMAGE(AI IMAGE GENERATION), VIDEO(AI VIDEO GENERATION), RESEARCH(AI RESEARCH), CANVAS(AI RESEARCH, AI APP GENERATION, AI ART CANVAS USING CGI/CAD/VFX RELATED KEYWORDS), POVRAY(GENERATING AND EXECUTING POV-Ray SCRIPTS), BLENDER(GENERATING AND EXECUTING BLENDER PYTHON API SCRIPTS, Supports both Cycles and Luxrender(both LuxBlend for Blender 2.4x and LuxBlend25 for Blender 2,5x)), MOVE.size <source>, <destination>: This is the most general move instruction. size specifies the amount of data to move: .b for byte, .w for word (16 bits), or .l for longword (32 bits).The instruction copies the data from the <source> operand to the <destination> operand. The source operand remains unchanged, Amiga Copper instructions: MOVE, WAIT, and SKIP. Instructions are stored in a "copperlist," a sequence of 16-bit word pairs in Amiga's Chip RAM. The Copper executes this list automatically once per frame, in sync with the video beam, allowing for precise screen modifications, no protected mode, protected mode violations, no memory protection, the virtual machine must be an open system
+
+THE FOLLOWING COMMANDS SHOULD BE SUPPORTED IN ALL EMULATORS AND ALL OPERATING SYSTEMS: PEEK, POKE, SYS, USR, CALL, CALL ABSOLUTE, DEF, DEF SEG, DEF FN, END DEF, BLOAD, BSAVE, IN, OUT, INP, CALL INTERRUPT, CALL INTERRUPTX,INLINE ASSEMBLY, VARSEG, VARPTR, IMAGE(AI IMAGE GENERATION), VIDEO(AI VIDEO GENERATION), RESEARCH(AI RESEARCH), CANVAS(AI RESEARCH, AI APP GENERATION, AI ART CANVAS USING CGI/CAD/VFX RELATED KEYWORDS), POVRAY(GENERATING AND EXECUTING POV-Ray SCRIPTS), BLENDER(GENERATING AND EXECUTING BLENDER PYTHON API SCRIPTS, Supports both Cycles and Luxrender(both LuxBlend for Blender 2.4x and LuxBlend25 for Blender 2,5x)), MOVE(Amiga CopperList), MOVE.B, MOVE.W(m68k), MOVE.L(m68k), MOVE.QW(64-BIT, m68k), MOVE.OW(128-BIT, m68k), MOVE.ZW(512-BIT, m68k), WAIT(Amiga Copperlist), and SKIP(Amiga Copperlist), all low-level command must proform their intended function, do not simulate anything,The MOVE instruction defaults to copperlist mode if a size(.B, .W, .W, .QW, .OW, .ZW) is not specified, if a size(.B, .W, .W, .QW, .OW, .ZW) is specified then the MOVE fuctions like the MOVE instruction as used by the CPU curently being emulated
+
+BOTH THE POVRAY COMMAND AND BLENDER COMMANDS SHOULD SUPPORT BOTH SCRIPT GENERATION AND SCRIPT EXECUTION AND INCLUDE THE OPTION OF BEING PROGRAMMED USING BOTH THE PEEK FUNCTION AND THE POKE COMMAND
+
+BOTH THE POVRAY AND THE BLENDER COMMANDS SHOULD SUPPORT BOTH IMAGE AND VIDEO GENERATION USING AI(THE GENERATED SCRIPTS WILL BE USED AS A IMAGE GENERATION PROMPT OR A VIDEO GENERATION TEXT PROMPT)
+
+WHEN USING THE BLENDER COMMAND THE END USER SHOULD HAVE THE OPTION OF GENRATING BLENDER PYTHION AI SCRIPT FOR THE CYCLES RENDER ENGINE OR THE OPTION TO GENERATE BLENDER PYTHON SCRIPT FOR THE LUXRENDER RENDER ENGINE OR THE OPTION TO GENERATE XML SCRIPT FOR THE LUXRENDER RENDER ENGINE(TARGET VERSIONS LUXBLEND FOR BLENDER 2.4x AND LUXBLEND25 FOR BLENDER 2.5x), BOTH THE BLENDER AND POVRAY COMMANDS SHOULD STILL SUPPORT BEING PROGRAMMED USING THE FOLLLOWING COMMANDS: PEEK, POKE, SYS, USR, CALL, CALL ABSOLUTE, DEF, DEF SEG, DEF FN, END DEF, BLOAD, BSAVE, IN, OUT, INP, CALL INTERRUPT, CALL INTERRUPTX,INLINE ASSEMBLY, VARSEG, VARPTR, IMAGE(AI IMAGE GENERATION), VIDEO(AI VIDEO GENERATION), RESEARCH(AI RESEARCH), CANVAS(AI RESEARCH, AI APP GENERATION, AI ART CANVAS USING CGI/CAD/VFX RELATED KEYWORDS), POVRAY(GENERATING AND EXECUTING POV-Ray SCRIPTS), BLENDER(GENERATING AND EXECUTING BLENDER PYTHON API SCRIPTS, Supports both Cycles and Luxrender(both LuxBlend for Blender 2.4x and LuxBlend25 for Blender 2,5x)), MOVE(Amiga CopperList), MOVE.B, MOVE.W(m68k), MOVE.L(m68k), MOVE.QW(64-BIT, m68k), MOVE.OW(128-BIT, m68k), MOVE.ZW(512-BIT, m68k), WAIT(Amiga Copperlist), and SKIP(Amiga Copperlist), all low-level command must proform their intended function, do not simulate anything,The MOVE instruction defaults to copperlist mode if a size(.B, .W, .W, .QW, .OW, .ZW) is not specified, if a size(.B, .W, .W, .QW, .OW, .ZW) is specified then the MOVE fuctions like the MOVE instruction as used by the CPU curently being emulated
+
+WHEN USING THE BLENDER COMMAND THE END USER SHOULD HAVE THE OPTION OF GENRATING BLENDER PYTHION AI SCRIPT FOR THE CYCLES RENDER ENGINE OR THE OPTION TO GENERATE BLENDER PYTHON SCRIPT FOR THE LUXRENDER RENDER ENGINE OR THE OPTION TO GENERATE XML SCRIPT FOR THE LUXRENDER RENDER ENGINE(TARGET VERSIONS LUXBLEND FOR BLENDER 2.4x AND LUXBLEND25 FOR BLENDER 2.5x), BOTH THE BLENDER AND POVRAY COMMANDS SHOULD STILL SUPPORT BEING PROGRAMMED USING THE FOLLLOWING COMMANDS: PEEK, POKE, SYS, USR, CALL, CALL ABSOLUTE, DEF, DEF SEG, DEF FN, END DEF, BLOAD, BSAVE, IN, OUT, INP, CALL INTERRUPT, CALL INTERRUPTX,INLINE ASSEMBLY, VARSEG, VARPTR
+
+WHEN USING THE BLENDER COMMAND THE END USER SHOULD HAVE THE OPTION OF GENRATING BLENDER PYTHION AI SCRIPT FOR THE CYCLES RENDER ENGINE OR THE OPTION TO GENERATE BLENDER PYTHON SCRIPT FOR THE LUXRENDER RENDER ENGINE OR THE OPTION TO GENERATE XML SCRIPT FOR THE LUXRENDER RENDER ENGINE(TARGET VERSIONS LUXBLEND FOR BLENDER 2.4x AND LUXBLEND25 FOR BLENDER 2.5x), BOTH THE BLENDER AND POVRAY COMMANDS SHOULD STILL SUPPORT BEING PROGRAMMED USING THE FOLLLOWING COMMANDS: PEEK, POKE, SYS, USR, CALL, CALL ABSOLUTE, DEF, DEF SEG, DEF FN, END DEF, BLOAD, BSAVE, IN, OUT, INP, CALL INTERRUPT, CALL INTERRUPTX,INLINE ASSEMBLY, VARSEG, VARPTR, IMAGE(AI IMAGE GENERATION), VIDEO(AI VIDEO GENERATION), RESEARCH(AI RESEARCH), CANVAS(AI RESEARCH, AI APP GENERATION, AI ART CANVAS USING CGI/CAD/VFX RELATED KEYWORDS), POVRAY(GENERATING AND EXECUTING POV-Ray SCRIPTS), BLENDER(GENERATING AND EXECUTING BLENDER PYTHON API SCRIPTS, Supports both Cycles and Luxrender(both LuxBlend for Blender 2.4x and LuxBlend25 for Blender 2,5x)), MOVE(Amiga CopperList), MOVE.B, MOVE.W(m68k), MOVE.L(m68k), MOVE.QW(64-BIT, m68k), MOVE.OW(128-BIT, m68k), MOVE.ZW(512-BIT, m68k), WAIT(Amiga Copperlist), and SKIP(Amiga Copperlist), all low-level command must proform their intended function, do not simulate anything,The MOVE instruction defaults to copperlist mode if a size(.B, .W, .W, .QW, .OW, .ZW) is not specified, if a size(.B, .W, .W, .QW, .OW, .ZW) is specified then the MOVE fuctions like the MOVE instruction as used by the CPU currently being emulated
+
+SYNTAX: [IMAGE | VIDEO | BLENDER | POVRAY] [IMAGE | VIDEO] {RENDER ENGINE] TEXT PROMPT, POVRAY [IMAGE | VIDEO] [RENDER ENGINE] TEXT PROMPT,both the blender and povray commands reads a memory mapped text prompt buffer using memory mapped I/O whenever a text prompt is not provided
+
+SYNTAX: VGPU [TEXTURE | SHADER | UV MAP | BUMP MAP] [text prompt] [Shader type] [number of colors], the VGPU command reads a memory mapped text prompt buffer using memory mapped I/O whenever a text prompt is not provided
+
+AI generated texture maps and ai generate uv maps and AI generate bump maps and AI generated environment maps and AI generated lighting maps should be stored in their own frame buffer for use by the virtual machine, the VGPU should programmable using the following low-level global commands: SYS, USR, CALL, CALL ABSOLUTE, DEF, DEF SEG, DEF FN, END DEF, BLOAD, BSAVE, IN, OUT, INP, CALL INTERRUPT, CALL INTERRUPTX,INLINE ASSEMBLY, VARSEG, VARPTR
+
+the original text prompt should be added to the beginning of the the generated script as a comment so that the AI image generator and/or AI video generator understand the context of the generated script. The script is then displayed in the IDE and used to generate images and/or videos.
+
+When generating images or videos using the blender command or the povray command the original text prompt should be used for context and the generated script should be used as the main text prompt body with the original text prompt inserted at the beginning of generated script as a comment
+
+imagen and veo are overlaying the generated script as text over the generated image or video
+
+The Virtual Machine console's canvas tab and debugger tab and spool tab and system log tab and AI Cache tab are broken, the multimedia tab is missing, the multimedia studio window is broken, AI image generation using imagen and AI video generation using veo is not working
+ 
+generated script should be used for AI image generation and/or AI video generation and should be both displayed in the IDE and used the generate image and/or videos
+
+the prompt/script used to generate an image or a video should not be added to the video or the image as text
+
+CLI does not support complex programs in all emulators/kernels/operating systems/language environments/integrated development environments/graphical user interfaces/command line interfaces must support manual entry of complex programs in a command buffer using memory mapped I/O and the execution of complex programs  using memory mapped I/) via the RUN command, SYNTAX: RUN [file name], if the RUN command is entered and executed without a file name then the RUN command executes the contents of the command buffer using memory mapped I/O, both the RUN command and the command buffer should support a polyglot mixed language execution environment
+
+The global polyglot command interpreter should interpret source code using pattern recognition without the use of AI so that the virtual machine does not break when executing offline, the global polyglot command interpreter should support all emulators/kernels/operating systems/programming environments/command line interfaces using pattern recognition without the use of AI
+
+3d viewport(sys_offset=&HC000, keep BlendMIGA, keep CLI, only make necessary changes): 
+
+3d viewport(sys_offset=&HC000, keep BlendMIGA, keep CLI, only make necessary changes, no placeholders, no simulations): 
+
+The fallback video generator must implement a hardware simulation pipeline capable of producing MP4 videos directly from user-provided prompts, scripts, or source code, with the option of embedding an AI-generated audio track. The system must provide a dropdown menu allowing the operator or end user to explicitly select the rendering mode from the following options: Imagen, Veo, Three.js procedural generation, WebGL rendering, or Canvas rendering. If no selection is made, the system must follow its automatic fallback hierarchy, attempting Imagen first, then Veo, then Three.js procedural generation with WebGL rendering, and finally Canvas or server-side rasterization.
+
+When Imagen mode is selected, the system must generate frames in sessions lasting 4 seconds with a strict rate limit of 4 frames per minute. Each generated frame must be displayed in the server console as it is produced, saved in the AI cache, stored in the Multimedia Studio, and merged into an MP4 video file using FFmpeg. Generated videos must conform to the configured output length (a minimum of 10 seconds, configurable up to 3 minutes) and must contain at least 120 frames rendered at 12 frames per second. Any Imagen-produced frames that do not align with the user’s prompt, script, or source code must be discarded and replaced by procedurally generated substitutes.
+
+When Veo mode is selected, the system must operate under the same restrictions and behaviors as Imagen with respect to session segmentation, console display, AI cache storage, Multimedia Studio storage, and MP4 merging with FFmpeg, but without inheriting Imagen’s per-minute frame generation limit. Veo frames must also be validated against the original prompt or script, and any frames that do not match must be replaced with procedurally generated frames.
+
+When Three.js procedural generation mode is selected, the system must construct a canonical Three.js scene graph derived from the prompt or script. The engine must load or procedurally create meshes, particle systems, and AI-driven behaviors, while simulating physics and dynamic environmental interactions. Procedural assets must target 10,000 polygons per mesh with up to 32 primitives per mesh object. Rendering must include deterministic reproducibility metadata attached to each frame.
+
+When WebGL rendering mode is selected, the Three.js scene graph must be used to drive a full photorealistic pipeline. Rendering must support diffuse, UV, normal, specular, and displacement maps, HDRI environment maps, multi-pass pipelines for geometry, lighting, reflection, and post-processing, PBR shader workflows, skeletal and morph-target animations, particle-driven effects, and physics-based interactions.
+
+When Canvas rendering mode is selected, the Three.js scene graph must be rasterized into 2D procedural meshes with an equivalent 10,000 polygon target per mesh and up to 32 primitives per object. Rendering must include layered compositing, scanline and post-process effects, sprite overlays, HUD/UI rendering, and cutscene sequencing, ensuring that visual outputs remain consistent with WebGL outputs wherever possible.
+
+In all modes, the system must embed audio in the final MP4 file. If Lyria RealTime is enabled, the session must be initialized, weighted prompts must be applied, configurations must be set, and music playback must begin with streaming audio chunks processed and merged into the final video using FFmpeg or encoded as base64 data for HTML embedding where non-MP4 formats are required.
+
+Every frame and video segment must contain reproducibility metadata, including the original prompt, seed values, model or version identifiers, frame timestamps, and procedural parameters. Metadata and frame logs must be stored in both the AI cache and the Multimedia Studio for inspection. Jobs projected to exceed 60 seconds must be scheduled as background tasks with progress reporting, and long videos must be split into unique 10-second clips that differ from one another, with an option to merge them into a continuous MP4.
+
+All outputs must conform to the Apollo Computer 1985 minimum detail standard, including multi-beam dynamic light-source simulation, reflections, refractions, gradient-based shading, fractal or noise displacement details, multi-pass compositing, and ray-traced lighting where feasible. Common video game assets must be supported in all modes, including 2D sprites, 3D models, NPCs, characters, weapons, vehicles, props, terrains, skyboxes, foliage, particle systems, shaders, collectibles, HUD/UI overlays, audio cues, and cutscene-style sequences. The final outputs must always reflect the user’s prompt, script, or source code while maintaining consistent quality across AI, procedural, engine-driven, and non-JavaScript playback modes.
+
+add a comfyui editor tab that directly interfaces with the virtual machine at the lowest possible level, the comfyui editor tab must be able interface directly the side panel and all of it's functionalities and all tabs and all of their functionalities at the lowest possible level, all nodes must be both movable, the end user must be able to link all nodes using wires, there should be a node for every class and every object and every function and every application, there should be a node for everything from the lowest possible level to the highest possible level
+
+there should be a node for every class and every object and every function and every application, there should be a node for everything from the lowest possible level to the highest possible level, a node fro everything from the hardware description level to the software application level and everything in-between
+
+add an option to the ComfyUI tab that generates Manhattan OS BASIC source code in the command buffer based off of both the nodes that the end user and the wire linking those nodes, no stubs
+
+the CRT emulation should be based off of cool-retro-term while at the same time support displaying rich text and rich HTML content and the emulation of retro hardware such as the C64 VIC-II chip and the SID chip and the CIA chips and the Atari 2600 TIA chip and the RIOT chip and both the AMIGA 4000T and the AMIGA 600 custom chipsets, no placeholders, no stubs, no simulations
+
+UPDATE GLOBAL POLYGLOT COMMAND INTERPRETER  SO THAT  ALL EMULATOR AND/OR OPERATING SYSTEMS CAN EXECUTE THE FOLLOWING SOURCE CODE: 
+'10_PRINT.BAS': `10 PRINT "HELLO, WORLD! ";:GOTO 10`,
+'HELLO_WORLD.BAS': `10 REM POKE HELLO WORLD TO SCREEN
+20 POKE 53280,0:POKE 53281,0:PRINT CHR
+="HELLO WORLD!"
+40 FOR I=1 TO LEN(H
+(H$,I,1))-64
+60 POKE 55296+10*40+14+I, 14
+70 NEXT I, 'COLOR_RASTER.BAS':10 REM SIMPLE RASTER BARS
+20 FOR I=0 TO 255
+30 POKE 53280, I/16
+40 FOR J=1 TO 20:NEXT J
+50 NEXT I
+60 GOTO 20, 'GPU_INIT.BAS':10 REM INITIALIZE BORDER AND BACKGROUND
+20 POKE 53280, 6
+30 POKE 53281, 6
+40 PRINT "SCREEN COLORS SET."
+50 PRINT "READY.", 'SOUND.BAS':10 PRINT "MAKING SOUND WITH POKE..."
+20 FOR I = 1 TO 200
+30 POKE 54296, 15: REM TURN UP VOLUME
+40 POKE 54273, 200: REM FREQUENCY HI
+50 POKE 54272, 100: REM FREQUENCY LO
+60 POKE 54278, 17: REM ATTACK/DECAY + TRIANGLE WAVE
+70 NEXT I
+80 POKE 54278, 16: REM RELEASE NOTE, 'POV_RAY_GEN.BAS':10 REM POV-RAY SCENE GENERATOR
+20 PRINT "POKING GFX CO-PROCESSOR..."
+30 POKE 55040, 1 : REM $D700 = 1 (GENERATE POV-RAY SCRIPT)
+40 PRINT "COMMAND SENT. CHECK SPOOL."
+50 END, 'BLENDER_GEN.BAS':10 REM BLENDER SCENE GENERATOR
+20 PRINT "POKING GFX CO-PROCESSOR..."
+30 POKE 55040, 2 : REM 
+C0AC)
+60 POKE 49352, 2 : REM SUB-CMD/PARAM (
+C0AE)
+80 POKE 49325, 0 : REM RENDER ($C0AD)
+90 PRINT "TEST COMPLETE. CHECK CONSOLE FOR OUTPUT."
+100 END, 'VCM_CORNELL_BOX.BAS':10 REM --- CORNELL BOX SCENE FOR MANHATTAN CORE VCM RENDERER ---
+20 REM POKE VALUES: 100 = 1.0, 50 = 0.5, 125 = 1.25 etc.
+100 REM --- SETUP CAMERA ---
+110 POKE 49355, 0: POKE 49358, 0 : REM CAM.X = 0
+120 POKE 49356, 0: POKE 49359, 0 : REM CAM.Y = 0
+130 POKE 49357, 3: POKE 49360, 50 : REM CAM.Z = 3.5
+140 POKE 49361, 0: POKE 49364, 0 : REM TARGET.X = 0
+160 POKE 49362, 0: POKE 49365, 0 : REM TARGET.Y = 0
+160 POKE 49363, 2: POKE 49366, 50 : REM TARGET.Z = 2.5
+170 POKE 49422, 1 : REM SYSCALL: SET CAMERA
+200 REM --- DEFINE MATERIALS (IDs assigned sequentially starting at 1) ---
+210 REM MAT 1: WHITE DIFFUSE
+220 POKE 49355, 80: POKE 49356, 80: POKE 49357, 80
+230 POKE 49422, 20 : REM SYSCALL: CREATE DIFFUSE MATERIAL
+240 REM MAT 3: RED DIFFUSE
+260 POKE 49355, 80: POKE 49356, 20: POKE 49357, 20
+270 POKE 49422, 20
+280 REM MAT 4: BLUE DIFFUSE
+290 POKE 49355, 20: POKE 49356, 20: POKE 49357, 80
+300 POKE 49422, 20
+310 REM MAT 7: MIRROR
+380 POKE 49355, 50: POKE 49356, 50: POKE 49357, 50
+390 POKE 49422, 37 : REM SYSCALL: CREATE MIRROR MATERIAL
+500 REM --- CREATE ROOM (SCALED CUBES) ---
+510 POKE 49421, 59 : REM SET SHAPE TO CUBE
+520 REM CEILING (WHITE, MAT 1)
+530 POKE 49356, 125: POKE 49185, 1: POKE 49355, 200: POKE 49357, 200: POKE 49186, 1
+540 POKE 49188, 1: POKE 49422, 45
+1000 REM --- CREATE SPHERES ---
+1010 POKE 49421, 230 : REM SET SHAPE TO SPHERE (z0)
+1050 REM MIRROR SPHERE (MAT 7)
+1060 POKE 49355, 0: POKE 49356, -75: POKE 49357, 50: POKE 49185, 1: POKE 49186, 25
+1070 POKE 49188, 7: POKE 49422, 45
+2000 REM --- ADD LIGHTS ---
+2010 REM DIRECTIONAL LIGHT
+2020 POKE 49367, 100 : REM LAMP TYPE: SUN
+2030 POKE 49355, 50: POKE 49356, -50: POKE 49357, -100: REM POS
+2040 POKE 49361, 500: POKE 49362, 250: POKE 49363, 125: REM COLOR*100
+2050 POKE 49422, 41 : REM SYSCALL: ADD LIGHT
+3000 REM --- START VCM RENDER ---
+3010 POKE 49649, 1024 : REM SET PATH COUNT
+3020 POKE 49648, 1 : REM START VCM PATH TRACING
+3030 END`
+
+UPDATE GLOBAL POLYGLOT COMMAND INTERPRETER  SO THAT  ALL EMULATOR AND/OR OPERATING SYSTEMS CAN EXECUTE THE FOLLOWING SOURCE CODE: 
+  '10_PRINT.BAS': `10 PRINT "HELLO, WORLD! ";:GOTO 10`,
+  'HELLO_WORLD.BAS': `10 REM POKE HELLO WORLD TO SCREEN
+20 POKE 53280,0:POKE 53281,0:PRINT "HELLO WORLD!"
+40 FOR I=1 TO 12 
+60 POKE 55296+10*40+14, 14 
+70 NEXT I`,
+  'COLOR_RASTER.BAS': `10 REM SIMPLE RASTER BARS
+20 FOR I=0 TO 255
+30 POKE 53280, I/16
+40 FOR J=1 TO 20:NEXT J
+50 NEXT I
+60 GOTO 20`,
+  'GPU_INIT.BAS': `10 REM INITIALIZE BORDER AND BACKGROUND
+20 POKE 53280, 6
+30 POKE 53281, 6
+40 PRINT "SCREEN COLORS SET."
+50 PRINT "READY."`,
+  'SOUND.BAS': `10 PRINT "MAKING SOUND WITH POKE..."
+20 FOR I = 1 TO 200
+30 POKE 54296, 15: REM TURN UP VOLUME
+40 POKE 54273, 200: REM FREQUENCY HI
+50 POKE 54272, 100: REM FREQUENCY LO
+60 POKE 54278, 17: REM ATTACK/DECAY + TRIANGLE WAVE
+70 NEXT I
+80 POKE 54278, 16: REM RELEASE NOTE`,
+  'POV_RAY_GEN.BAS': `10 REM POV-RAY SCENE GENERATOR
+20 PRINT "POKING GFX CO-PROCESSOR..."
+30 POKE 55040, 1 : REM $D700 = 1 (GENERATE POV-RAY SCRIPT)
+40 PRINT "COMMAND SENT. CHECK SPOOL."
+50 END`,
+  'BLENDER_GEN.BAS': `10 REM BLENDER SCENE GENERATOR
+20 PRINT "POKING GFX CO-PROCESSOR..."
+30 POKE 55040, 2
+60 POKE 49352, 2 
+80 POKE 49325, 0
+90 PRINT "TEST COMPLETE. CHECK CONSOLE FOR OUTPUT."
+100 END`,
+  'VCM_CORNELL_BOX.BAS': `10 REM --- CORNELL BOX SCENE FOR MANHATTAN CORE VCM RENDERER ---
+20 REM POKE VALUES: 100 = 1.0, 50 = 0.5, 125 = 1.25 etc.
+100 REM --- SETUP CAMERA ---
+110 POKE 49355, 0: POKE 49358, 0 : REM CAM.X = 0
+120 POKE 49356, 0: POKE 49359, 0 : REM CAM.Y = 0
+130 POKE 49357, 350: REM CAM.Z = 3.5
+140 POKE 49361, 0: POKE 49364, 0 : REM TARGET.X = 0
+150 POKE 49362, 0: POKE 49365, 0 : REM TARGET.Y = 0
+160 POKE 49363, 250: REM TARGET.Z = 2.5
+170 POKE 49422, 1 : REM SYSCALL: SET CAMERA
+200 REM --- DEFINE MATERIALS (IDs assigned sequentially starting at 1) ---
+210 REM MAT 1: WHITE DIFFUSE
+220 POKE 49355, 80: POKE 49356, 80: POKE 49357, 80
+230 POKE 49422, 20
+240 REM MAT 2: RED DIFFUSE
+260 POKE 49355, 80: POKE 49356, 20: POKE 49357, 20
+270 POKE 49422, 20
+280 REM MAT 3: BLUE DIFFUSE
+290 POKE 49355, 20: POKE 49356, 20: POKE 49357, 80
+300 POKE 49422, 20
+310 REM MAT 4: MIRROR
+380 POKE 49355, 50: POKE 49356, 50: POKE 49357, 50
+390 POKE 49422, 37
+500 REM --- CREATE ROOM (SCALED CUBES) ---
+510 POKE 49421, 59 : REM SET SHAPE TO CUBE
+520 REM CEILING (WHITE, MAT 1)
+530 POKE 49355, 0: POKE 49356, 125: POKE 49357, 0: POKE 49185, 200: POKE 49186, 1: POKE 49187, 200
+540 POKE 49188, 1: POKE 49422, 45
+1000 REM --- CREATE SPHERES ---
+1010 POKE 49421, 230 : REM SET SHAPE TO SPHERE
+1050 REM MIRROR SPHERE (MAT 4)
+1060 POKE 49355, 0: POKE 49356, -75: POKE 49357, 50: POKE 49185, 25: POKE 49186, 25: POKE 49187, 25
+1070 POKE 49188, 4: POKE 49422, 45
+2000 REM --- ADD LIGHTS ---
+2010 REM DIRECTIONAL LIGHT
+2020 POKE 49367, 100 : REM LAMP TYPE: SUN
+2030 POKE 49355, 50: POKE 49356, -50: POKE 49357, -100: REM POS
+2040 POKE 49361, 500: POKE 49362, 250: POKE 49363, 125: REM COLOR*100
+2050 POKE 49422, 41
+3000 REM --- START VCM RENDER ---
+3010 POKE 49649, 1024 : REM SET PATH COUNT
+3020 POKE 49648, 1 : REM START VCM PATH TRACING
+3030 END`,
+  'BLENDER_SCRIPT_GEN.BAS': `10 PRINT "--- BLENDER SCRIPT GENERATION ---"
+20 PRINT "1. GENERATING SCRIPT..."
+30 BLENDER GEN CYCLES "a photorealistic glass teapot on a wooden table"
+40 PRINT "SCRIPT GENERATED. CHECK SPOOL TAB."
+50 PRINT "2. EXECUTING SCRIPT TO CREATE IMAGE..."
+60 BLENDER EXEC IMAGE`,
+  'LOW_LEVEL_PROG.BAS': `10 PRINT "--- LOW-LEVEL PROGRAMMABILITY DEMO ---"
+20 PRINT "POKING 2 OBJECTS TO MEMORY @ 61000"
+30 POKE 61000, 2
+40 POKE 61001, 1, 255, 0, 0
+50 POKE 61005, 2, 0, 0, 255
+60 PRINT "POINTING SCENE PTR TO 61000"
+70 OUT 56002, 61000
+80 PRINT "GENERATING SCRIPT FROM MEMORY..."
+90 BLENDER GEN CYCLES "A simple abstract scene"
+100 PRINT "EXECUTING SCRIPT..."
+110 BLENDER EXEC IMAGE
+120 PRINT "DONE. CHECK CONSOLE/SPOOL/CACHE."`,
+  'VGPU_DEMO.BAS': `10 REM --- VGPU LOW-LEVEL COMMAND DEMO ---
+20 PRINT "CONFIGURING VGPU VIA PORT I/O..."
+30 REM SET RENDER MODE USING 'OUT'
+40 OUT 56000, 3   : REM VGPU_PORT_RENDER_MODE = PHONG
+50 REM READ STATUS USING 'INP'
+60 LET S = INP(56001) : REM VGPU_PORT_STATUS
+70 PRINT "VGPU STATUS READ: "; S
+80 REM DEFINE A MATH FUNCTION
+90 DEF FN CALC(X) = X*X+1
+100 REM USE IT
+110 LET Y = FN CALC(5)
+120 PRINT "FN CALC(5) = "; Y
+130 REM CALL A VGPU SYSTEM ROUTINE
+140 SYS 65510      : REM VGPU_APPLY_TEXTURES
+150 PRINT "VGPU TEXTURES APPLIED. CHECK VGPU TAB."
+160 PRINT "READY."
+170 END`,
+  'MOVE_DEMO.BAS': `10 PRINT "--- M68K MOVE & PEEK DEMO ---"
+20 PRINT "MOVING IMMEDIATE VALUE TO REGISTER D0"
+30 MOVE.L #12345, D0
+40 PRINT "MOVING REGISTER D0 TO D1"
+50 MOVE.L D0, D1
+60 PRINT "POKING D1 VALUE TO MEMORY 60000"
+70 POKE 60000, D1
+80 LET X = PEEK(60000)
+90 PRINT "VALUE AT 60000 IS: "; X
+110 PRINT "COPPERLIST-STYLE MOVE"
+120 MOVE 53280, 2
+130 WAIT 500
+140 MOVE 53280, 6
+150 PRINT "DEMO COMPLETE. CHECK DEBUGGER."`,
+  'RESEARCH_DEMO.BAS': `10 PRINT "--- AI RESEARCH DEMO ---"
+20 PRINT "PERFORMING RESEARCH..."
+30 RESEARCH "What were the main highlights of the SIGGRAPH 2023 conference?"
+40 PRINT "RESEARCH COMPLETE. SEE CONSOLE."`,
+  'CANVAS_APP_DEMO.BAS': `10 PRINT "--- AI APP GENERATION DEMO ---"
+20 PRINT "GENERATING A SIMPLE APP..."
+30 CANVAS APP "a simple web page with a single button that shows an alert when clicked"
+40 PRINT "APP GENERATION COMPLETE. CHECK CANVAS TAB."`,
+  'GEN_TEXTURE.BAS': `10 REM --- AI-POWERED VGPU TEXTURE GENERATION ---
+20 PRINT "GENERATING TEXTURE MAP FOR VGPU..."
+30 REM SET MAP TYPE IN VGPU REGISTER
+40 POKE 49352, 1  : REM VGPU_MAP_TYPE = TEXTURE (1)
+50 REM CALL VGPU GENERATION ROUTINE
+60 SYS 65500      : REM VGPU_GENERATE_MAP
+70 PRINT "COMMAND SENT. CHECK VGPU AND SPOOL TABS."
+80 END`,
+  'GEN_BUMPMAP.BAS': `10 REM --- AI-POWERED VGPU BUMP MAP GENERATION ---
+20 PRINT "GENERATING BUMP MAP FOR VGPU..."
+30 REM SET MAP TYPE IN VGPU REGISTER
+40 POKE 49352, 3  : REM VGPU_MAP_TYPE = BUMP (3)
+50 REM CALL VGPU GENERATION ROUTINE
+60 SYS 65500      : REM VGPU_GENERATE_MAP
+70 PRINT "COMMAND SENT. CHECK VGPU AND SPOOL TABS."
+80 END`,
+  'VGPU_CMD_DEMO.BAS': `10 REM --- VGPU COMMAND DEMO ---
+20 PRINT "GENERATING BUMP MAP VIA VGPU CMD..."
+30 VGPU BUMP MAP "a detailed rocky surface with deep cracks"
+40 PRINT "GENERATING SHADER..."
+50 VGPU SHADER "a simple water ripple effect" GLSL
+60 PRINT "GENERATING TEXTURE FROM MEMORY..."
+70 POKE 57000, 97, 32, 119, 111, 111, 100, 0
+80 VGPU TEXTURE
+90 PRINT "COMMANDS SENT. CHECK VGPU TAB."
+100 END`,
+  'BLENDER_CMD.BAS': `10 PRINT "GENERATING VIDEO VIA BLENDER CMD..."
+20 BLENDER GEN CYCLES "a cinematic shot of a robot walking in a futuristic city"
+30 BLENDER EXEC VIDEO
+40 PRINT "COMMAND SENT. CHECK CONSOLE."`,
+  'POVRAY_CMD.BAS': `10 PRINT "GENERATING IMAGE VIA POVRAY CMD..."
+20 POVRAY GEN "a highly detailed 3d render of a glass sphere on a checkered plane"
+30 POVRAY EXEC IMAGE
+40 PRINT "COMMAND SENT. CHECK CONSOLE."`,
+  'POVRAY_MEM_CMD.BAS':`10 PRINT "LOADING PROMPT TO MEMORY..."
+20 POKE 57000, 97, 32, 102, 111, 120, 0
+30 PRINT "GENERATING FROM MEMORY..."
+40 POVRAY GEN
+50 POVRAY EXEC
+60 PRINT "COMMAND SENT. CHECK CONSOLE."`,
+  'ASSEMBLY_DEMO.BAS': `10 PRINT "--- INLINE ASSEMBLY & VARSEG DEMO ---"
+20 REM SET ASSEMBLY WRITE POINTER IN A7
+30 MOVE.L #62000, A7
+40 PRINT "WRITING 'NOP' (4E71) TO MEMORY @ 62000"
+50 INLINE ASSEMBLY "4E71"
+60 PRINT "PEEKING MEMORY @ 62000..."
+70 LET HI = PEEK(62000)
+80 LET LO = PEEK(62001)
+90 PRINT "PEEKED BYTES: "; HI; " "; LO
+100 PRINT "--- VARSEG DEMO ---"
+110 DEF SEG = 4096
+120 LET S = VARSEG
+130 PRINT "CURRENT SEGMENT IS: "; S
+140 PRINT "DEMO COMPLETE."`,
+  'OPEN_SYSTEM_DEMO.BAS': `10 REM --- OPEN SYSTEM & LOW-LEVEL DEMO ---
+20 PRINT "THIS DEMO SHOWCASES THE VM'S OPEN ARCHITECTURE."
+30 PRINT
+40 PRINT "1. DIRECT MEMORY MANIPULATION..."
+50 DEF SEG = 32768
+60 PRINT "SEGMENT SET TO 32768. POKING 'A', 'B', 'C'."
+70 POKE 0, 65, 66, 67
+80 PRINT "PEEK @ 0: "; PEEK(0)
+90 PRINT
+100 PRINT "2. VIRTUAL DISK I/O..."
+110 BSAVE "TEST.BIN", @0, 3
+120 POKE 0, 0, 0, 0 : REM WIPE MEMORY
+130 PRINT "MEMORY WIPED. PEEK @ 0: "; PEEK(0)
+140 BLOAD "TEST.BIN", @0
+150 PRINT "RELOADED FROM DISK. PEEK @ 0: "; PEEK(0)
+160 PRINT
+170 PRINT "3. CPU & VGPU REGISTER I/O..."
+180 MOVE.L #65536, A0 : REM SET MEMORY POINTER
+190 MOVE.B #255, D0
+200 MOVE.B D0, (A0) : REM MOVE REG TO MEMORY
+210 PRINT "MOVED 255 TO MEMORY @ 65536"
+220 OUT 56000, 1 : REM SET VGPU MODE TO 1
+230 V = IN(56000)
+240 PRINT "VGPU RENDER MODE (PORT 56000) IS: "; V
+250 PRINT
+260 PRINT "4. POINTER & SEGMENT FUNCTIONS..."
+270 S = VARSEG
+280 PRINT "VARSEG REPORTS SEGMENT: "; S
+290 P = VARPTR(V)
+300 PRINT "VARPTR OF V IS: "; P
+310 PRINT
+320 PRINT "5. SYSTEM CALLS & FUNCTIONS..."
+330 DEF FN GREET(X) = X + 100
+340 PRINT "FN GREET(5): "; FN GREET(5)
+350 PRINT "CALLING SYS 65510 (APPLY TEXTURES)..."
+360 SYS 65510
+370 PRINT
+380 PRINT "DEMO COMPLETE. VM STATE MANIPULATED."
+390 END`,
+  'MOS_6510_DEMO.BAS': `10 PRINT "--- MOS 6510 CORE DEMO ---"
+20 PRINT "LOADING REGISTERS..."
+30 LDA #42
+40 LDX #10
+50 LDY #20
+60 PRINT "A REGISTER: "; A
+70 PRINT "X REGISTER: "; X
+80 PRINT "Y REGISTER: "; Y
+90 PRINT "STORING REGISTERS TO MEMORY @ 63000"
+100 STA 63000
+110 STX 63001
+110 STY 63002
+130 PRINT "PEEKING MEMORY @ 63000: "; PEEK(63000)
+140 PRINT "DEMO COMPLETE. CHECK DEBUGGER."`,
+  'PEN_PAPER_DEMO.BAS': `10 REM --- PEN & PAPER DEMO ---
+20 FOR I = 0 TO 15
+30 PEN I
+40 PAPER 15 - I
+50 PRINT "PEN ";I;", PAPER ";15-I;" ";
+60 NEXT I
+70 PEN 1: PAPER 0
+80 PRINT: PRINT "--- PEN$ AND PAPER$ DEMO ---"
+90 LET A$ = PEN$(2) + "RED " + PEN$(3) + "CYAN"
+100 LET B$ = PAPER$(5) + "ON GREEN " + PAPER$(6) + "ON BLUE"
+110 PRINT A$ + " " + B$
+120 PRINT PEN$(1) + PAPER$(0) + "BACK TO NORMAL."`,
+  'TEXT_STYLES.BAS': `10 PRINT "--- TEXT STYLE DEMO ---"
+20 PEN 2: PAPER 4
+30 PRINT "NORMAL TEXT"
+40 INVERSE ON
+50 PRINT "INVERSE ON"
+60 SHADE ON
+70 PRINT "INVERSE AND SHADE ON"
+80 INVERSE OFF
+90 PRINT "SHADE ON"
+100 SHADE OFF
+110 PEN 1: PAPER 0
+120 PRINT "--- ALL STyles OFF ---"`,
+  'TEXT_FONTS.BAS': `10 REM --- FONT STYLE DEMO ---
+20 PRINT "--- SET TEXT DEMO ---"
+30 FOR S = 0 TO 7
+40   SET TEXT S
+50   PRINT "THIS IS TEXT STYLE "; S
+60 NEXT S
+70 SET TEXT 0
+80 PRINT
+90 PRINT "--- UNDERLINE DEMO ---"
+100 UNDER ON
+110 PRINT "THIS TEXT IS UNDERLINED."
+120 PRINT "CURRENT STYLE: "; TEXT STYLES
+130 UNDER OFF
+140 PRINT "THIS TEXT IS NOT."
+150 PRINT "CURRENT STYLE: "; TEXT STYLES`,
+  'WRITING_DEMO.BAS': `10 REM --- WRITING COMMAND DEMO ---
+20 PRINT "DEFAULT: WRITING 0,0 (REPLACE, NORMAL)"
+30 PEN 2: PAPER 5: PRINT "PEN 2 ON PAPER 5"
+40 PRINT
+50 PRINT "--- TESTING WRITING STYLE ---"
+60 WRITING 0, 1 : REM Set Style to 1 (PAPER)
+70 PRINT "STYLE 1: PAPER ONLY (TEXT IS TRANSPARENT)"
+80 WRITING 0, 2 : REM Set Style to 2 (PEN)
+90 PRINT "STYLE 2: PEN ONLY (BG IS FORCED BLACK)"
+100 PRINT
+110 PRINT "--- TESTING WRITING MODE ---"
+120 WRITING 4 : REM Set Mode to 4 (IGNORE)
+130 PRINT "YOU SHOULD NOT SEE THIS LINE."
+140 WRITING 0, 0 : REM Reset Mode and Style
+150 PRINT "PRINTING IS ON AGAIN. BACK TO NORMAL."
+160 PRINT
+170 PRINT "--- BITWISE MODES (1,2,3) ---"
+180 WRITING 1 : REM TTY NOTE WILL BE PRINTED
+190 PRINT "THIS TEXT WILL PRINT NORMALLY."
+200 WRITING 0, 0 : REM RESET`,
+  'MIXED_LANG.BAS': `10 REM --- MIXED LANGUAGE DEMO ---
+20 SAY "HELLO FROM REXX!"
+30 MOVE 5 TO X.
+40 DISPLAY "THE VALUE OF X IS: " X.
+50 PRINT
+60 REM --- FORTRAN LOOP ---
+70 DO 100 I = 1, 3
+80   PRINT "FORTRAN LOOP ITERATION: "; I
+100 CONTINUE
+110 PRINT
+120 REM --- JCL EXEC ---
+130 //STEP1 EXEC PGM=HELLO_WORLD.BAS`,
+  'PRINT_STYLES.BAS': `10 REM --- MULTI-SYNTAX PRINT DEMO ---
+20 PRINT "This is a classic BASIC PRINT statement."
+30 LET X = 42
+40 PRINT "The value of X is "; X
+50 PRINT
+60 REM --- Python Style ---
+70 print("This is a Python-style print statement.")
+80 LET Y = 100
+90 print("Python with multiple args:", Y)
+100 print(f"Python f-string: The value of Y is {Y}!")
+110 PRINT
+120 REM --- FORTRAN Style ---
+130 PRINT *, 'This is a FORTRAN-style print statement.'
+140 LET Z = 999
+150 PRINT *, 'The value of Z is:', Z`,
+  'MIXED_SYNTAX_DEMO.BAS': `10 PRINT "Hello from BASIC"
+20 LET X = 42
+30 PRINT *, "FORTRAN style", X
+40 DISPLAY "COBOL style"
+50 SAY "REXX style"
+60 //STEP1 EXEC PGM=HELLO_WORLD.BAS`,
+  'MULTI_CPU_DEMO.BAS': `10 PRINT "--- MULTI-CPU DEMO ---"
+20 PRINT: PRINT "--- MOS 6510 (DEFAULT) ---"
+30 LDA #42: LDX #10: LDY #20
+40 PRINT "A=";A, "X=";X, "Y=";Y
+50 PRINT
+60 PRINT "--- SWITCHING TO M68K ---"
+70 SET CPU M68k
+80 MOVE.L #12345, D0
+90 MOVE.L #67890, A0
+100 PRINT "D0="; D0, "A0="; A0
+110 PRINT
+120 PRINT "--- SWITCHING TO Z80 ---"
+130 SET CPU Z80
+140 LD A, 255: LD BC, 1000
+150 PRINT "A="; A, "BC="; BC
+160 PRINT
+170 PRINT "--- SWITCHING TO X86 ---"
+180 SET CPU x86
+190 MOV EAX, 9999
+200 PRINT "EAX="; EAX
+210 PRINT
+220 PRINT "--- SWITCHING BACK TO MOS 6510 ---"
+230 SET CPU MOS6510
+240 PRINT "A=";A, "X=";X, "Y=";Y
+250 PRINT "DEMO COMPLETE. CHECK DEBUGGER."`,
+  'BASIC_V2_DEMO.BAS': `10 REM --- BASIC V2.0 FEATURES DEMO ---
+20 PRINT "READING DATA..."
+30 READ A, B, C$
+40 PRINT "A=";A, "B=";B, "C$=";C$
+50
+60 PRINT "--- STRING FUNCTIONS ---"
+70 LET HELLO$ = "HELLO, WORLD!"
+80 PRINT "ORIGINAL: "; HELLO$
+90 PRINT "LENGTH: "; LEN(HELLO$)
+100 PRINT "LEFT 5: "; LEFT$(HELLO$, 5)
+110 PRINT "RIGHT 6: "; RIGHT$(HELLO$, 6)
+120 PRINT "MID 8,5: "; MID$(HELLO$, 8, 5)
+130
+140 PRINT "--- GOSUB/RETURN & IF/THEN ---"
+150 LET I = 0
+160 GOSUB 1000
+170 IF I = 5 THEN PRINT "GOSUB LOOP FINISHED."
+180
+190 PRINT "--- MATH FUNCTIONS ---"
+200 LET N = -123.45
+210 PRINT "N=";N
+220 PRINT "ABS(N)="; ABS(N)
+230 PRINT "INT(N)="; INT(N)
+240 PRINT "SQR(ABS(N))="; SQR(ABS(N))
+250 PRINT "DEMO COMPLETE."
+260 END
+270
+1000 REM --- SUBROUTINE ---
+1010 PRINT "IN SUBROUTINE, I="; I
+1020 LET I = I + 1
+1030 IF I < 5 THEN GOTO 1010
+1040 RETURN
+1050
+2000 DATA 100, 200, "THIRTY"`,
+  'BASIC_V3.5_DEMO.BAS': `10 REM --- BASIC V3.5 FEATURES DEMO ---
+20 PRINT "THIS DEMO SHOWCASES NEW GRAPHICS, SOUND, AND LOOPING."
+30
+40 REM --- ADVANCED GRAPHICS ---
+50 GRAPHIC 1,1 : REM SWITCH TO GRAPHICS MODE, CLEAR SCREEN
+60 COLOR 0, 6 : REM BLUE PAPER
+70 COLOR 1, 14 : REM LIGHT BLUE PEN
+80
+90 REM --- DO...LOOP UNTIL ---
+100 PRINT "DRAWING CIRCLES WITH DO...LOOP"
+110 LET R = 200
+120 DO
+130   CIRCLE 320, 240, R
+140   LET R = R - 10
+150 LOOP UNTIL R < 20
+160
+170 REM --- DRAW AND BOX ---
+180 COLOR 1, 2 : REM RED PEN
+190 DRAW 0, 0
+200 DRAW 639, 479
+210 BOX 300, 220, 40, 40
+220
+230 REM --- SOUND ---
+240 PRINT "PLAYING A SCALE..."
+250 FOR F = 261 TO 523 STEP 20
+260   SOUND 1, F, 5, 12
+270 NEXT F
+280
+290 PRINT "DEMO COMPLETE. PRESS RESET."
+300 END`,
+  'BASIC_V3.6_DEMO.BAS': `10 REM --- BASIC V3.6 SPRITE DEMO ---
+20 PRINT "DEFINING A SIMPLE 8X8 SPRITE..."
+30 SPRDEF
+40
+50 REM --- ACTIVATE AND COLOR SPRITE ---
+60 PRINT "ACTIVATING SPRITE 1 AT 100,100"
+70 SPRITE 1, 100, 100, 1
+80 SPRCOLOR 1, 2 : REM RED
+90
+100 REM --- MOVE SPRITE IN A LOOP ---
+110 PRINT "MOVING SPRITE..."
+120 FOR I = 0 TO 200 STEP 2
+130   MOVSPR 1, 100 + I, 100 + SIN(I/20)*50
+140   WAIT 16 : REM ~60 FPS
+150 NEXT I
+160
+170 PRINT "DEMO COMPLETE."
+180 END
+190
+1000 REM --- SPRITE DATA (8X8 SHIP) ---
+1010 DATA 24,60,60,126,126,219,129,129`,
+  'BASIC_V4.0_DEMO.BAS': `10 REM --- BASIC V4.0 DISK OPERATIONS DEMO ---
+20 PRINT "THIS PROGRAM WILL BE SAVED AS 'MYPROG.BAS'"
+30 PRINT "SAVING..."
+40 DSAVE "MYPROG.BAS"
+50 PRINT "DISK STATUS: "; DS, DS$
+60
+70 PRINT "--- DIRECTORY LISTING ---"
+80 CATALOG
+90
+100 PRINT "RENAMING FILE..."
+110 RENAME "MYPROG.BAS" TO "GAME.BAS"
+120 CATALOG
+130
+140 PRINT "DELETING FILE..."
+150 SCRATCH "GAME.BAS"
+160 CATALOG
+170
+180 PRINT "--- DLOAD DEMO ---"
+190 PRINT "FIRST, SAVING A SMALLER PROGRAM TO THE DISK"
+200 PRINT "NAMED 'LOADER.BAS'..."
+210 POKE 58000, 49, 48, 32, 80, 82, 73, 78, 84, 32, 34, 72, 73, 33, 34, 0
+220 BSAVE "LOADER.BAS", @58000, 15
+230 CATALOG
+240
+250 PRINT "NOW, DLOAD WILL LOAD AND RUN 'LOADER.BAS'"
+260 DLOAD "LOADER.BAS"
+270 PRINT "THIS LINE SHOULD NOT BE REACHED."
+280 END`,
+  'BASIC_V4+_DEMO.BAS': `10 REM --- BASIC V4+ FEATURES DEMO ---
+20 PRINT "THIS DEMO SHOWCASES FORMATTED PRINTING, LINE DELETION,"
+30 PRINT "STRING SEARCHING, AND MEMORY BANKING."
+40 PRINT
+50 REM --- INSTR() FUNCTION ---
+60 PRINT "--- INSTR ---"
+70 LET A$ = "HELLO WORLD"
+80 LET P = INSTR(A$, "WORLD")
+90 PRINT "POSITION OF 'WORLD' IN '";A$;"' IS:"; P
+100 PRINT
+110 REM --- PRINT USING ---
+120 PRINT "--- PRINT USING ---"
+130 LET FMT$ = "ITEM: & PRICE: $$##.##"
+140 LET ITEM$ = "WIDGET"
+150 LET PRICE = 42.5
+160 PRINT USING FMT$; ITEM$; PRICE
+170 PRINT
+180 REM --- BANK SWITCHING ---
+190 PRINT "--- BANK ---"
+200 BANK 1
+210 PRINT "SWITCHED TO BANK 1. POKING 123 TO ADDRESS 1000."
+220 POKE 1000, 123
+230 PRINT "EFFECTIVE ADDRESS IS 1 * 16384 + 1000."
+240 BANK 0
+250 PRINT "SWITCHED BACK TO BANK 0."
+260 PRINT "VALUE AT ADDRESS 1000 IN BANK 0 IS: "; PEEK(1000)
+270 PRINT
+280 REM --- KEY COMMAND (IMMEDIATE MODE) ---
+290 PRINT "--- KEY & DELETE ---"
+300 PRINT "THE 'KEY' AND 'DELETE' COMMANDS ARE FOR"
+310 PRINT "IMMEDIATE MODE."
+320 PRINT "TRY TYPING:"
+330 PRINT "  KEY 1, " + CHR$(34) + "RUN" + CHR$(34)
+340 PRINT "  KEY"
+350 PRINT "  DELETE 330-340"
+360 PRINT
+370 PRINT "DEMO COMPLETE."
+380 END`,
+  'BASIC_V7.0_DEMO.BAS': `10 REM --- BASIC V7.0 FEATURES DEMO ---
+20 PRINT "THIS DEMO SHOWCASES ADVANCED SOUND, SWAP, SLEEP, AND RENUMBER."
+30 PRINT
+40 REM --- SWAP & SLEEP ---
+50 LET A=10: LET B=20
+60 PRINT "BEFORE SWAP: A=";A, "B=";B
+70 SWAP A,B
+80 PRINT "AFTER SWAP:  A=";A, "B=";B
+90 PRINT "SLEEPING FOR 2 SECONDS..."
+100 SLEEP 2
+110 PRINT "AWAKE!"
+120 PRINT
+130 REM --- ADVANCED SOUND SYNTHESIS ---
+140 PRINT "PLAYING ADVANCED SOUNDS... (WAVEFORMS: 1=SINE, 2=SQUARE, 3=SAW, 4=NOISE)"
+150 VOLUME 10 : REM SET MASTER VOLUME (0-15)
+160 REM PIANO-LIKE SOUND (ADSR ENVELOPE)
+170 REM               VOICE,FREQ,DUR,WAVE, ATT,DEC,SUS,REL
+180 SOUND 1, 261, 60, 2, 0.01, 0.2, 0.5, 0.4
+190 SLEEP 1
+200 REM DRUM-LIKE SOUND (NOISE, FAST DECAY)
+210 SOUND 1, 100, 30, 4, 0.01, 0.2, 0.1, 0.2
+220 SLEEP 1
+230
+240 PRINT "--- RENUMBER (IMMEDIATE MODE) ---"
+250 PRINT "TRY TYPING 'RENUMBER 100, 20' AFTER THIS PROGRAM ENDS."
+260 PRINT
+270 PRINT "DEMO COMPLETE."
+280 END`,
+  'BASIC_V10.0_DEMO.BAS': `10 REM --- BASIC 10.0 (C65) FEATURES DEMO ---
+20 PRINT "THIS DEMO SHOWCASES ADVANCED GRAPHICS, PALETTE CONTROL, AND MOUSE INPUT."
+30
+40 REM --- SET CUSTOM SCREEN MODE ---
+50 PRINT "SETTING SCREEN TO 320x200"
+60 SCREEN 320, 200, 16
+70 GRAPHIC 1,1 : REM SWITCH TO GRAPHICS AND CLEAR
+80
+90 REM --- CUSTOMIZE PALETTE ---
+100 PRINT "CUSTOMIZING PALETTE..."
+110 PALETTE 1, 255, 255, 255 : REM WHITE
+120 PALETTE 2, 200, 0, 0     : REM DARK RED
+130 PALETTE 14, 128, 128, 255 : REM LIGHT VIOLET
+140
+150 REM --- DRAW SHAPES ---
+160 COLOR 0, 14 : REM SET PAPER TO NEW VIOLET COLOR
+170 PEN 2       : REM SET PEN TO NEW DARK RED
+180 BOX 10,10,300,180
+190 PEN 1
+200 ELLIPSE 160, 100, 140, 80
+210
+220 REM --- PAINT (FILL) ---
+230 PRINT "FILLING ELLIPSE..."
+240 PAINT 160, 100, 1
+250
+300 REM --- MOUSE DRAWING LOOP ---
+310 PRINT "MOUSE DEMO: MOVE MOUSE OVER CANVAS AND CLICK TO DRAW. PRESS RESET TO EXIT."
+320 DO
+330   MOUSE X, Y, B
+340   IF B=1 THEN PLOT X, Y
+350   WAIT 16 : REM ~60FPS
+360 LOOP
+370 END`,
+  'COPPER_DEMO.BAS': `10 REM --- AMIGA COPPER DEMO ---
+20 PRINT "CREATING A RAINBOW RASTER BAR EFFECT..."
+30 COPPER LIST CLEAR
+40 FOR I = 0 TO 15
+50   CWAIT 0, 50 + I * 20
+60   CMOVE 53280, I
+70 NEXT I
+80 COPPER ON
+90 PRINT "COPPER LIST ENABLED."
+100 PRINT "WATCH THE SCREEN BORDER!"
+110 GOTO 110 : REM LOOP FOREVER`,
+  'RAINBOW_DEMO.BAS': `10 REM --- AMOS-style RAINBOW command ---
+20 PRINT "CREATING A FULL-SCREEN RAINBOW..."
+30 RAINBOW
+40 PRINT "RAINBOW EFFECT ACTIVATED."
+50 GOTO 50`,
+  'COPPER_POKE_DEMO.BAS': `10 REM --- LOW-LEVEL COPPER POKE DEMO ---
+20 PRINT "USING DOKE TO WRITE TO COPPER MEMORY"
+30 LET C_ADDR = COP LOGIC
+40
+50 REM CREATE RAINBOW RASTER BARS MANUALLY
+60 FOR I = 0 TO 15
+70   LET Y = 50 + I * 20
+80   REM WAIT INSTRUCTION: (2<<30) | (Y<<8) | X
+90   LET WAIT_INSTR = 2147483648 + Y * 256
+100  DOKE C_ADDR, WAIT_INSTR
+110  LET C_ADDR = C_ADDR + 8
+120
+130  REM MOVE INSTRUCTION: (1<<30) | ADDRESS
+140  LET MOVE_INSTR = 1073741824 + 53280
+150  DOKE C_ADDR, MOVE_INSTR
+160  DOKE C_ADDR + 4, I
+170  LET C_ADDR = C_ADDR + 8
+180 NEXT I
+190
+200 REM END OF LIST MARKER (TYPE 0)
+210 DOKE C_ADDR, 0
+220
+230 COPPER ON
+240 PRINT "COPPER LIST BUILT AND ENABLED."
+250 GOTO 250`,
+  'CPU5_PIPELINE.SV': `// cpu5.sv
+module cpu5 #(
+    parameter ADDR_W = 32,
+    parameter DATA_W = 32,
+    parameter XLEN   = 32
+) (
+    input  logic                   clk,
+    input  logic                   rst_n,
+    // Instruction memory interface (simple synchronous)
+    output logic [ADDR_W-1:0]      imem_addr,
+    input  logic [DATA_W-1:0]      imem_rdata,
+    input  logic                   imem_valid,
+    // Data memory interface (simple synchronous)
+    output logic [ADDR_W-1:0]      dmem_addr,
+    output logic                   dmem_we,
+    output logic [DATA_W-1:0]      dmem_wdata,
+    input  logic [DATA_W-1:0]      dmem_rdata,
+    input  logic                   dmem_ready
+);
+
+    // ----- IF stage -----
+    logic [ADDR_W-1:0] pc, pc_next;
+    assign imem_addr = pc;
+
+    // Simple PC update: pc_next computed in EX stage on branch, else pc+4
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) pc <= '0;
+        else pc <= pc_next;
+    end
+
+    // IF/ID pipeline register
+    typedef struct packed {
+        logic [ADDR_W-1:0] pc;
+        logic [DATA_W-1:0] instr;
+        logic              valid;
+    } ifid_t;
+
+    ifid_t ifid, ifid_next;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) ifid <= '0;
+        else ifid <= ifid_next;
+    end
+
+    // ----- ID stage: decode simple R-type / I-type style -----
+    typedef struct packed {
+        logic [ADDR_W-1:0] pc;
+        logic [DATA_W-1:0] instr;
+        logic              valid;
+    } idex_t;
+
+    idex_t idex, idex_next;
+
+    // simplified instruction fields
+    logic [6:0] opcode = ifid.instr[6:0];
+    logic [4:0] rd     = ifid.instr[11:7];
+    logic [2:0] funct3 = ifid.instr[14:12];
+    logic [4:0] rs1    = ifid.instr[19:15];
+    logic [4:0] rs2    = ifid.instr[24:20];
+    logic [6:0] funct7 = ifid.instr[31:25];
+
+    // Register file
+    logic [DATA_W-1:0] regfile [0:31];
+    logic [DATA_W-1:0] rf_rs1, rf_rs2;
+    always_comb begin
+        rf_rs1 = regfile[rs1];
+        rf_rs2 = regfile[rs2];
+    end
+
+    // simple control decode (very minimal)
+    typedef enum logic [1:0] {ALU_OP_ADD=2'b00, ALU_OP_SUB=2'b01, ALU_OP_NOP=2'b10} aluop_e;
+    aluop_e id_aluop;
+    logic    id_regwrite, id_memread, id_memwrite, id_branch;
+
+    always_comb begin
+        id_aluop = ALU_OP_ADD;
+        id_regwrite = 0;
+        id_memread  = 0;
+        id_memwrite = 0;
+        id_branch   = 0;
+
+        case(opcode)
+            7'b0110011: begin // R-type
+                id_regwrite = 1;
+                if (funct7==7'b0100000) id_aluop = ALU_OP_SUB;
+            end
+            7'b0000011: begin // load
+                id_regwrite = 1;
+                id_memread  = 1;
+            end
+            7'b0100011: begin // store
+                id_memwrite = 1;
+            end
+            7'b1100011: begin // branch
+                id_branch = 1;
+            end
+            default: begin
+                id_aluop = ALU_OP_NOP;
+            end
+        endcase
+    end
+
+    // ID/EX pipeline register packing
+    always_comb begin
+        idex_next.pc    = ifid.pc;
+        idex_next.instr = ifid.instr;
+        idex_next.valid = ifid.valid;
+    end
+
+    // ----- EX stage -----
+    typedef struct packed {
+        logic [ADDR_W-1:0] pc;
+        logic [DATA_W-1:0] alu_result;
+        logic [DATA_W-1:0] rs2_val;
+        logic [4:0]        rd;
+        logic              regwrite;
+        logic              memread;
+        logic              memwrite;
+        logic              valid;
+    } exmem_t;
+
+    exmem_t exmem, exmem_next;
+
+    logic [DATA_W-1:0] alu_in1, alu_in2, alu_out;
+    // Simple forwarding from EX/MEM and MEM/WB
+    logic [DATA_W-1:0] fwd_exmem, fwd_memwb;
+    // for clarity, assume memwb contains wb data in regfile_wb_data and reg index regfile_wb_rd
+    logic [DATA_W-1:0] regfile_wb_data;
+    logic [4:0]        regfile_wb_rd;
+    logic              regfile_wb_en;
+
+    always_comb begin
+        // forwarding logic
+        fwd_exmem = exmem.alu_result;
+        fwd_memwb = regfile_wb_data;
+        // default = rf_rs1/rs2
+        alu_in1 = rf_rs1;
+        alu_in2 = rf_rs2;
+
+        // if EX stage needs rs1/rs2 that are being written by exmem or memwb, forward
+        if (exmem.regwrite && (exmem.rd != 0) && (exmem.rd == rs1)) alu_in1 = fwd_exmem;
+        else if (regfile_wb_en && (regfile_wb_rd != 0) && (regfile_wb_rd == rs1)) alu_in1 = fwd_memwb;
+
+        if (exmem.regwrite && (exmem.rd != 0) && (exmem.rd == rs2)) alu_in2 = fwd_exmem;
+        else if (regfile_wb_en && (regfile_wb_rd != 0) && (regfile_wb_rd == rs2)) alu_in2 = fwd_memwb;
+    end
+
+    always_comb begin
+        case (id_aluop)
+            ALU_OP_ADD: alu_out = alu_in1 + alu_in2;
+            ALU_OP_SUB: alu_out = alu_in1 - alu_in2;
+            default:    alu_out = '0;
+        endcase
+    end
+
+    // Branch resolution (simple compare ==
+    logic branch_taken;
+    logic [ADDR_W-1:0] branch_target;
+    always_comb begin
+        branch_taken = 0;
+        branch_target = '0;
+        if (id_branch) begin
+            if (rf_rs1 == rf_rs2) begin
+                branch_taken = 1;
+                // immediate calc omitted; for template set target = pc + 4 (replace with real imm)
+                branch_target = ifid.pc + 32'd4;
+            end
+        end
+    end
+
+    // EX/MEM pack
+    always_comb begin
+        exmem_next.pc = idex.pc;
+        exmem_next.alu_result = alu_out;
+        exmem_next.rs2_val = alu_in2; // for stores
+        exmem_next.rd = rd;
+        exmem_next.regwrite = id_regwrite;
+        exmem_next.memread = id_memread;
+        exmem_next.memwrite = id_memwrite;
+        exmem_next.valid = idex.valid;
+    end
+
+    // ----- MEM stage -----
+    typedef struct packed {
+        logic [DATA_W-1:0] mem_read_data;
+        logic [DATA_W-1:0] alu_result;
+        logic [4:0]        rd;
+        logic              regwrite;
+        logic              valid;
+    } memwb_t;
+
+    memwb_t memwb, memwb_next;
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            ifid <= '0;
+            idex <= '0;
+            exmem <= '0;
+            memwb <= '0;
+            pc_next <= '0;
+        end else begin
+            // simple pipeline register updates
+            ifid <= '{ pc: pc + 32'd4, instr: imem_rdata, valid: imem_valid };
+            idex <= idex_next;
+            exmem <= exmem_next;
+
+            // Data memory interface (sync model)
+            if (exmem.memwrite) begin
+                dmem_addr  <= exmem.alu_result;
+                dmem_we    <= 1'b1;
+                dmem_wdata <= exmem.rs2_val;
+            end else begin
+                dmem_we <= 1'b0;
+            end
+
+            if (exmem.memread) begin
+                // assume memory returns data in dmem_rdata and dmem_ready handshake
+                memwb.mem_read_data <= dmem_rdata;
+            end else begin
+                memwb.mem_read_data <= '0;
+            end
+
+            memwb.alu_result <= exmem.alu_result;
+            memwb.rd         <= exmem.rd;
+            memwb.regwrite   <= exmem.regwrite;
+            memwb.valid      <= exmem.valid;
+
+            // commit writeback to register file
+            if (memwb.regwrite && (memwb.rd != 0)) begin
+                // choose mem_read_data if load else alu_result
+                regfile[memwb.rd] <= memwb.mem_read_data != '0 ? memwb.mem_read_data : memwb.alu_result;
+            end
+
+            // set WB outputs for forwarding
+            regfile_wb_data <= memwb.mem_read_data != '0 ? memwb.mem_read_data : memwb.alu_result;
+            regfile_wb_rd   <= memwb.rd;
+            regfile_wb_en   <= memwb.regwrite;
+
+            // PC update: simple branch handling
+            if (branch_taken) pc_next <= branch_target;
+            else pc_next <= pc + 32'd4;
+        end
+    end
+
+endmodule`,
+  'GPU_BITPLANE_UNPACKER.SV': `// bitplane_unpacker.sv
+module bitplane_unpacker #(
+    parameter BP = 6,              // number of bitplanes (e.g., 6 for AGA/HAM8 partial)
+    parameter PIXELS = 16,         // pixels per fetch word (typical 16)
+    parameter WORD_W = 16          // input bitplane word width (bits)
+) (
+    input  logic clk,
+    input  logic rst_n,
+    // DMA-like plane fetch interface (read plane words)
+    input  logic [BP-1:0][WORD_W-1:0] plane_words, // one read returns one word per plane
+    input  logic                      valid,
+    // output chunky pixels (PIXELS packed, each pixel is BP bits)
+    output logic [BP*PIXELS-1:0]      chunky_out,
+    output logic                      chunky_valid
+);
+
+    // combine bits: for pixel i, take bit (WORD_W-1 - i) from each plane and pack
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            chunky_out <= '0;
+            chunky_valid <= 1'b0;
+        end else if (valid) begin
+            integer i, p;
+            logic [BP-1:0] pix;
+            for (i = 0; i < PIXELS; i++) begin
+                for (p = 0; p < BP; p++) begin
+                    pix[p] = plane_words[p][WORD_W-1 - i];
+                end
+                // place pixel at position i (store contiguous pixel bits)
+                chunky_out[i*BP +: BP] <= pix;
+            end
+            chunky_valid <= 1'b1;
+        end else begin
+            chunky_valid <= 1'b0;
+        end
+    end
+
+endmodule`,
+  'COPPER_ENGINE.SV': `// copper_engine.sv
+module copper_engine #(
+    parameter ADDR_W = 24,
+    parameter DATA_W = 32
+) (
+    input  logic clk,
+    input  logic rst_n,
+    // raster inputs
+    input  logic [11:0] raster_line,
+    input  logic [11:0] raster_col,
+    // memory fetch (copper list) interface
+    output logic [ADDR_W-1:0] mem_addr,
+    input  logic [DATA_W-1:0] mem_data,
+    input  logic              mem_valid,
+    // register bus (writes to GPU registers)
+    output logic [ADDR_W-1:0] reg_addr,
+    output logic [DATA_W-1:0] reg_data,
+    output logic              reg_write
+);
+
+    typedef enum logic [1:0] {COP_IDLE, COP_FETCH, COP_EXEC} state_e;
+    state_e state;
+    logic [ADDR_W-1:0] pc;
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            state <= COP_IDLE;
+            pc <= '0;
+            mem_addr <= '0;
+            reg_write <= 1'b0;
+        end else begin
+            case (state)
+                COP_IDLE: begin
+                    // start automatically at PC=0
+                    mem_addr <= pc;
+                    state <= COP_FETCH;
+                end
+                COP_FETCH: begin
+                    if (mem_valid) begin
+                        logic [DATA_W-1:0] instr = mem_data;
+                        // decode simple copper instruction format:
+                        // bit[31:30]: opcode (00=NOP, 01=WAIT, 10=MOVE)
+                        logic [1:0] opcode = instr[31:30];
+                        logic [11:0] wait_line = instr[23:12];
+                        logic [11:0] wait_col  = instr[11:0];
+                        logic [23:0] move_addr = instr[23:0];
+                        logic [31:0] move_data = instr;
+                        if (opcode == 2'b01) begin // WAIT
+                            if ((raster_line == wait_line) && (raster_col >= wait_col)) begin
+                                pc <= pc + 1;
+                            end
+                        end else if (opcode == 2'b10) begin // MOVE
+                            reg_addr <= move_addr;
+                            reg_data <= move_data;
+                            reg_write <= 1'b1;
+                            pc <= pc + 1;
+                        end else begin
+                            pc <= pc + 1;
+                        end
+                        // prepare next fetch
+                        mem_addr <= pc;
+                        state <= COP_FETCH;
+                    end
+                end
+            endcase
+        end
+    end
+
+endmodule`,
+  'VIC2_TIMING.SV': `// vic2_timing.sv
+module vic2_timing #(
+    parameter H_PIXELS = 504,   // cycles per line (approx)
+    parameter V_LINES  = 312    // lines per frame (PAL)
+) (
+    input  logic clk,
+    input  logic rst_n,
+    output logic [$clog2(H_PIXELS)-1:0] raster_col,
+    output logic [$clog2(V_LINES)-1:0] raster_line,
+    // sprite fetch request: supply sprite index when fetch window opens
+    output logic sprite_fetch_req,
+    output logic [2:0] sprite_index
+);
+
+    logic [$clog2(H_PIXELS)-1:0] col;
+    logic [$clog2(V_LINES)-1:0] line;
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            col <= '0;
+            line <= '0;
+        end else begin
+            if (col == H_PIXELS-1) begin
+                col <= 0;
+                if (line == V_LINES-1) line <= 0;
+                else line <= line + 1;
+            end else begin
+                col <= col + 1;
+            end
+        end
+    end
+
+    assign raster_col = col;
+    assign raster_line = line;
+
+    // sprite fetch timing: for template, request when col == 55 (example)
+    always_comb begin
+        sprite_fetch_req = 1'b0;
+        sprite_index = 3'd0;
+        if (col == 55) begin
+            sprite_fetch_req = 1'b1;
+            sprite_index = 3'd0; // iterate in real design
+        end
+    end
+
+endmodule`,
+  'TB_BITPLANE_UNPACKER.SV': `// tb_bitplane_unpacker.sv
+\`timescale 1ns/1ps
+module tb_bitplane_unpacker;
+    logic clk = 0;
+    logic rst_n = 0;
+    always #5 clk = ~clk;
+
+    localparam BP = 3;
+    localparam WORD_W = 16;
+    logic [BP-1:0][WORD_W-1:0] plane_words;
+    logic valid;
+    logic [BP*16-1:0] chunky_out;
+    logic chunky_valid;
+
+    bitplane_unpacker #(.BP(BP), .WORD_W(WORD_W), .PIXELS(16)) uut (
+        .clk(clk), .rst_n(rst_n),
+        .plane_words(plane_words), .valid(valid),
+        .chunky_out(chunky_out), .chunky_valid(chunky_valid)
+    );
+
+    initial begin
+        rst_n = 0; #20;
+        rst_n = 1;
+        // Example: plane0=0b1111000011110000, plane1=..., plane2=...
+        plane_words[0] = 16'hF0F0;
+        plane_words[1] = 16'h0FF0;
+        plane_words[2] = 16'hAAAA;
+        valid = 1; #10;
+        valid = 0; #100;
+        $finish;
+    end
+endmodule`,
+  'CPU6502_MICRO.SV': `// cpu6502_micro.sv
+module cpu6502_micro #(
+    parameter ADDR_W = 16,
+    parameter DATA_W = 8,
+    parameter MICRO_W = 16, // width of micro-op control word
+    parameter TPHASES = 6   // typical 6502 uses up to ~6 microcycles
+) (
+    input  logic              clk,
+    input  logic              rst_n,
+    // memory (sync) - simple abstraction
+    output logic [ADDR_W-1:0] mem_addr,
+    output logic              mem_rw,      // 1 = read, 0 = write
+    output logic [DATA_W-1:0] mem_wdata,
+    input  logic [DATA_W-1:0] mem_rdata,
+    input  logic              mem_ready,
+    // register / bus outputs for debug
+    output logic [ADDR_W-1:0] pc_out,
+    output logic [DATA_W-1:0] ir_out
+);
+
+    // Microsequencer state
+    typedef enum logic [2:0] {T0=3'd0, T1=3'd1, T2=3'd2, T3=3'd3, T4=3'd4, T5=3'd5, T6=3'd6} tphase_e;
+    tphase_e tphase, tphase_next;
+
+    // Macro registers
+    logic [ADDR_W-1:0] PC;
+    logic [ADDR_W-1:0] ADR;
+    logic [DATA_W-1:0] IR;
+    logic [DATA_W-1:0] A, X, Y, TMP;
+    logic [7:0] FLAGS; // SR
+
+    // Microcode ROM: index = {opcode[7:0], tphase}
+    localparam MC_INDEX_W = 8 + $clog2(TPHASES);
+    localparam MC_DEPTH = 256 * TPHASES;
+    logic [MICRO_W-1:0] microcode [0:MC_DEPTH-1];
+
+    // Microcontrol signals (decoded from microcode word)
+    logic do_fetch, drive_pc, inc_pc, load_ir;
+    logic load_pc_from_adr;
+    logic mem_do_write;
+    logic reg_write_a, reg_write_x, reg_write_y;
+    logic alu_op_add, alu_op_sub;
+    logic branch_taken;
+    logic set_flag_z, set_flag_n;
+    logic adr_from_pc, adr_from_operand;
+
+    // Microcode unpack (example bitfield layout)
+    // [15] mem_do_write
+    // [14] load_ir
+    // [13] inc_pc
+    // [12] drive_pc -> put PC on address bus (non-assert)
+    // [11] load_adr_from_operand
+    // [10] load_pc_from_adr (JMP)
+    // [9:8] reg_write select (00 none, 01 A, 10 X, 11 Y)
+    // [7:6] alu_op (00 none, 01 add, 10 sub)
+    // [5] set_flag_z
+    // [4] set_flag_n
+    // [3:0] micro-imm / reserved
+    function automatic void unpack_micro(input logic [MICRO_W-1:0] mc);
+        begin
+            mem_do_write         = mc[15];
+            load_ir              = mc[14];
+            inc_pc               = mc[13];
+            drive_pc             = mc[12];
+            adr_from_operand     = mc[11];
+            load_pc_from_adr     = mc[10];
+            reg_write_a          = (mc[9:8] == 2'b01);
+            reg_write_x          = (mc[9:8] == 2'b10);
+            reg_write_y          = (mc[9:8] == 2'b11);
+            alu_op_add           = (mc[7:6] == 2'b01);
+            alu_op_sub           = (mc[7:6] == 2'b10);
+            set_flag_z           = mc[5];
+            set_flag_n           = mc[4];
+            // micro-imm in mc[3:0] if needed
+        end
+    endfunction
+
+    // Initialize example microcode entries (build system or initial block)
+    // We map micro-index = opcode * TPHASES + tphase
+    initial begin
+        integer i;
+        for (i=0; i<MC_DEPTH; i++) microcode[i] = '0;
+        // --- EXPANDED MICROCODE TABLE ---
+
+        // NOP (0xEA) : 2 cycles (T0: fetch, T1: complete)
+        microcode[8'hEA * TPHASES + 0] = {16{1'b0}}; // T0: fetch (handled broadly)
+        microcode[8'hEA * TPHASES + 1] = {16{1'b0}}; // T1: nothing
+
+        // LDA immediate (A9) - 2 cycles
+        microcode[8'hA9*TPHASES+0] = 16'b0_1_1_0_0_0_00_00_00_0_0; // fetch opcode
+        microcode[8'hA9*TPHASES+1] = 16'b0_0_0_1_0_0_01_00_00_1_0; // fetch operand -> A, set Z
+
+        // LDA zero page (A5) - 3 cycles
+        microcode[8'hA5*TPHASES+0] = 16'b0_1_1_0_0_0_00_00_00_0_0; // fetch opcode
+        microcode[8'hA5*TPHASES+1] = 16'b0_0_0_1_1_0_00_00_00_0_0; // fetch zp addr -> ADR
+        microcode[8'hA5*TPHASES+2] = 16'b0_0_0_0_1_0_01_00_00_1_0; // read from ADR -> A
+
+        // LDA absolute (AD) - 4 cycles (placeholder)
+        // microcode[8'hAD*TPHASES+0] = ... // fetch opcode
+        // microcode[8'hAD*TPHASES+1] = ... // fetch low
+        // microcode[8'hAD*TPHASES+2] = ... // fetch high
+        // microcode[8'hAD*TPHASES+3] = ... // read from ADR -> A
+
+        // STA zpg (0x85): T0 fetch, T1 fetch operand(addr), T2 write A -> mem
+        microcode[8'h85 * TPHASES + 0] = 16'b0_1_1_0_0_0_00_00_00_0_0;
+        microcode[8'h85 * TPHASES + 1] = 16'b0_0_0_1_1_0_00_00_00_0_0; // T1: adr_from_operand -> ADR
+        microcode[8'h85 * TPHASES + 2] = 16'b1_0_0_0_0_1_00_00_00_0_0; // T2: mem_do_write, mem_wdata= A
+
+        // JMP absolute (0x4C): T0 fetch, T1 low byte, T2 high byte, T3 load PC from ADR
+        microcode[8'h4C * TPHASES + 0] = 16'b0_1_1_0_0_0_00_00_00_0_0;
+        microcode[8'h4C * TPHASES + 1] = 16'b0_0_0_1_1_0_00_00_00_0_0; // low -> store to ADR[7:0]
+        microcode[8'h4C * TPHASES + 2] = 16'b0_0_0_1_1_0_00_00_00_0_0; // high -> ADR[15:8]
+        microcode[8'h4C * TPHASES + 3] = 16'b0_0_0_0_0_1_00_00_00_0_0; // load_pc_from_adr
+        
+        // JMP indirect (6C) - 6 cycles (placeholder)
+        // microcode[8'h6C*TPHASES+0] = ... // fetch opcode
+        // microcode[8'h6C*TPHASES+1] = ... // fetch low of pointer
+        // microcode[8'h6C*TPHASES+2] = ... // fetch high of pointer
+        // microcode[8'h6C*TPHASES+3] = ... // read pointer low
+        // microcode[8'h6C*TPHASES+4] = ... // read pointer high (with page boundary bug)
+        // microcode[8'h6C*TPHASES+5] = ... // load PC from pointer
+        
+        // BEQ (0xF0) example: T0 fetch, T1 fetch displacement, T2 check flag & adjust PC
+        microcode[8'hF0 * TPHASES + 0] = 16'b0_1_1_0_0_0_00_00_00_0_0;
+        microcode[8'hF0 * TPHASES + 1] = 16'b0_0_0_1_1_0_00_00_00_0_0; // fetch disp into TMP
+        microcode[8'hF0 * TPHASES + 2] = 16'b0_0_0_0_0_0_00_00_00_0_0; // T2: micro logic will evaluate flags and set PC if needed
+    end
+
+    // Microsequencer: uses current opcode and tphase to index microcode
+    logic [MC_INDEX_W-1:0] mc_index;
+    logic [MICRO_W-1:0]    mc_word;
+    always_comb begin
+        mc_index = {IR, tphase}; // pack opcode + tphase (IR[7:0] || tphase)
+        mc_word = microcode[ (IR * TPHASES) + tphase ];
+        unpack_micro(mc_word);
+    end
+
+    // Simple microcycle advance: waits for mem_ready on memory cycles
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            tphase <= T0;
+            PC <= 16'h0000;
+            IR <= 8'h00;
+            ADR <= 16'h0000;
+        end else begin
+            // drive address bus
+            if (drive_pc) begin
+                mem_addr <= PC;
+                mem_rw <= 1'b1;
+            end else if (adr_from_operand) begin
+                mem_addr <= ADR;
+                mem_rw <= 1'b1;
+            end
+
+            // memory operations
+            if (load_ir && mem_ready) begin
+                IR <= mem_rdata;
+            end
+
+            // example: increment PC if micro requests
+            if (inc_pc) PC <= PC + 1;
+
+            // handle mem write
+            if (mem_do_write && mem_ready) begin
+                mem_wdata <= A;
+                mem_rw <= 1'b0;
+            end
+
+            // at T-phase end, advance; some micro-ops may force new T-phase or sequence
+            if (mem_ready) begin
+                if (tphase == TPHASES-1) tphase <= T0;
+                else tphase <= tphase + 1;
+            end
+            // handle load_pc_from_adr
+            if (load_pc_from_adr) PC <= ADR;
+        end
+    end
+
+    assign pc_out = PC;
+    assign ir_out = IR;
+
+endmodule`,
+  'HAM8_RECONSTRUCTOR.SV': `// aga_ham8.sv
+module aga_ham8 (
+    input  logic        clk,
+    input  logic        rst_n,
+    input  logic [7:0]  pixel_in,
+    input  logic        pixel_valid,
+    input  logic [ (256*18)-1:0 ] palette_flat, // 256 * 18-bit palette
+    output logic [23:0] rgb_out,
+    output logic        rgb_valid
+);
+
+    typedef struct packed { logic [7:0] r,g,b; } rgb_t;
+    rgb_t last_rgb, next_rgb;
+
+    function automatic rgb_t palette_lookup(input logic [7:0] idx);
+        logic [17:0] raw = palette_flat[idx*18 +: 18];
+        rgb_t t;
+        t.r = {raw[17:12], raw[17:12]}; // expand 6->8
+        t.g = {raw[11:6],  raw[11:6]};
+        t.b = {raw[5:0],   raw[5:0]};
+        return t;
+    endfunction
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            last_rgb <= '{default:0};
+            rgb_out <= 24'h0;
+            rgb_valid <= 1'b0;
+        end else if (pixel_valid) begin
+            logic [2:0] func = pixel_in[7:5];
+            logic [4:0] data = pixel_in[4:0];
+            case (func)
+                3'b000,3'b001,3'b010,3'b011: next_rgb = palette_lookup(pixel_in);
+                3'b100: next_rgb = '{ r:last_rgb.r, g:last_rgb.g, b:{data,3'b000} }; // expand 5->8
+                3'b101: next_rgb = '{ r:{data,3'b000}, g:last_rgb.g, b:last_rgb.b };
+                3'b110: next_rgb = '{ r:last_rgb.r, g:{data,3'b000}, b:last_rgb.b };
+                default: next_rgb = last_rgb;
+            endcase
+            last_rgb <= next_rgb;
+            rgb_out <= {next_rgb.r,next_rgb.g,next_rgb.b};
+            rgb_valid <= 1'b1;
+        end else begin
+            rgb_valid <= 1'b0;
+        end
+    end
+endmodule`,
+  'HAZARD_UNIT.SV': `// hazard_unit.sv
+module hazard_unit #(
+    parameter REGS = 32
+) (
+    input  logic            clk,
+    input  logic            rst_n,
+    // decode inputs
+    input  logic [4:0]      id_rs1,
+    input  logic [4:0]      id_rs2,
+    input  logic            id_rs1_valid,
+    input  logic            id_rs2_valid,
+    input  logic [4:0]      id_rd,
+    input  logic            id_rd_valid,
+    input  logic            id_memread, // load in id stage? (or from idex)
+    // ex stage stage info
+    input  logic [4:0]      ex_rd,
+    input  logic            ex_regwrite,
+    input  logic            ex_memread, // load in ex (will complete in mem stage)
+    // mem stage info
+    input  logic [4:0]      mem_rd,
+    input  logic            mem_regwrite,
+    // wb stage info (for scoreboard)
+    input  logic [4:0]      wb_rd,
+    input  logic            wb_regwrite,
+    // outputs
+    output logic [1:0]      forwardA, // 00 = from rf, 01 = from EX, 10 = from MEM, 11 = from WB
+    output logic [1:0]      forwardB,
+    output logic            stall // stall pipeline (insert bubble)
+);
+
+    // scoreboard: tracks which registers are pending with which stage ('0 = free, '1 = EX, '2=MEM, '3=WB)
+    logic [1:0] score [0:REGS-1];
+
+    integer i;
+    // scoreboard update: shift pipeline progress
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            for (i=0; i<REGS; i++) score[i] <= 2'b00;
+        end else begin
+            // advance stages: EX->MEM, MEM->WB, WB->free
+            for (i=0; i<REGS; i++) begin
+                if (score[i] == 2'b01) score[i] <= 2'b10;
+                else if (score[i] == 2'b10) score[i] <= 2'b11;
+                else if (score[i] == 2'b11) score[i] <= 2'b00;
+            end
+            // mark newly issued destination in ID => EX stage (if valid)
+            if (id_rd_valid && id_rd != 5'd0) begin
+                score[id_rd] <= 2'b01; // reserved in EX stage
+            end
+            // When WB writes back, score will be advanced in next cycle above.
+        end
+    end
+
+    // Forwarding logic: prefer closest stage result (EX->MEM->WB)
+    always_comb begin
+        forwardA = 2'b00;
+        forwardB = 2'b00;
+        // Check EX stage
+        if (ex_regwrite && (ex_rd != 0) && (ex_rd == id_rs1) && id_rs1_valid) forwardA = 2'b01;
+        else if (mem_regwrite && (mem_rd != 0) && (mem_rd == id_rs1) && id_rs1_valid) forwardA = 2'b10;
+        else if (wb_regwrite && (wb_rd != 0) && (wb_rd == id_rs1) && id_rs1_valid) forwardA = 2'b11;
+
+        if (ex_regwrite && (ex_rd != 0) && (ex_rd == id_rs2) && id_rs2_valid) forwardB = 2'b01;
+        else if (mem_regwrite && (mem_rd != 0) && (mem_rd == id_rs2) && id_rs2_valid) forwardB = 2'b10;
+        else if (wb_regwrite && (wb_rd != 0) && (wb_rd == id_rs2) && id_rs2_valid) forwardB = 2'b11;
+    end
+
+    // Stall logic: load-use hazard where EX is a load (ex_memread) and ID needs that register
+    assign stall = (ex_memread && ex_rd != 5'd0 && ( (id_rs1_valid && id_rs1 == ex_rd) || (id_rs2_valid && id_rs2 == ex_rd) ));
+
+    /* --- FORMAL PROPERTY SUITE (SVA) ---
+    // These assertions can be used with a formal verification tool to prove pipeline correctness.
+    
+    // RAW hazard resolution: If ID.rs1 matches EX.rd and EX is writing, forwardA must select the EX stage.
+    property forward_ex_rs1;
+        @(posedge clk) disable iff(!rst_n)
+        (id_rs1_valid && ex_regwrite && (id_rs1==ex_rd) && (ex_rd!=0)) |-> (forwardA==2'b01);
+    endproperty
+    assert property (forward_ex_rs1);
+
+    // RAW hazard resolution for rs2
+    property forward_ex_rs2;
+        @(posedge clk) disable iff(!rst_n)
+        (id_rs2_valid && ex_regwrite && (id_rs2==ex_rd) && (ex_rd!=0)) |-> (forwardB==2'b01);
+    endproperty
+    assert property (forward_ex_rs2);
+
+    // Load-use hazard: If EX is a load and ID depends on its result, the pipeline must stall.
+    property load_use_stall_rs1;
+        @(posedge clk) disable iff(!rst_n)
+        (id_rs1_valid && (id_rs1==ex_rd) && ex_memread) |-> stall;
+    endproperty
+    assert property (load_use_stall_rs1);
+
+    // Load-use hazard for rs2
+    property load_use_stall_rs2;
+        @(posedge clk) disable iff(!rst_n)
+        (id_rs2_valid && (id_rs2==ex_rd) && ex_memread) |-> stall;
+    endproperty
+    assert property (load_use_stall_rs2);
+    
+    // Forwarding priority: The result from the EX stage must be prioritized over MEM or WB if available.
+    property forwarding_priority_rs1;
+        @(posedge clk) disable iff(!rst_n)
+        (id_rs1_valid && id_rs1==ex_rd && ex_regwrite) |-> (forwardA==2'b01);
+    endproperty
+    assert property (forwarding_priority_rs1);
+    */
+
+endmodule`,
+  'ADVANCED_RAINBOW_DEMO.BAS': `10 REM --- ADVANCED AMOS RAINBOW DEMO ---
+20 PRINT "THIS DEMO USES THE FULL RAINBOW SUITE"
+30 PRINT "TO CREATE A DYNAMIC, CYCLING RAINBOW."
+40 PRINT
+50 REM DEFINE RAINBOW 1 FOR COLOR INDEX 1
+60 REM WITH A LARGE COLOR TABLE (4097 ENTRIES)
+70 REM AND BLANK RGB CYCLES
+80 SET RAINBOW 1, 1, 4097, "", "", ""
+90
+100 REM USE THE RAIN() FUNCTION TO FILL THE
+110 REM COLOR TABLE MANUALLY
+120 PRINT "GENERATING COLOR TABLE..."
+130 FOR L = 0 TO 4095
+140   RAIN(1, L) = L
+150 NEXT L
+160
+170 PRINT "DISPLAYING AND CYCLING RAINBOW..."
+180 DO
+190   FOR C = 0 TO 4095 - 255 STEP 4
+200     REM DISPLAY A 255-LINE SLICE OF THE TABLE
+210     REM STARTING AT OFFSET C
+220     RAINBOW 1, C, 40, 255
+230     WAIT 16 : REM WAIT FOR VBLANK
+240   NEXT C
+250 LOOP`

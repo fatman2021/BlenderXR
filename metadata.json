@@ -1,0 +1,8 @@
+{
+  "name": "Blender XR Studio",
+  "description": "Full-featured Blender 3D suite in WebXR with 3D modeling, sculpting, robotic inverse kinematics rigging, timeline animation, and a node-based shader editor.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
