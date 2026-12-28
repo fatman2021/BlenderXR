@@ -176,8 +176,8 @@ export const WONDERLAND_CHARACTERS: WonderlandCharacterSpec[] = [
     personalitySummary:
       'Polite, fiercely curious, practical Victorian girl who tries to recall schoolroom geography and verses amidst absurdity, sighing "Curiouser and curiouser!" as her height shifts.',
     roomCoords: [0, 0],
-    localPos: [10.4, 4.2],
-    facingRad: 0.25,
+    localPos: [13.4, 4.2],
+    facingRad: -0.2,
     behavior: 'curious_tilt',
     primaryColorHex: 0x38bdf8,
     secondaryColorHex: 0xf8fafc,

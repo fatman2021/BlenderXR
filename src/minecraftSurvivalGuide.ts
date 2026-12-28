@@ -43,6 +43,9 @@ export interface WorldEntity {
   vx?: number;
   vz?: number;
   yaw?: number;
+  biologicalSex?: 'female' | 'male';
+  lastSpokenLine?: string;
+  lastSpokenTimer?: number;
   animPhase?: number;
   aiState?: MobAIState;
   behavior?: MobBehaviorPolicy;

@@ -2,6 +2,13 @@ import { SUPPORTED_POLYGLOT_LANGUAGES } from './polyglotScriptingEngine';
 import { OPTICAL_RENDER_PROFILES } from './raytracerEngine';
 import { WONDERLAND_CHARACTERS } from './wonderlandCharacters';
 import { WONDERLAND_LESSONS } from './wonderlandLessons';
+import { DEMO_MACRO_SCORES, WERKKZEUG_PRESETS } from './proceduralOperatorEngine';
+import { ZELDA_LOOT_METHODS } from './zeldaLootEngine';
+import { WORLD_LOOT_META } from './worldLootDrops';
+import { RETRO_THEMES } from './retroCompositor';
+import { IMAGEN_FRAMES_PER_MIN, MIN_VIDEO_FPS, MIN_VIDEO_SECONDS } from './videoPipeline';
+import { CHARACTER_BUILDS, OPEN_ZONE_APPROACHES } from './aaaSystemsEngine';
+import { AI_FORMAT_LIST } from './aiContentEngine';
 
 export type RlcDampingRegime = 'underdamped' | 'critically_damped' | 'overdamped';
 
@@ -220,6 +227,69 @@ export function buildSystemHealthSnapshot(inputs: SystemHealthInputs = {}): Syst
       domain: 'simulator',
       ready: true,
       summary: `Active module: ${inputs.redstoneModule || 'minecraft_lab'} · Minecraft 1.21, Roblox, Relic Roads, Merchant's Journey`,
+    },
+    {
+      id: 'werkkzeug_procedural',
+      label: 'Werkkzeug Procedural Engine',
+      domain: 'graphics',
+      ready: true,
+      summary: `${WERKKZEUG_PRESETS.length} WKZ3 texture recipes (incl. Sobel normals & glyph grate) · ${DEMO_MACRO_SCORES.length} macro synth scores · reactive kinematics & portal culling`,
+    },
+    {
+      id: 'zelda_loot_engine',
+      label: 'Hyrule Loot & Mechanics',
+      domain: 'game',
+      ready: true,
+      summary: `${ZELDA_LOOT_METHODS.length} acquisition methods (OoT → TotK): chests, destructibles, trading, cooking, Fuse, shrines & Amiibo`,
+    },
+    {
+      id: 'world_loot_economy',
+      label: 'World Loot Economy (Multi-Game)',
+      domain: 'game',
+      ready: true,
+      summary: `${Object.keys(WORLD_LOOT_META).length} organic Overworld & Underworld loot kinds spanning Zelda, FFX, Wartune, LoA, Minecraft, Roblox, Werkkzeug & Modern AAA`,
+    },
+    {
+      id: 'aaa_systems_engine',
+      label: 'Modern AAA Systemic Gameplay',
+      domain: 'game',
+      ready: true,
+      summary: `${Object.keys(OPEN_ZONE_APPROACHES).length} open-zone approaches · ${Object.keys(CHARACTER_BUILDS).length} live builds · reactive weather/alerts, non-QTE bosses, spatial audio & adaptive UX`,
+    },
+    {
+      id: 'ai_content_studio',
+      label: 'Inline AI Tools (All 7 Studio Workspaces)',
+      domain: 'languages',
+      ready: true,
+      summary: `${AI_FORMAT_LIST.length} formats · Create / Edit / Merge / Download / Execute inline in Scripting, Mainframe & CRT, ComfyUI Graph, Raytracer & Scripts, Worcester Exascale, Redstone Lab & Physics Playground`,
+    },
+    {
+      id: 'video_pipeline_apollo',
+      label: 'Apollo-1985 Video Pipeline',
+      domain: 'graphics',
+      ready: true,
+      summary: `WebGL → Three.js → Canvas 2D software rasterizer · ${MIN_VIDEO_SECONDS}s+ @ ${MIN_VIDEO_FPS}fps+ · Imagen ${IMAGEN_FRAMES_PER_MIN}/min fallback & WAV base64 encoder`,
+    },
+    {
+      id: 'retro_compositor',
+      label: 'Retro OS Themes & 3D Compositor',
+      domain: 'graphics',
+      ready: true,
+      summary: `${Object.keys(RETRO_THEMES).length} classic OS themes (incl. DR16 ZIP parser), procedural wallpapers & HDRI material bundles`,
+    },
+    {
+      id: 'worcester_exascale',
+      label: 'Worcester Exascale (2027–2057)',
+      domain: 'simulator',
+      ready: true,
+      summary: '5 scenarios (A–E), 4 isolated cooling loops, quantum processors-only stack, crowdfunding, advisory & risk registers',
+    },
+    {
+      id: 'comfy_graph_bridge',
+      label: 'ComfyUI Node Graph → BASIC',
+      domain: 'languages',
+      ready: true,
+      summary: 'Visual node-graph compiler emitting executable Commodore/FreeBASIC demo code into the studio VM',
     },
   ];
 

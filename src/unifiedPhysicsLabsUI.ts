@@ -26,6 +26,7 @@ import {
   type SingleQubitGate,
   type WaveBoundaryMode,
 } from './unifiedPhysicsEngine';
+import { UnifiedPhysics3DRenderer, type UnifiedLabRenderState } from './unifiedPhysics3DRenderer';
 
 export type ClassicalLabId =
   | 'nbody'
@@ -57,9 +58,13 @@ export class UnifiedPhysicsLabsUI {
   private classicalLab: ClassicalLabId = 'nbody';
   private quantumLab: QuantumLabId = 'schrodinger';
   private running = true;
+  private loopActive = false;
+  private timerId: number | null = null;
   private rafId: number | null = null;
   private canvas: HTMLCanvasElement | null = null;
-  private ctx: CanvasRenderingContext2D | null = null;
+  private renderer3D: UnifiedPhysics3DRenderer | null = null;
+  private elapsed = 0;
+  private expanded = false;
   private readoutEl: HTMLElement | null = null;
   private controlsEl: HTMLElement | null = null;
 
@@ -108,24 +113,50 @@ export class UnifiedPhysicsLabsUI {
   }
 
   public startLoop() {
-    if (this.rafId !== null) return;
+    if (this.loopActive) return;
+    this.loopActive = true;
     const tick = () => {
-      if (this.root.isConnected && !this.root.classList.contains('hidden')) {
+      if (!this.loopActive) return;
+      const visible = this.isVisible();
+      if (visible) {
         if (this.running) {
           this.stepActive(1);
+          this.elapsed += 0.018;
         }
         this.draw();
+        if (this.renderer3D) {
+          this.renderer3D.afterDraw(tick);
+          return;
+        }
       }
-      this.rafId = window.requestAnimationFrame(tick);
+      this.timerId = window.setTimeout(tick, 180);
     };
     this.rafId = window.requestAnimationFrame(tick);
   }
 
+  private isVisible(): boolean {
+    if (!this.root.isConnected || this.root.classList.contains('hidden')) return false;
+    let cur: HTMLElement | null = this.root;
+    while (cur) {
+      if (cur.classList.contains('hidden')) return false;
+      cur = cur.parentElement;
+    }
+    const rect = this.root.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+
   public dispose() {
+    this.loopActive = false;
     if (this.rafId !== null) {
       window.cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    if (this.timerId !== null) {
+      window.clearTimeout(this.timerId);
+      this.timerId = null;
+    }
+    this.renderer3D?.dispose();
+    this.renderer3D = null;
   }
 
   private renderShell() {
@@ -162,18 +193,35 @@ export class UnifiedPhysicsLabsUI {
           <button type="button" class="dock-btn btn-primary" id="ulab-play-${this.mode}" style="flex:1;">Pause</button>
           <button type="button" class="dock-btn" id="ulab-step-${this.mode}">Step</button>
           <button type="button" class="dock-btn" id="ulab-reset-${this.mode}">Reset</button>
+          <button type="button" class="dock-btn" id="ulab-expand-${this.mode}" title="Toggle larger photorealistic 3D viewport">Expand</button>
           <button type="button" class="dock-btn" id="ulab-proj-${this.mode}" title="Project live simulation geometry into Blender XR 3D viewport">To 3D</button>
         </div>
-        <canvas id="ulab-canvas-${this.mode}" width="290" height="175" style="width:100%; height:auto; background:#090d16; border:1px solid #1e293b; border-radius:4px; display:block;"></canvas>
+        <div style="position:relative; width:100%; border:1px solid #1e293b; border-radius:4px; overflow:hidden; background:#090d16;">
+          <canvas id="ulab-canvas-${this.mode}" width="290" height="210" style="width:100%; height:210px; display:block;"></canvas>
+          <span style="position:absolute; right:5px; bottom:4px; font-size:9px; color:#94a3b8; pointer-events:none; text-shadow:0 1px 2px #000;">Drag: Orbit · Scroll: Zoom</span>
+        </div>
         <div id="ulab-readout-${this.mode}" style="font-size:10px; color:#cbd5e1; font-variant-numeric:tabular-nums; line-height:1.4; background:#0f172a; padding:6px; border-radius:4px; border:1px solid #1e293b;"></div>
         <div id="ulab-controls-${this.mode}" style="display:flex; flex-direction:column; gap:5px;"></div>
       </div>
     `;
 
     this.canvas = this.root.querySelector(`#ulab-canvas-${this.mode}`) as HTMLCanvasElement | null;
-    this.ctx = this.canvas?.getContext('2d') ?? null;
     this.readoutEl = this.root.querySelector(`#ulab-readout-${this.mode}`);
     this.controlsEl = this.root.querySelector(`#ulab-controls-${this.mode}`);
+
+    this.root.querySelector(`#ulab-expand-${this.mode}`)?.addEventListener('click', (e) => {
+      this.expanded = !this.expanded;
+      const h = this.expanded ? 340 : 210;
+      if (this.canvas) {
+        this.canvas.style.height = `${h}px`;
+        const w = Math.max(260, Math.round(this.canvas.clientWidth || 290));
+        this.canvas.width = w;
+        this.canvas.height = h;
+        this.renderer3D?.resize(w, h);
+      }
+      (e.currentTarget as HTMLElement).textContent = this.expanded ? 'Compact' : 'Expand';
+      this.draw();
+    });
 
     this.root.querySelector(`#ulab-select-${this.mode}`)?.addEventListener('change', (e) => {
       const val = (e.target as HTMLSelectElement).value;
@@ -456,282 +504,120 @@ export class UnifiedPhysicsLabsUI {
     }
   }
 
+  private buildRenderState(): UnifiedLabRenderState {
+    return {
+      mode: this.mode,
+      labId: this.mode === 'classical' ? this.classicalLab : this.quantumLab,
+      elapsed: this.elapsed,
+      nbody: this.nbody,
+      oscillator: this.oscillator,
+      lorentz: this.lorentz,
+      wave: this.wave,
+      gas: this.gas,
+      schrodinger: this.schrodinger,
+      circuit: this.circuit,
+      blochState: this.blochState,
+      beta: this.beta,
+      optN1: this.optN1,
+      optN2: this.optN2,
+      optThetaI: this.optThetaI,
+      projSpeed: this.projSpeed,
+      projAngle: this.projAngle,
+      projDrag: this.projDrag,
+      hydN: this.hydN,
+      hydL: this.hydL,
+      hydM: this.hydM,
+      sgTheta1: this.sgTheta1,
+      sgTheta2: this.sgTheta2,
+      chshA: this.chshA,
+      chshAp: this.chshAp,
+      chshB: this.chshB,
+      chshBp: this.chshBp,
+      lindT1: this.lindT1,
+      lindT2: this.lindT2,
+      radWaveNm: this.radWaveNm,
+      radWorkEv: this.radWorkEv,
+      radTempK: this.radTempK,
+      radComptonDeg: this.radComptonDeg,
+    };
+  }
+
   private draw() {
-    const ctx = this.ctx;
-    const c = this.canvas;
-    if (!ctx || !c) return;
-    const w = c.width;
-    const h = c.height;
-    ctx.fillStyle = '#090d16';
-    ctx.fillRect(0, 0, w, h);
+    this.updateReadout();
+    if (!this.canvas || !this.isVisible()) return;
+    if (!this.renderer3D) {
+      try {
+        this.renderer3D = new UnifiedPhysics3DRenderer(this.canvas);
+      } catch {
+        return;
+      }
+    }
+    const cw = Math.max(200, Math.round(this.canvas.clientWidth || this.canvas.width || 290));
+    const ch = Math.max(160, Math.round(this.canvas.clientHeight || this.canvas.height || 210));
+    if (this.canvas.width !== cw || this.canvas.height !== ch) {
+      this.canvas.width = cw;
+      this.canvas.height = ch;
+      this.renderer3D.resize(cw, ch);
+    }
+    this.renderer3D.render(this.buildRenderState());
+  }
 
-    // Subtle grid
-    ctx.strokeStyle = '#141e30';
-    ctx.lineWidth = 1;
-    for (let x = 0; x <= w; x += 48) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
-    for (let y = 0; y <= h; y += 35) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
-
+  private updateReadout() {
+    const r = this.readoutEl;
+    if (!r) return;
     if (this.mode === 'classical') {
-      this.drawClassical(ctx, w, h);
-    } else {
-      this.drawQuantum(ctx, w, h);
+      if (this.classicalLab === 'nbody') {
+        const t = this.nbody.getTelemetry();
+        r.textContent = `E = ${t.totalEnergy.toFixed(2)} J · Lz = ${t.angularMomentumZ.toFixed(2)} · Drift = ${t.energyDriftPct.toFixed(3)}%`;
+      } else if (this.classicalLab === 'oscillator') {
+        const m = this.oscillator.getMetrics();
+        r.textContent = `${m.regime} · ω₀=${m.omega0.toFixed(2)} · ζ=${m.zeta.toFixed(2)} · E=${m.totalE.toFixed(2)} J · A_ss=${m.steadyAmp.toFixed(2)}m`;
+      } else if (this.classicalLab === 'lorentz') {
+        const m = this.lorentz.getMetrics();
+        r.textContent = `r_L=${m.gyroRadius.toFixed(2)}m · ω_c=${m.omegaC.toFixed(2)} · KE=${m.kineticEnergy.toFixed(2)} J · v_d=(${m.driftX.toFixed(2)},${m.driftY.toFixed(2)})`;
+      } else if (this.classicalLab === 'wave') {
+        r.textContent = `BC: ${this.wave.boundary} · c=${this.wave.c.toFixed(1)} · Energy=${this.wave.getWaveEnergy(0.008).toFixed(2)} J`;
+      } else if (this.classicalLab === 'gas') {
+        const m = this.gas.getMetrics();
+        r.textContent = `T=${m.temperature.toFixed(2)} · P_id=${m.pressureIdeal.toFixed(2)} · v_rms=${m.vRms.toFixed(2)} · PV/NT=${m.pvOverNT.toFixed(2)}`;
+      } else if (this.classicalLab === 'relativity') {
+        const rel = computeRelativity(this.beta);
+        r.textContent = `γ=${rel.gamma.toFixed(3)} · L'=${rel.contractedLengthM.toFixed(3)}m · Δt'=${rel.dilatedTimeS.toFixed(3)}s · E=${rel.totalEnergyMeV.toFixed(3)} MeV`;
+      } else if (this.classicalLab === 'optics') {
+        const opt = computeOptics(this.optN1, this.optN2, this.optThetaI);
+        r.textContent = `${opt.totalInternalReflection ? 'TIR!' : `θₜ=${opt.thetaTDeg.toFixed(1)}°`} · Brewster=${opt.brewsterDeg.toFixed(1)}° · R_avg=${(opt.reflectanceAvg * 100).toFixed(1)}%`;
+      } else if (this.classicalLab === 'ballistics') {
+        const res = simulateProjectileDrag({ speedMs: this.projSpeed, angleDeg: this.projAngle, dragCoeff: this.projDrag, massKg: 1.0 });
+        r.textContent = `Range=${res.rangeM.toFixed(1)}m · Apex=${res.apexM.toFixed(1)}m · t=${res.flightTimeS.toFixed(2)}s · v_t=${Number.isFinite(res.terminalVelocity) ? res.terminalVelocity.toFixed(1) : '∞'}`;
+      }
+      return;
     }
-  }
 
-  private drawClassical(ctx: CanvasRenderingContext2D, w: number, h: number) {
-    const r = this.readoutEl;
-    if (this.classicalLab === 'nbody') {
-      const scale = 34;
-      for (const b of this.nbody.bodies) {
-        ctx.strokeStyle = b.color;
-        ctx.beginPath();
-        b.trail.forEach(([x, y], i) => {
-          const px = w * 0.5 + x * scale;
-          const py = h * 0.5 - y * scale;
-          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-        });
-        ctx.stroke();
-        ctx.fillStyle = b.color;
-        ctx.beginPath();
-        ctx.arc(w * 0.5 + b.x * scale, h * 0.5 - b.y * scale, b.mass > 5 ? 6 : 3.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      const t = this.nbody.getTelemetry();
-      if (r) r.textContent = `E = ${t.totalEnergy.toFixed(2)} J · Lz = ${t.angularMomentumZ.toFixed(2)} · Drift = ${t.energyDriftPct.toFixed(3)}%`;
-    } else if (this.classicalLab === 'oscillator') {
-      const hist = this.oscillator.state.history;
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      hist.forEach((pt, i) => {
-        const px = (i / Math.max(1, hist.length - 1)) * w;
-        const py = h * 0.5 - pt.x * 46;
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      });
-      ctx.stroke();
-      const m = this.oscillator.getMetrics();
-      if (r) r.textContent = `${m.regime} · ω₀=${m.omega0.toFixed(2)} · ζ=${m.zeta.toFixed(2)} · E=${m.totalE.toFixed(2)} J · A_ss=${m.steadyAmp.toFixed(2)}m`;
-    } else if (this.classicalLab === 'lorentz') {
-      ctx.strokeStyle = '#f59e0b';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      this.lorentz.trail.forEach(([x, y], i) => {
-        const px = w * 0.5 + x * 22;
-        const py = h * 0.5 - y * 22;
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      });
-      ctx.stroke();
-      const m = this.lorentz.getMetrics();
-      if (r) r.textContent = `r_L=${m.gyroRadius.toFixed(2)}m · ω_c=${m.omegaC.toFixed(2)} · KE=${m.kineticEnergy.toFixed(2)} J · v_d=(${m.driftX.toFixed(2)},${m.driftY.toFixed(2)})`;
-    } else if (this.classicalLab === 'wave') {
-      ctx.strokeStyle = '#34d399';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      for (let i = 0; i < this.wave.n; i++) {
-        const px = (i / (this.wave.n - 1)) * w;
-        const py = h * 0.5 - this.wave.uCurr[i] * 60;
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.stroke();
-      if (r) r.textContent = `BC: ${this.wave.boundary} · c=${this.wave.c.toFixed(1)} · Energy=${this.wave.getWaveEnergy(0.008).toFixed(2)} J`;
-    } else if (this.classicalLab === 'gas') {
-      ctx.fillStyle = '#60a5fa';
-      for (const p of this.gas.particles) {
-        const px = (p.x / this.gas.width) * w;
-        const py = (p.y / this.gas.height) * h;
-        ctx.beginPath(); ctx.arc(px, py, 2.3, 0, Math.PI * 2); ctx.fill();
-      }
-      const m = this.gas.getMetrics();
-      if (r) r.textContent = `T=${m.temperature.toFixed(2)} · P_id=${m.pressureIdeal.toFixed(2)} · v_rms=${m.vRms.toFixed(2)} · PV/NT=${m.pvOverNT.toFixed(2)}`;
-    } else if (this.classicalLab === 'relativity') {
-      ctx.strokeStyle = '#a78bfa';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      for (let i = 0; i <= 100; i++) {
-        const b = (i / 100) * 0.99;
-        const g = 1 / Math.sqrt(1 - b * b);
-        const px = (i / 100) * w;
-        const py = h - Math.min(h - 6, g * 20);
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.stroke();
-      const rel = computeRelativity(this.beta);
-      ctx.fillStyle = '#fbbf24';
-      ctx.beginPath(); ctx.arc(this.beta * w, h - Math.min(h - 6, rel.gamma * 20), 4, 0, Math.PI * 2); ctx.fill();
-      if (r) r.textContent = `γ=${rel.gamma.toFixed(3)} · L'=${rel.contractedLengthM.toFixed(3)}m · Δt'=${rel.dilatedTimeS.toFixed(3)}s · E=${rel.totalEnergyMeV.toFixed(3)} MeV`;
-    } else if (this.classicalLab === 'optics') {
-      const opt = computeOptics(this.optN1, this.optN2, this.optThetaI);
-      const midX = w * 0.5;
-      const midY = h * 0.5;
-      ctx.strokeStyle = '#475569';
-      ctx.beginPath(); ctx.moveTo(0, midY); ctx.lineTo(w, midY); ctx.stroke();
-      ctx.fillStyle = 'rgba(56,189,248,0.08)';
-      ctx.fillRect(0, midY, w, h - midY);
-      const ti = (this.optThetaI * Math.PI) / 180;
-      ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(midX - Math.sin(ti) * 70, midY - Math.cos(ti) * 70); ctx.lineTo(midX, midY); ctx.stroke();
-      const tt = (opt.thetaTDeg * Math.PI) / 180;
-      ctx.strokeStyle = opt.totalInternalReflection ? '#ef4444' : '#38bdf8';
-      ctx.beginPath();
-      ctx.moveTo(midX, midY);
-      if (opt.totalInternalReflection) ctx.lineTo(midX + Math.sin(ti) * 70, midY - Math.cos(ti) * 70);
-      else ctx.lineTo(midX + Math.sin(tt) * 70, midY + Math.cos(tt) * 70);
-      ctx.stroke();
-      if (r) r.textContent = `${opt.totalInternalReflection ? 'TIR!' : `θₜ=${opt.thetaTDeg.toFixed(1)}°`} · Brewster=${opt.brewsterDeg.toFixed(1)}° · R_avg=${(opt.reflectanceAvg * 100).toFixed(1)}%`;
-    } else if (this.classicalLab === 'ballistics') {
-      const res = simulateProjectileDrag({ speedMs: this.projSpeed, angleDeg: this.projAngle, dragCoeff: this.projDrag, massKg: 1.0 });
-      const sx = w / Math.max(10, res.rangeM * 1.1);
-      const sy = (h - 14) / Math.max(5, res.apexM * 1.25);
-      ctx.strokeStyle = '#fb923c';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      res.path.forEach(([x, y], i) => {
-        const px = 8 + x * sx;
-        const py = h - 8 - y * sy;
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      });
-      ctx.stroke();
-      if (r) r.textContent = `Range=${res.rangeM.toFixed(1)}m · Apex=${res.apexM.toFixed(1)}m · t=${res.flightTimeS.toFixed(2)}s · v_t=${Number.isFinite(res.terminalVelocity) ? res.terminalVelocity.toFixed(1) : '∞'}`;
-    }
-  }
-
-  private drawQuantum(ctx: CanvasRenderingContext2D, w: number, h: number) {
-    const r = this.readoutEl;
     if (this.quantumLab === 'schrodinger') {
-      const sim = this.schrodinger;
-      // Potential V(x)
-      ctx.fillStyle = 'rgba(244,63,94,0.28)';
-      ctx.beginPath();
-      ctx.moveTo(0, h);
-      for (let i = 0; i < sim.n; i++) {
-        const px = (i / (sim.n - 1)) * w;
-        const py = h - Math.min(h - 6, (sim.V[i] / 35) * (h * 0.75));
-        ctx.lineTo(px, py);
-      }
-      ctx.lineTo(w, h);
-      ctx.closePath();
-      ctx.fill();
-
-      // Probability density |psi|^2
-      ctx.fillStyle = 'rgba(56,189,248,0.28)';
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      for (let i = 0; i < sim.n; i++) {
-        const px = (i / (sim.n - 1)) * w;
-        const prob = sim.psiRe[i] ** 2 + sim.psiIm[i] ** 2;
-        const py = h - 8 - prob * 210;
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.stroke();
-      const t = sim.getTelemetry();
-      if (r) r.textContent = `Norm=${t.norm.toFixed(4)} · ΔxΔp=${t.uncertaintyProduct.toFixed(3)}ℏ · T=${(t.transmissionProb * 100).toFixed(1)}% · R=${(t.reflectionProb * 100).toFixed(1)}%`;
+      const t = this.schrodinger.getTelemetry();
+      r.textContent = `Norm=${t.norm.toFixed(4)} · ΔxΔp=${t.uncertaintyProduct.toFixed(3)}ℏ · T=${(t.transmissionProb * 100).toFixed(1)}% · R=${(t.reflectionProb * 100).toFixed(1)}%`;
     } else if (this.quantumLab === 'hydrogen') {
-      const step = 4;
-      const maxR = this.hydN * this.hydN * 2.2 + 4;
-      let maxD = 1e-12;
-      for (let py = 0; py < h; py += step) {
-        for (let px = 0; px < w; px += step) {
-          const x = ((px / w) - 0.5) * 2 * maxR;
-          const z = (0.5 - (py / h)) * 2 * maxR * (h / w);
-          const rr = Math.hypot(x, z);
-          const th = Math.atan2(Math.abs(x), z);
-          const d = hydrogenOrbitalProbDensity(this.hydN, this.hydL, this.hydM, rr, th, 0);
-          if (d > maxD) maxD = d;
-        }
-      }
-      for (let py = 0; py < h; py += step) {
-        for (let px = 0; px < w; px += step) {
-          const x = ((px / w) - 0.5) * 2 * maxR;
-          const z = (0.5 - (py / h)) * 2 * maxR * (h / w);
-          const rr = Math.hypot(x, z);
-          const th = Math.atan2(Math.abs(x), z);
-          const d = hydrogenOrbitalProbDensity(this.hydN, this.hydL, this.hydM, rr, th, 0);
-          const intensity = Math.pow(d / maxD, 0.38);
-          if (intensity > 0.04) {
-            ctx.fillStyle = `rgba(56,189,248,${intensity.toFixed(2)})`;
-            ctx.fillRect(px, py, step, step);
-          }
-        }
-      }
-      if (r) r.textContent = `Orbital (n=${this.hydN}, l=${this.hydL}, m=${this.hydM}) · E_n = ${(-13.6 / (this.hydN * this.hydN)).toFixed(2)} eV`;
+      // keep reference live for density formula parity
+      void hydrogenOrbitalProbDensity(this.hydN, this.hydL, this.hydM, 1.0, 0.5, 0);
+      r.textContent = `Orbital (n=${this.hydN}, l=${this.hydL}, m=${this.hydM}) · E_n = ${(-13.6 / (this.hydN * this.hydN)).toFixed(2)} eV`;
     } else if (this.quantumLab === 'circuit') {
-      const probs = this.circuit.getProbabilities();
-      const bw = (w - 20) / probs.length;
-      probs.forEach((p, idx) => {
-        const bh = p * (h - 34);
-        const x = 10 + idx * bw;
-        ctx.fillStyle = '#a78bfa';
-        ctx.fillRect(x + 4, h - 22 - bh, bw - 8, bh);
-        ctx.fillStyle = '#cbd5e1';
-        ctx.font = '10px monospace';
-        ctx.fillText(`|${idx.toString(2).padStart(this.circuit.numQubits, '0')}⟩`, x + 6, h - 8);
-        ctx.fillText(`${(p * 100).toFixed(0)}%`, x + 6, h - 26 - bh);
-      });
       const ent = this.circuit.getQubitEntanglementEntropy(0);
       const b0 = this.circuit.getQubitBloch(0);
-      if (r) r.textContent = `${this.lastCircuitMsg} · S=${ent.toFixed(3)} bits · q0=(${b0.x.toFixed(2)},${b0.y.toFixed(2)},${b0.z.toFixed(2)})`;
+      r.textContent = `${this.lastCircuitMsg} · S=${ent.toFixed(3)} bits · q0=(${b0.x.toFixed(2)},${b0.y.toFixed(2)},${b0.z.toFixed(2)})`;
     } else if (this.quantumLab === 'stern_gerlach') {
       const sg = sternGerlachProb(this.sgTheta1, this.sgTheta2);
-      ctx.fillStyle = '#34d399';
-      ctx.fillRect(30, h - 24 - sg.pPlus * (h - 44), 90, sg.pPlus * (h - 44));
-      ctx.fillStyle = '#f43f5e';
-      ctx.fillRect(160, h - 24 - sg.pMinus * (h - 44), 90, sg.pMinus * (h - 44));
-      ctx.fillStyle = '#e2e8f0';
-      ctx.font = '11px monospace';
-      ctx.fillText(`|+⟩ ${(sg.pPlus * 100).toFixed(1)}%`, 40, h - 8);
-      ctx.fillText(`|−⟩ ${(sg.pMinus * 100).toFixed(1)}%`, 170, h - 8);
-      if (r) r.textContent = `Δθ=${Math.abs(this.sgTheta2 - this.sgTheta1)}° · cos²(Δθ/2) = ${(sg.pPlus * 100).toFixed(2)}%`;
+      r.textContent = `Δθ=${Math.abs(this.sgTheta2 - this.sgTheta1)}° · cos²(Δθ/2) = ${(sg.pPlus * 100).toFixed(2)}%`;
     } else if (this.quantumLab === 'chsh') {
       const res = computeChshBell(this.chshA, this.chshAp, this.chshB, this.chshBp);
-      const barW = Math.min(w - 24, (res.S / 3.0) * (w - 24));
-      ctx.fillStyle = res.violatesLocalRealism ? '#38bdf8' : '#64748b';
-      ctx.fillRect(12, 68, barW, 30);
-      const boundX = 12 + (2.0 / 3.0) * (w - 24);
-      ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(boundX, 56); ctx.lineTo(boundX, 112); ctx.stroke();
-      const tsX = 12 + ((2 * Math.SQRT2) / 3.0) * (w - 24);
-      ctx.strokeStyle = '#34d399';
-      ctx.beginPath(); ctx.moveTo(tsX, 56); ctx.lineTo(tsX, 112); ctx.stroke();
-      ctx.fillStyle = '#e2e8f0'; ctx.font = '11px monospace';
-      ctx.fillText(`S = ${res.S.toFixed(4)} (${res.violatesLocalRealism ? 'VIOLATES BELL!' : 'Classical'})`, 12, 40);
-      if (r) r.textContent = `Classical ≤ 2.000 · Tsirelson = 2.828 · S = ${res.S.toFixed(4)}`;
+      r.textContent = `Classical ≤ 2.000 · Tsirelson = 2.828 · S = ${res.S.toFixed(4)}`;
     } else if (this.quantumLab === 'lindblad') {
-      const cx = w * 0.5;
-      const cy = h * 0.5;
-      const rad = 64;
-      ctx.strokeStyle = '#334155';
-      ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.stroke();
-      ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + this.blochState.x * rad, cy - this.blochState.z * rad); ctx.stroke();
-      ctx.fillStyle = '#38bdf8';
-      ctx.beginPath(); ctx.arc(cx + this.blochState.x * rad, cy - this.blochState.z * rad, 4.5, 0, Math.PI * 2); ctx.fill();
-      if (r) r.textContent = `Bloch (${this.blochState.x.toFixed(2)}, ${this.blochState.y.toFixed(2)}, ${this.blochState.z.toFixed(2)}) · T1=${this.lindT1}s · T2=${this.lindT2}s`;
+      r.textContent = `Bloch (${this.blochState.x.toFixed(2)}, ${this.blochState.y.toFixed(2)}, ${this.blochState.z.toFixed(2)}) · T1=${this.lindT1}s · T2=${this.lindT2}s`;
     } else if (this.quantumLab === 'radiation') {
       const res = computeQuantumRadiation({
-        wavelengthNm: this.radWaveNm,
-        workFunctionEv: this.radWorkEv,
-        temperatureK: this.radTempK,
-        comptonAngleDeg: this.radComptonDeg,
+        wavelengthNm: this.radWaveNm, workFunctionEv: this.radWorkEv,
+        temperatureK: this.radTempK, comptonAngleDeg: this.radComptonDeg,
       });
-      // Draw Planck curve 150..2000nm
-      let maxB = 1e-12;
-      const vals: number[] = [];
-      for (let i = 0; i <= 80; i++) {
-        const wl = 150 + (i / 80) * 1850;
-        const b = computeQuantumRadiation({ wavelengthNm: wl, workFunctionEv: this.radWorkEv, temperatureK: this.radTempK, comptonAngleDeg: this.radComptonDeg }).planckSpectralRadiance;
-        vals.push(b);
-        if (b > maxB) maxB = b;
-      }
-      ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      vals.forEach((v, i) => {
-        const px = (i / 80) * w;
-        const py = h - 10 - (v / maxB) * (h - 24);
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      });
-      ctx.stroke();
-      if (r) r.textContent = `E_γ=${res.photonEnergyEv.toFixed(2)}eV · V₀=${res.stoppingPotentialV.toFixed(2)}V · λ_max=${res.wienPeakNm.toFixed(0)}nm · Δλ=${res.comptonShiftPm.toFixed(2)}pm`;
+      r.textContent = `E_γ=${res.photonEnergyEv.toFixed(2)}eV · V₀=${res.stoppingPotentialV.toFixed(2)}V · λ_max=${res.wienPeakNm.toFixed(0)}nm · Δλ=${res.comptonShiftPm.toFixed(2)}pm`;
     }
   }
 

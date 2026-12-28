@@ -23,7 +23,30 @@ import {
   type PostProcessingConfig,
   type PostProcessingPresetId,
 } from './viewportPostProcessing';
+import { createArStudioPhysicalRig, type ArStudioRigHandle } from './arStudioRig3D';
+import {
+  areSupportObjectsVisible,
+  isLiveRenderModeActive,
+  prepareCleanRenderVisibility,
+} from './renderVisibility';
 
+import {
+  buildDetailedSceneObjectsForViewport,
+  defaultSceneDescription3D,
+  detectSoftwareWebGl,
+  type SceneDescription3D,
+  type SceneObject3D,
+  type SceneObjectType,
+  type ScenePointLight3D,
+} from './procedural3dSceneBuilder';
+import {
+  GEOMETRY_PIPELINE_PROFILES,
+  evaluateSceneGeometryBudget,
+  formatCompactTriCount,
+  inferAssetBudgetTier,
+  type GeometryPipelineMode,
+  type SceneGeometryInputItem,
+} from './aaaGeometryPipeline';
 import {
   WorkspaceMode,
   InteractionMode,
@@ -71,6 +94,17 @@ import {
   ViewportSceneSnapshot,
 } from './viewportTabSync';
 import type { RedstoneLiveSyncOptions } from './redstoneLabView';
+import { buildExampleScenePlan } from './studioUnifiedParity';
+import { BlenderSimSuiteController, type BlenderSimKind } from './blenderSimulationSuite';
+import {
+  LorentzParticleSim,
+  NBodyGravitationSim,
+  QuantumCircuitSim,
+  Schrodinger1DSim,
+  computeChshBell,
+  computeRelativity,
+} from './unifiedPhysicsEngine';
+import { getPlaceableRedstoneBlocks } from './blenderRedstoneTools';
 import {
   generate16x16FacePixels,
   type BlockFaceKind,
@@ -310,6 +344,7 @@ class BlenderXRScene extends xb.Script {
   private lastPhysicsTelemetryPushMs: number = 0;
   private lastTelemetryCollisionCount: number = -1;
   private polyglotEngine: PolyglotScriptingEngine = new PolyglotScriptingEngine();
+  private activeGeometryPipeline: GeometryPipelineMode = 'virtualized_clusters';
   private shaderStartTimeMs: number = performance.now();
 
   // Scene Objects & Selection
@@ -423,6 +458,7 @@ class BlenderXRScene extends xb.Script {
   private simulatorListenersAttached: boolean = false;
   private realityMode: XRRealityMode = 'ar';
   private vrBackdropGroup: THREE.Group | null = null;
+  private arStudioRig: ArStudioRigHandle | null = null;
   private roomEnvTexture: THREE.Texture | null = null;
   private xrHardwareSupport: XRHardwareSupport = {
     webxrAvailable: typeof navigator !== 'undefined' && 'xr' in navigator,
@@ -610,6 +646,10 @@ class BlenderXRScene extends xb.Script {
     this.sculptEngine = new SculptEngine();
     this.sculptEngine.setActiveMesh(this.activeMesh);
     this.add(this.sculptEngine.brushReticle);
+
+    // 3b. Physical 3D AR Studio Spatial Stage Rig integrated directly into the 3D editor
+    this.arStudioRig = createArStudioPhysicalRig(DEFAULT_CUBE_POSITION[0], 0, DEFAULT_CUBE_POSITION[2]);
+    this.add(this.arStudioRig.group);
 
     // 4. Initialize Node-Based Shader Graph (compiled on demand when user edits shader nodes)
     this.nodeGraph = new ShaderNodeGraph();
@@ -900,6 +940,138 @@ class BlenderXRScene extends xb.Script {
           },
           onRunPythonScript: (code, lang) => this.executeScriptingText(code, lang),
           onExecuteRaytracerScript: (code, lang) => this.executeScriptingText(code, lang),
+          onSpawnAiSceneBlueprint: (primitives, title) => {
+            const api = this.createStudioScriptAPI();
+            const logs: string[] = [`Spawning AI 3D Scene "${title}" (${primitives.length} objects)...`];
+            for (const p of primitives) {
+              const matPatch: Record<string, unknown> = { color: p.color };
+              if (p.metalness !== undefined) matPatch.metalness = p.metalness;
+              if (p.roughness !== undefined) matPatch.roughness = p.roughness;
+              if (p.emissiveHex !== undefined) matPatch.emissive = p.emissiveHex;
+              if (p.emissiveIntensity !== undefined) matPatch.emissiveIntensity = p.emissiveIntensity;
+              if (p.opacity !== undefined) {
+                matPatch.opacity = p.opacity;
+                if (p.opacity < 0.999) matPatch.transparent = true;
+              }
+              if (p.transmission !== undefined && p.transmission > 0) {
+                matPatch.transmission = p.transmission;
+                matPatch.transparent = true;
+                matPatch.ior = 1.5;
+              }
+              if (p.clearcoat !== undefined && p.clearcoat > 0) {
+                matPatch.clearcoat = p.clearcoat;
+              }
+              api.objects.add(p.type, {
+                name: p.name,
+                position: p.position,
+                ...(p.rotation ? { rotation: p.rotation } : {}),
+                scale: p.scale,
+                material: matPatch,
+              });
+              logs.push(`+ ${p.type} "${p.name}" @ (${p.position.join(', ')}) color ${p.color}`);
+            }
+            this.syncActiveMeshFromSelection();
+            this.updateOutliner();
+            this.updateSelectionBox();
+            this.syncSelectedToUI();
+            this.updateSceneStats();
+            this.handleFrameAll();
+            this.lastStageProjectionSig = '';
+            this.applyStageProjection();
+            this.startupFramesRemaining = Math.max(this.startupFramesRemaining, 2);
+            this.markSceneDirty();
+            if (this.isMainRendererContextSafe() && xb.core.renderer && xb.core.scene && xb.core.camera) {
+              this.renderViewportScene(
+                xb.core.renderer as unknown as THREE.WebGLRenderer,
+                xb.core.scene,
+                xb.core.camera
+              );
+            }
+            this.ui?.workspacesMgr?.logInfoOperation(
+              `ai.spawn_blueprint(title="${title.slice(0, 64)}")`,
+              `Spawned ${primitives.length} objects into 3D viewport`
+            );
+            this.ui?.workspaceEditors?.renderInfoLog();
+            return logs;
+          },
+          onSpawnDetailedScene3D: (desc, pipelineMode, qualityStandard) => {
+            this.activeGeometryPipeline = pipelineMode;
+            const isSwGl = detectSoftwareWebGl();
+            const built = buildDetailedSceneObjectsForViewport(
+              desc,
+              desc.objects.length * 137 + desc.title.length * 31,
+              qualityStandard,
+              pipelineMode,
+              isSwGl
+            );
+            const spawnedNames: string[] = [];
+            const ts = Date.now();
+            const addSpawned = (obj: THREE.Object3D, suffix: string, isGround = false) => {
+              obj.traverse((child) => {
+                if (child instanceof THREE.Mesh) {
+                  child.userData.isSceneObject = true;
+                  if (!isSwGl) {
+                    child.castShadow = !isGround;
+                    child.receiveShadow = true;
+                  }
+                }
+              });
+              obj.userData.isSceneObject = true;
+              obj.userData.aiImported = true;
+              if (!obj.name) obj.name = `${desc.title.slice(0, 20)}_${suffix}`;
+              xb.core.scene.add(obj);
+              const item: SceneObjectItem = {
+                id: `aaa_${ts}_${suffix}_${Math.floor(Math.random() * 10000)}`,
+                name: obj.name,
+                type: 'mesh',
+                meshRef: obj,
+                visible: true,
+                selectable: true,
+                renderVisible: true,
+                selected: false,
+                active: false,
+              };
+              this.sceneObjects.push(item);
+              spawnedNames.push(obj.name);
+            };
+            if (built.ground) {
+              addSpawned(built.ground, 'Ground', true);
+            }
+            built.groups.forEach((grp, idx) => {
+              addSpawned(grp, `Obj${idx}`);
+            });
+            this.collectionsMgr.syncWithSceneObjects(this.sceneObjects);
+            this.applyEffectiveObjectStates();
+            this.syncActiveMeshFromSelection();
+            this.updateOutliner();
+            this.updateSelectionBox();
+            this.syncSelectedToUI();
+            this.updateSceneStats();
+            this.handleFrameAll();
+            this.lastStageProjectionSig = '';
+            this.applyStageProjection();
+            this.startupFramesRemaining = Math.max(this.startupFramesRemaining, 2);
+            this.markSceneDirty();
+            if (this.isMainRendererContextSafe() && xb.core.renderer && xb.core.scene && xb.core.camera) {
+              this.renderViewportScene(
+                xb.core.renderer as unknown as THREE.WebGLRenderer,
+                xb.core.scene,
+                xb.core.camera
+              );
+            }
+            this.ui?.workspacesMgr?.logInfoOperation(
+              `ai.spawn_aaa_scene(title="${desc.title.slice(0, 64)}", pipeline="${pipelineMode}")`,
+              `Spawned ${spawnedNames.length} detailed AAA objects into 3D viewport`
+            );
+            this.ui?.workspaceEditors?.renderInfoLog();
+            return spawnedNames;
+          },
+          onGeometryPipelineChange: (mode) => {
+            this.activeGeometryPipeline = mode;
+            this.updateSceneStats();
+          },
+          onExportLiveScene3D: () => this.exportLiveScene3D(),
+          onGetViewportSceneSnapshot: () => this.getViewportSceneSnapshot(),
           onApplyPresetTexture: (preset) => this.handleApplyShadingPreset(preset),
           onViewportStageResize: (rect) => this.setViewportStageRect(rect),
           onSwitchAREnvironment: (index) => void this.handleSwitchAREnvironment(index),
@@ -989,6 +1161,7 @@ class BlenderXRScene extends xb.Script {
           onRedstoneSyncTo3D: () => this.handleRedstoneSyncTo3D(),
           onRedstoneExportJson: () => this.handleRedstoneExportJson(),
           onProjectPhysicsTo3D: (title, points, colorHex) => this.handleProjectPhysicsTo3D(title, points, colorHex),
+          onBuildExampleScene: (sceneId) => this.handleBuildExampleScene(sceneId),
           onMaterialShaderChange: (patch) => this.handleMaterialShaderChange(patch),
           onOutputResolutionChange: (rx, ry) => this.handleOutputResolutionChange(rx, ry),
           onCameraFocalLengthChange: (mm) => this.handleCameraFocalLengthChange(mm),
@@ -2811,11 +2984,20 @@ class BlenderXRScene extends xb.Script {
         (helper.material as THREE.LineBasicMaterial).color.setHex(colorHex);
         this.syncHelperBounds(helper, obj);
       }
-      helper.visible = !(this.isInCameraView && obj === this.sceneCameraVisual);
+      helper.visible =
+        areSupportObjectsVisible({
+          activeWorkspace: this.ui?.activeWorkspace,
+          activeShading: this.ui?.activeShading,
+        }) && !(this.isInCameraView && obj === this.sceneCameraVisual);
     }
 
+    const editingSupportVisible = areSupportObjectsVisible({
+      activeWorkspace: this.ui?.activeWorkspace,
+      activeShading: this.ui?.activeShading,
+    });
     if (this.transformControls) {
       const showGizmo =
+        editingSupportVisible &&
         this.arControlMode === 'Blender' &&
         Boolean(this.selectedObject) &&
         (this.currentTool === 'translate' ||
@@ -2833,6 +3015,7 @@ class BlenderXRScene extends xb.Script {
       }
     }
 
+    this.viewportGizmo?.setLiveRenderMode(!editingSupportVisible);
     this.viewportGizmo?.setViewStatus(
       this.currentViewName,
       this.selectedObject?.name ?? '',
@@ -4402,8 +4585,8 @@ class BlenderXRScene extends xb.Script {
   }
 
   public handleZoomDelta(deltaY: number) {
-    const zoomSpeed = 0.006;
-    this.cameraDistance = THREE.MathUtils.clamp(this.cameraDistance + deltaY * zoomSpeed, 0.35, 16.0);
+    const zoomSpeed = Math.max(0.006, this.cameraDistance * 0.0012);
+    this.cameraDistance = THREE.MathUtils.clamp(this.cameraDistance + deltaY * zoomSpeed, 0.35, 500.0);
     this.updateCameraOrbit();
   }
 
@@ -4426,12 +4609,28 @@ class BlenderXRScene extends xb.Script {
   }
 
   private handleFrameAll() {
-    const box = new THREE.Box3();
+    const fullBox = new THREE.Box3();
+    const heroBox = new THREE.Box3();
+    const tempBox = new THREE.Box3();
+    const tempSize = new THREE.Vector3();
+
     this.sceneObjects.forEach((s) => {
-      if (s.visible && s.meshRef) {
-        box.expandByObject(s.meshRef);
+      if (!s.visible || !s.meshRef) return;
+      fullBox.expandByObject(s.meshRef);
+      const lowerName = (s.name || '').toLowerCase();
+      const isBgPlane = lowerName.endsWith('_ground') || lowerName.includes('cloud');
+      tempBox.setFromObject(s.meshRef);
+      tempBox.getSize(tempSize);
+      const isHugeFlatPlane =
+        tempSize.y < 0.35 && Math.max(tempSize.x, tempSize.z) > 16;
+      if (!isBgPlane && !isHugeFlatPlane) {
+        heroBox.expandByObject(s.meshRef);
       }
     });
+
+    const box = heroBox.isEmpty() ? fullBox : heroBox;
+    if (box.isEmpty()) return;
+
     const center = new THREE.Vector3();
     const size = new THREE.Vector3();
     box.getCenter(center);
@@ -4439,7 +4638,22 @@ class BlenderXRScene extends xb.Script {
 
     this.cameraTarget.copy(center);
     const maxDim = Math.max(size.x, size.y, size.z, 0.6);
-    this.cameraDistance = maxDim * 2.2;
+    this.cameraDistance = THREE.MathUtils.clamp(maxDim * 1.45, 2.2, 180.0);
+
+    // Dynamically expand key light shadow frustum so large exported scenes cast crisp shadows
+    if (this.keyLight?.shadow?.camera) {
+      const shExtent = THREE.MathUtils.clamp(maxDim * 1.1, 6, 95);
+      const shCam = this.keyLight.shadow.camera;
+      shCam.left = -shExtent;
+      shCam.right = shExtent;
+      shCam.top = shExtent;
+      shCam.bottom = -shExtent;
+      shCam.near = 0.5;
+      shCam.far = Math.max(40, maxDim * 4);
+      shCam.updateProjectionMatrix();
+    }
+
+    this.lastStageProjectionSig = '';
     this.updateCameraOrbit();
     this.viewportGizmo?.showFramedNotification('All Objects');
   }
@@ -5038,7 +5252,8 @@ class BlenderXRScene extends xb.Script {
         cam.updateProjectionMatrix();
       }
     } else if (this.isOrtho) {
-      const sig = `ortho|${canvasW}x${canvasH}|${offsetX},${offsetY}|${this.cameraDistance}`;
+      const dynamicFar = Math.max(1500, Math.ceil(this.cameraDistance * 12));
+      const sig = `ortho|${canvasW}x${canvasH}|${offsetX},${offsetY}|${this.cameraDistance}|${Math.round(dynamicFar / 100)}`;
       if (sig === this.lastStageProjectionSig) return;
       this.lastStageProjectionSig = sig;
       if (cam.view?.enabled) {
@@ -5053,16 +5268,17 @@ class BlenderXRScene extends xb.Script {
         size + shiftWorldY,
         -size + shiftWorldY,
         0.05,
-        50
+        dynamicFar
       );
       cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
     } else {
-      const sig = `persp|${canvasW}x${canvasH}|${offsetX},${offsetY}`;
+      const dynamicFar = Math.max(1500, Math.ceil(this.cameraDistance * 12));
+      const sig = `persp|${canvasW}x${canvasH}|${offsetX},${offsetY}|${Math.round(dynamicFar / 100)}`;
       if (sig === this.lastStageProjectionSig) return;
       this.lastStageProjectionSig = sig;
       cam.aspect = aspect;
-      cam.near = 0.05;
-      cam.far = 100;
+      cam.near = this.cameraDistance > 80 ? 0.25 : 0.05;
+      cam.far = dynamicFar;
       cam.fov = 50;
       cam.setViewOffset(canvasW, canvasH, offsetX, offsetY, canvasW, canvasH);
       cam.updateProjectionMatrix();
@@ -5144,15 +5360,76 @@ class BlenderXRScene extends xb.Script {
     this.markSceneDirty();
   }
 
+  private inCleanRenderPass: boolean = false;
+  private lastRenderSlotSceneRevision: number = -1;
+
+  private withCleanRenderScene<T>(scene: THREE.Scene, fn: () => T): T {
+    if (this.inCleanRenderPass) {
+      return fn();
+    }
+    const explicitSupport = new Set<THREE.Object3D>();
+    const maybeAdd = (obj: THREE.Object3D | null | undefined) => {
+      if (obj) explicitSupport.add(obj);
+    };
+    maybeAdd(this.floorGridGroup);
+    maybeAdd(this.gridFloor);
+    maybeAdd(this.axisLines);
+    maybeAdd(this.contactShadow);
+    maybeAdd(this.cursor3D);
+    maybeAdd(this.sceneCameraVisual);
+    maybeAdd(this.transformControls?.getHelper());
+    maybeAdd(this.arStudioRig?.group);
+    maybeAdd(this.sculptEngine?.brushReticle);
+    maybeAdd(this.spatialPalette);
+    maybeAdd(this.editOverlayGroup);
+    maybeAdd(this.loopCutPreviewGroup);
+    maybeAdd(this.normalsOverlayLines);
+    maybeAdd(this.refBgMesh);
+    maybeAdd(this.physicsEngine?.debugLines);
+    maybeAdd(this.physicsEngine?.impactVisualGroup);
+    for (const helper of this.selectionBoxHelpers.values()) {
+      explicitSupport.add(helper);
+    }
+
+    const hiddenByOutliner = new Set<THREE.Object3D>();
+    for (const item of this.sceneObjects) {
+      const effective = this.collectionsMgr.getObjectEffectiveState(item);
+      if (!effective.renderVisible && item.meshRef) {
+        hiddenByOutliner.add(item.meshRef);
+      }
+    }
+
+    const restoreSupport = prepareCleanRenderVisibility(scene, explicitSupport, hiddenByOutliner);
+    const restoreRig = this.docOckRig?.root.parent ? this.docOckRig.prepareForRender(true) : null;
+    this.inCleanRenderPass = true;
+    try {
+      return fn();
+    } finally {
+      this.inCleanRenderPass = false;
+      restoreRig?.();
+      restoreSupport();
+    }
+  }
+
   private renderViewportScene(
     renderer: THREE.WebGLRenderer,
     scene: THREE.Scene,
     camera: THREE.Camera
   ) {
     if (!this.isMainRendererContextSafe()) return;
-    this.postProcessor.render(renderer, scene, camera, {
-      filmTransparent: this.renderFilmTransparent,
+    const cleanRender = isLiveRenderModeActive({
+      activeWorkspace: this.ui?.activeWorkspace,
+      activeShading: this.ui?.activeShading,
     });
+    const doRender = () =>
+      this.postProcessor.render(renderer, scene, camera, {
+        filmTransparent: this.renderFilmTransparent,
+      });
+    if (cleanRender) {
+      this.withCleanRenderScene(scene, doRender);
+    } else {
+      doRender();
+    }
   }
 
   public installRenderThrottle() {
@@ -5295,6 +5572,22 @@ class BlenderXRScene extends xb.Script {
       }
     }
 
+    if (this.arStudioRig) {
+      const showArRig =
+        areSupportObjectsVisible({
+          activeWorkspace: this.ui?.activeWorkspace,
+          activeShading: this.ui?.activeShading,
+        }) &&
+        (this.realityMode === 'ar' || this.realityMode === 'xr' || this.arEnvironmentActive);
+      const roomInfo = this.getActiveRoomInfo();
+      this.arStudioRig.update(
+        performance.now() * 0.001,
+        this.arEnvironmentActive ? roomInfo.name : 'Studio Stage',
+        this.realityMode,
+        showArRig
+      );
+    }
+
     if (this.vrBackdropGroup?.visible && xb.core.camera) {
       const centerX =
         this.arControlMode === 'Blender' ? this.cameraTarget.x : xb.core.camera.position.x;
@@ -5426,11 +5719,13 @@ class BlenderXRScene extends xb.Script {
         this.lastSecondaryFrame = f;
         this.lastSecondarySceneRevision = this.sceneRevision;
         if (this.isMainRendererContextSafe() && xb.core.renderer && xb.core.scene && xb.core.camera) {
-          this.renderViewportScene(
-            xb.core.renderer as unknown as THREE.WebGLRenderer,
-            xb.core.scene,
-            xb.core.camera
-          );
+          this.withCleanRenderScene(xb.core.scene, () => {
+            this.renderViewportScene(
+              xb.core.renderer as unknown as THREE.WebGLRenderer,
+              xb.core.scene,
+              xb.core.camera
+            );
+          });
         }
         if (activeWs === 'animation') {
           this.ui.workspaceEditors?.drawAnimationCameraPreview(glCanvas, f);
@@ -6553,6 +6848,19 @@ class BlenderXRScene extends xb.Script {
       if (!impactGroup.parent) this.add(impactGroup);
       this.syncSceneMeshesWithPhysics(false);
     }
+    if (ws === 'rendering') {
+      const activeSlot = this.ui.workspacesMgr?.activeRenderSlot ?? 1;
+      const existing = this.ui.workspacesMgr?.renderSlots?.get(activeSlot);
+      if (!existing?.dataUrl || this.lastRenderSlotSceneRevision !== this.sceneRevision) {
+        this.handleRenderF12();
+      } else {
+        this.markSceneDirty();
+      }
+    }
+    this.viewportGizmo?.setLiveRenderMode(
+      isLiveRenderModeActive({ activeWorkspace: ws, activeShading: this.ui?.activeShading })
+    );
+    this.updateSelectionBox();
     if (
       ws === 'mainframe' ||
       ws === 'comfy' ||
@@ -6562,6 +6870,20 @@ class BlenderXRScene extends xb.Script {
     ) {
       this.lastSecondaryWorkspace = '';
       this.syncAllTabsWithScene(ws === 'raytracer');
+      this.startupFramesRemaining = Math.max(this.startupFramesRemaining, 3);
+      const glCanvas = xb.core.renderer?.domElement;
+      if (glCanvas && this.isMainRendererContextSafe() && xb.core.renderer && xb.core.scene && xb.core.camera) {
+        this.lastStageProjectionSig = '';
+        this.applyStageProjection();
+        this.withCleanRenderScene(xb.core.scene, () => {
+          this.renderViewportScene(
+            xb.core.renderer as unknown as THREE.WebGLRenderer,
+            xb.core.scene,
+            xb.core.camera
+          );
+        });
+        this.ui.updateSecondaryMiniViewport(ws, glCanvas);
+      }
     }
     this.markSceneDirty();
   }
@@ -6934,20 +7256,20 @@ class BlenderXRScene extends xb.Script {
   private handleRenderF12() {
     const glCanvas = xb.core.renderer?.domElement;
     if (!glCanvas) return;
-    const restoreRig = this.docOckRig?.root.parent ? this.docOckRig.prepareForRender(true) : null;
-    try {
-      if (this.isMainRendererContextSafe() && xb.core.renderer && xb.core.scene && xb.core.camera) {
+    const activeVl = this.collectionsMgr.getActiveViewLayer()?.name || 'ViewLayer';
+    if (this.isMainRendererContextSafe() && xb.core.renderer && xb.core.scene && xb.core.camera) {
+      this.withCleanRenderScene(xb.core.scene, () => {
         this.renderViewportScene(
           xb.core.renderer as unknown as THREE.WebGLRenderer,
           xb.core.scene,
           xb.core.camera
         );
-      }
-      const activeVl = this.collectionsMgr.getActiveViewLayer()?.name || 'ViewLayer';
+        this.ui.workspaceEditors?.captureRenderToActiveSlot(glCanvas, activeVl);
+      });
+    } else {
       this.ui.workspaceEditors?.captureRenderToActiveSlot(glCanvas, activeVl);
-    } finally {
-      restoreRig?.();
     }
+    this.lastRenderSlotSceneRevision = this.sceneRevision;
     if (this.ui.activeWorkspace !== 'rendering') {
       this.ui.setWorkspace('rendering');
     }
@@ -7016,6 +7338,147 @@ class BlenderXRScene extends xb.Script {
     this.markSceneDirty();
   }
 
+  public exportLiveScene3D(): SceneDescription3D {
+    const base = defaultSceneDescription3D('Blender XR Live Scene', 42026);
+    const r = (n: number) => Math.round(n * 100) / 100;
+    const inferType = (name: string, obj: THREE.Object3D): SceneObjectType => {
+      const lower = name.toLowerCase();
+      let geoType = '';
+      obj.traverse((c) => {
+        if (!geoType && c instanceof THREE.Mesh && c.geometry) {
+          geoType = c.geometry.type.toLowerCase();
+        }
+      });
+      if (geoType.includes('sphere') || lower.includes('sphere')) return 'sphere';
+      if (geoType.includes('cylinder') || lower.includes('cylinder')) return 'cylinder';
+      if (geoType.includes('cone') || lower.includes('cone')) return 'cone';
+      if (geoType.includes('torusknot')) return 'torus_knot';
+      if (geoType.includes('torus') || lower.includes('torus')) return 'torus';
+      if (geoType.includes('capsule')) return 'capsule';
+      if (geoType.includes('icosahedron')) return 'icosahedron';
+      if (geoType.includes('dodecahedron')) return 'dodecahedron';
+      if (geoType.includes('ring')) return 'ring';
+      if (geoType.includes('plane') || lower.includes('ground') || lower.includes('plane')) return 'plane';
+      if (lower.includes('reactor')) return 'reactor';
+      if (lower.includes('dome')) return 'dome';
+      if (lower.includes('robot') || lower.includes('arm')) return 'robot';
+      return 'box';
+    };
+
+    const exportedObjects: SceneObject3D[] = [];
+    const exportedLights: ScenePointLight3D[] = [];
+
+    for (const item of this.sceneObjects) {
+      if (!item.visible || !item.meshRef) continue;
+      const obj = item.meshRef;
+      if (obj.userData?.isHitProxy || obj.userData?.isGizmoVisual) continue;
+
+      if (item.type === 'light' || obj instanceof THREE.Light) {
+        const light = obj instanceof THREE.Light ? obj : null;
+        const pos = new THREE.Vector3();
+        obj.getWorldPosition(pos);
+        exportedLights.push({
+          colorHex: light ? `#${light.color.getHexString()}` : '#fff5e0',
+          intensity: light ? Math.max(0.2, Math.min(8, r(light.intensity))) : 2,
+          pos: [r(pos.x), r(pos.y), r(pos.z)],
+          distance: 24,
+        });
+        continue;
+      }
+
+      if (item.type === 'camera' || item.type === 'empty') continue;
+
+      const worldPos = new THREE.Vector3();
+      const worldQuat = new THREE.Quaternion();
+      const worldScale = new THREE.Vector3();
+      obj.updateMatrixWorld(true);
+      obj.matrixWorld.decompose(worldPos, worldQuat, worldScale);
+      const euler = new THREE.Euler().setFromQuaternion(worldQuat);
+
+      let colorHex = '#cbd5e1';
+      let metalness = 0.25;
+      let roughness = 0.45;
+      let emissiveHex: string | undefined;
+      let emissiveIntensity: number | undefined;
+      let opacity: number | undefined;
+      let transmission: number | undefined;
+
+      obj.traverse((child) => {
+        if (child.userData?.isHitProxy || child.userData?.isGizmoVisual) return;
+        if (!(child instanceof THREE.Mesh)) return;
+        const rawMat = Array.isArray(child.material) ? child.material[0] : child.material;
+        if (rawMat instanceof THREE.MeshStandardMaterial) {
+          colorHex = `#${rawMat.color.getHexString()}`;
+          metalness = r(rawMat.metalness);
+          roughness = r(rawMat.roughness);
+          if (rawMat.emissive && rawMat.emissiveIntensity > 0.01) {
+            emissiveHex = `#${rawMat.emissive.getHexString()}`;
+            emissiveIntensity = r(rawMat.emissiveIntensity);
+          }
+          if (rawMat.transparent && rawMat.opacity < 0.99) {
+            opacity = r(rawMat.opacity);
+          }
+          if (rawMat instanceof THREE.MeshPhysicalMaterial && rawMat.transmission > 0.01) {
+            transmission = r(rawMat.transmission);
+          }
+        }
+      });
+
+      const objType = inferType(item.name, obj);
+      exportedObjects.push({
+        name: item.name,
+        type: objType,
+        pos: [r(worldPos.x), r(worldPos.y), r(worldPos.z)],
+        rot: [r(euler.x), r(euler.y), r(euler.z)],
+        scale: [
+          Math.max(0.05, r(Math.abs(worldScale.x))),
+          Math.max(0.05, r(Math.abs(worldScale.y))),
+          Math.max(0.05, r(Math.abs(worldScale.z))),
+        ],
+        material: {
+          colorHex,
+          metalness,
+          roughness,
+          ...(emissiveHex ? { emissiveHex, emissiveIntensity } : {}),
+          ...(opacity !== undefined ? { opacity } : {}),
+          ...(transmission !== undefined ? { transmission } : {}),
+          texture: metalness > 0.6 ? 'metal' : objType === 'plane' ? 'grid' : 'concrete',
+        },
+        animation: 'none',
+        grounded: Math.abs(worldPos.y) < 0.05,
+      });
+    }
+
+    const cam = xb.core.camera as THREE.PerspectiveCamera | undefined;
+    const camPos = cam?.position ?? new THREE.Vector3(6, 4.5, 8);
+    const camTarget = this.cameraTarget ?? new THREE.Vector3(0, 1, 0);
+
+    return {
+      ...base,
+      title: `Blender XR Scene (${exportedObjects.length} objs)`,
+      summary: `Live export of ${exportedObjects.length} visible scene object(s) from the main Blender XR 3D viewport.`,
+      environment: 'studio',
+      ground: {
+        ...base.ground,
+        type: 'grid',
+        colorHex: '#262930',
+        roughness: 0.72,
+      },
+      lighting: {
+        ...base.lighting,
+        pointLights: exportedLights.length > 0 ? exportedLights : base.lighting.pointLights,
+      },
+      camera: {
+        position: [r(camPos.x), r(camPos.y), r(camPos.z)],
+        target: [r(camTarget.x), r(camTarget.y), r(camTarget.z)],
+        fov: cam && 'fov' in cam && typeof cam.fov === 'number' ? r(cam.fov) : 45,
+        motion: 'orbit',
+        orbitSpeed: 0.25,
+      },
+      objects: exportedObjects.length > 0 ? exportedObjects : base.objects,
+    };
+  }
+
   public createStudioScriptAPI(): StudioScriptAPI {
     const findEntry = (nameOrId: string): SceneObjectItem | null => {
       if (!nameOrId) return null;
@@ -7051,7 +7514,9 @@ class BlenderXRScene extends xb.Script {
         const nextMats = origMats.map((rawMat) => {
           let stdMat: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial;
           const needsPhysical =
-            patch.transmission !== undefined || patch.ior !== undefined;
+            patch.transmission !== undefined ||
+            patch.ior !== undefined ||
+            patch.clearcoat !== undefined;
           if (
             rawMat instanceof THREE.MeshPhysicalMaterial ||
             (!needsPhysical && rawMat instanceof THREE.MeshStandardMaterial)
@@ -7077,6 +7542,7 @@ class BlenderXRScene extends xb.Script {
           if (stdMat instanceof THREE.MeshPhysicalMaterial) {
             if (patch.transmission !== undefined) stdMat.transmission = patch.transmission;
             if (patch.ior !== undefined) stdMat.ior = patch.ior;
+            if (patch.clearcoat !== undefined) stdMat.clearcoat = patch.clearcoat;
           }
           stdMat.needsUpdate = true;
           return stdMat;
@@ -7419,6 +7885,77 @@ class BlenderXRScene extends xb.Script {
         setTool: (mode) => this.handlePhysicsToolModeChange(mode),
         getTelemetry: () => this.physicsEngine.getTelemetry(),
         engine: this.physicsEngine,
+        runBlenderSim: (kind, steps = 24, opts) => {
+          const sim = new BlenderSimSuiteController();
+          sim.activeKind = kind as BlenderSimKind;
+          if (opts?.redstonePower !== undefined) sim.applyRedstoneSignal(opts.redstonePower);
+          const n = Math.max(1, Math.min(120, Math.round(steps)));
+          for (let i = 0; i < n; i++) sim.step(0.018);
+          const exp = sim.exportTo3DPoints();
+          this.handleProjectPhysicsTo3D(exp.title, exp.points, exp.colorHex);
+          return { title: exp.title, telemetry: sim.getTelemetry(), pointsCount: exp.points.length };
+        },
+        runClassicalLab: (labId, steps = 40) => {
+          const n = Math.max(1, Math.min(200, Math.round(steps)));
+          if (labId === 'lorentz') {
+            const lor = new LorentzParticleSim();
+            const pts: Array<[number, number, number]> = [];
+            for (let i = 0; i < n; i++) {
+              lor.step(0.025);
+              pts.push([lor.pos[0] * 0.25, lor.pos[1] * 0.25 + 0.6, lor.pos[2] * 0.25]);
+            }
+            this.handleProjectPhysicsTo3D('Classical_Lorentz_Helix', pts, '#34d399');
+            return { summary: `Lorentz helix (${n} steps)`, pointsCount: pts.length };
+          }
+          if (labId === 'relativity') {
+            const rel = computeRelativity(0.8);
+            return { summary: `γ=${rel.gamma.toFixed(3)} · t'=${rel.dilatedTimeS.toFixed(3)}s`, pointsCount: 0 };
+          }
+          const nb = new NBodyGravitationSim();
+          const pts: Array<[number, number, number]> = [];
+          for (let i = 0; i < n; i++) {
+            nb.step(0.015);
+            for (const b of nb.bodies) pts.push([b.x * 0.45, b.y * 0.45 + 0.3, b.z * 0.45]);
+          }
+          this.handleProjectPhysicsTo3D('Classical_NBody_Orrery', pts, '#fbbf24');
+          return { summary: `N-Body (${n} steps, E=${nb.getTelemetry().totalEnergy.toFixed(3)})`, pointsCount: pts.length };
+        },
+        runQuantumLab: (labId, steps = 28) => {
+          if (labId === 'bell' || labId === 'circuit') {
+            const qc = new QuantumCircuitSim(2);
+            qc.applySingleGate(0, 'H');
+            qc.applyCNOT(0, 1);
+            const s = qc.getQubitEntanglementEntropy(0);
+            return { summary: `Bell |Φ+⟩ S=${s.toFixed(3)} bits`, pointsCount: 0 };
+          }
+          const n = Math.max(1, Math.min(120, Math.round(steps)));
+          const tdse = new Schrodinger1DSim(120, -8, 8);
+          tdse.potentialKind = 'barrier_tunneling';
+          tdse.resetWavepacket(-3.0, 0.75, 5.2);
+          for (let i = 0; i < n; i++) tdse.step(0.015);
+          const pts: Array<[number, number, number]> = [];
+          for (let i = 0; i < tdse.n; i++) {
+            const x = tdse.xMin + i * tdse.dx;
+            const re = tdse.psiRe[i];
+            const im = tdse.psiIm[i];
+            pts.push([x * 0.22, (re * re + im * im) * 1.4, Math.atan2(im, re) * 0.08]);
+          }
+          this.handleProjectPhysicsTo3D('Quantum_TDSE_Barrier', pts, '#a855f7');
+          const tel = tdse.getTelemetry();
+          return { summary: `TDSE norm=${tel.norm.toFixed(4)} T=${(tel.transmissionProb * 100).toFixed(1)}%`, pointsCount: pts.length };
+        },
+        prepareBellState: () => {
+          const qc = new QuantumCircuitSim(2);
+          qc.applySingleGate(0, 'H');
+          qc.applyCNOT(0, 1);
+          return { entropyBits: qc.getQubitEntanglementEntropy(0), probs: qc.getProbabilities() };
+        },
+        computeChsh: (a = 0, ap = 90, b = 45, bp = 135) => {
+          const r = computeChshBell(a, ap, b, bp);
+          return { S: r.S, absS: Math.abs(r.S), violatesClassical: r.violatesLocalRealism };
+        },
+        projectTo3D: (title, points, colorHex) => this.handleProjectPhysicsTo3D(title, points, colorHex),
+        buildExampleScene: (sceneId) => this.handleBuildExampleScene(sceneId),
       },
       render: {
         f12: () => this.handleRenderF12(),
@@ -7487,6 +8024,24 @@ class BlenderXRScene extends xb.Script {
           setPickaxe: (tier) => this.ui?.redstoneLabView?.setPickaxeTier(tier),
           setSkyLight: (level) => this.ui?.redstoneLabView?.setSkyLight(level),
           getState: () => this.ui?.redstoneLabView?.getSimulatorState(),
+          placeBlock: (blockType, facing, x, y, z, delay) =>
+            this.blenderRedstoneBridge.placeOrUpdate({
+              blockType: blockType as VoxelBlockType,
+              facing: facing as Facing6,
+              gridX: x,
+              gridY: y,
+              gridZ: z,
+              delay,
+            }),
+          interactAt: (x, y, z) => this.blenderRedstoneBridge.interactAt(x, y, z),
+          removeBlock: (x, y, z) => this.blenderRedstoneBridge.removeAt(x, y, z),
+          stepBridge: (ticks = 1) => this.blenderRedstoneBridge.step(ticks),
+          solveBridge: () => this.blenderRedstoneBridge.solveNow(),
+          getBridgeStats: () => this.blenderRedstoneBridge.getStats(),
+          listCatalog: () => getPlaceableRedstoneBlocks().map((b) => ({ type: b.type, label: b.label, category: b.category })),
+          syncTo3D: () => this.handleRedstoneSyncTo3D(),
+          exportJson: (name) => this.blenderRedstoneBridge.exportJson(name),
+          importJson: (json) => this.blenderRedstoneBridge.importJson(json),
         },
         xray: (enabled) => {
           if (enabled === undefined || enabled !== this.viewportXRayEnabled) {
@@ -8251,6 +8806,13 @@ class BlenderXRScene extends xb.Script {
         applyToMeshes(item.meshRef);
       }
     }
+    this.viewportGizmo?.setLiveRenderMode(
+      isLiveRenderModeActive({
+        activeWorkspace: this.ui?.activeWorkspace,
+        activeShading: shading,
+      })
+    );
+    this.updateSelectionBox();
     this.markSceneDirty();
   }
 
@@ -9020,6 +9582,7 @@ class BlenderXRScene extends xb.Script {
 
     if (action.kind === 'spawn' || !this.docOckRig || !this.docOckRig.root.parent) {
       this.spawnOrFocusDocOckRig(false);
+      if (action.kind === 'spawn') return;
     }
     if (!this.docOckRig) return;
 
@@ -9174,8 +9737,6 @@ class BlenderXRScene extends xb.Script {
         break;
       case 'color_core':
         this.docOckRig.setCoreGlowColor(action.value);
-        break;
-      case 'spawn':
         break;
     }
     this.markSceneDirty();
@@ -9582,40 +10143,95 @@ class BlenderXRScene extends xb.Script {
     let totalVerts = 0;
     let totalFaces = 0;
     let objCount = 0;
+    let shadowLights = 0;
+    const budgetItems: SceneGeometryInputItem[] = [];
+    const camPos = xb.core.camera?.position;
+    const tmpBox = new THREE.Box3();
+    const tmpSphere = new THREE.Sphere();
+
     for (const item of this.sceneObjects) {
       const eff = this.collectionsMgr.getObjectEffectiveState(item);
       if (!eff.viewportVisible) continue;
       objCount++;
-      if (item.type === 'light' || item.type === 'camera' || item.type === 'empty' || item.type === 'lattice') continue;
+      if (item.type === 'light') {
+        item.meshRef.traverse((c) => {
+          if (c instanceof THREE.Light && c.castShadow) shadowLights++;
+        });
+        continue;
+      }
+      if (item.type === 'camera' || item.type === 'empty' || item.type === 'lattice') continue;
+      let itemTris = 0;
+      let itemInstances = 1;
+      let hasTransparent = false;
+      let hasSkinned = false;
       item.meshRef.traverse((child) => {
         if (child.userData?.isHitProxy || child.userData?.isGizmoVisual) return;
         if (child instanceof THREE.Mesh && child.geometry) {
           const geo = child.geometry;
+          if (child instanceof THREE.SkinnedMesh) hasSkinned = true;
+          const mats = Array.isArray(child.material) ? child.material : [child.material];
+          if (mats.some((m) => m && ((m as THREE.Material).transparent || (m as THREE.MeshPhysicalMaterial).transmission > 0))) {
+            hasTransparent = true;
+          }
+          const instCount = child instanceof THREE.InstancedMesh ? Math.max(1, child.count) : 1;
+          itemInstances = Math.max(itemInstances, instCount);
           const topo = geo.userData?.blenderTopology as { vertices?: number; faces?: number } | undefined;
           if (topo && typeof topo.vertices === 'number' && typeof topo.faces === 'number') {
-            totalVerts += topo.vertices;
-            totalFaces += topo.faces;
+            totalVerts += topo.vertices * instCount;
+            totalFaces += topo.faces * instCount;
+            itemTris += topo.faces;
             return;
           }
           const edited = this.editMeshMap.get(child);
           if (edited) {
             totalVerts += edited.vertices.size;
             totalFaces += edited.faces.size;
+            itemTris += edited.faces.size;
             return;
           }
           const pos = geo.attributes.position;
           if (pos) {
-            totalVerts += pos.count;
-            if (geo.index) {
-              totalFaces += geo.index.count / 3;
-            } else {
-              totalFaces += pos.count / 3;
-            }
+            totalVerts += pos.count * instCount;
+            const tris = geo.index ? geo.index.count / 3 : pos.count / 3;
+            totalFaces += tris * instCount;
+            itemTris += tris;
           }
         }
       });
+      if (itemTris > 0) {
+        tmpBox.setFromObject(item.meshRef);
+        const radius = tmpBox.isEmpty() ? 1 : tmpBox.getBoundingSphere(tmpSphere).radius;
+        const dist = camPos ? Math.max(0.5, item.meshRef.position.distanceTo(camPos)) : 10;
+        budgetItems.push({
+          name: item.name,
+          tier: inferAssetBudgetTier(item.name),
+          baseTris: Math.round(itemTris),
+          instanceCount: itemInstances,
+          distanceMeters: dist,
+          boundingRadiusMeters: Math.max(0.2, radius),
+          inFrustum: true,
+          transparent: hasTransparent,
+          skinned: hasSkinned,
+        });
+      }
     }
-    this.ui?.updateSceneStats(Math.round(totalVerts), Math.round(totalFaces), objCount);
+    const report = evaluateSceneGeometryBudget(
+      budgetItems,
+      this.activeGeometryPipeline,
+      Math.max(1, shadowLights),
+      detectSoftwareWebGl()
+    );
+    const pipeShort = GEOMETRY_PIPELINE_PROFILES[this.activeGeometryPipeline].shortLabel;
+    const bottleneckLabel =
+      report.bottleneck === 'balanced' ? '' : ` · ${report.bottleneck.replace('_', ' ')}`;
+    const compactStats = `${pipeShort} · ${formatCompactTriCount(report.visibleTris)} tris · ${report.drawCalls} calls${bottleneckLabel}`;
+    this.ui?.updateSceneStats(
+      Math.round(totalVerts),
+      Math.round(totalFaces),
+      objCount,
+      compactStats,
+      report.summary
+    );
   }
 
   private handleResetCursorToOrigin() {
@@ -12356,9 +12972,8 @@ class BlenderXRScene extends xb.Script {
     const startF = 0;
     const endF = Math.min(this.animEngine.state.totalFrames, 120);
     const stepF = Math.max(1, Math.round((endF - startF) / 6));
-    const restoreRig = this.docOckRig?.root.parent ? this.docOckRig.prepareForRender(true) : null;
     let capturedCount = 0;
-    try {
+    const runSequence = () => {
       const activeVl = this.collectionsMgr.getActiveViewLayer()?.name || 'ViewLayer';
       for (let f = startF; f <= endF; f += stepF) {
         this.animEngine.setFrame(f);
@@ -12372,8 +12987,11 @@ class BlenderXRScene extends xb.Script {
         capturedCount++;
       }
       this.ui.workspaceEditors?.captureRenderToActiveSlot(glCanvas, activeVl);
-    } finally {
-      restoreRig?.();
+    };
+    if (xb.core.scene) {
+      this.withCleanRenderScene(xb.core.scene, runSequence);
+    } else {
+      runSequence();
     }
     if (this.ui.activeWorkspace !== 'rendering') {
       this.ui.setWorkspace('rendering');
@@ -13060,6 +13678,40 @@ class BlenderXRScene extends xb.Script {
     const msg = `Exported blueprint JSON (${stats.nonAirCount} blocks, Tick ${stats.tickCount})`;
     this.ui?.updateRedstoneStatus(msg);
     this.viewportGizmo?.showFramedNotification(msg);
+  }
+
+  private handleBuildExampleScene(sceneId: string): { ok: boolean; summary: string } {
+    const plan = buildExampleScenePlan(sceneId);
+    if (!plan) {
+      return { ok: false, summary: `Unknown example scene: ${sceneId}` };
+    }
+    if (plan.redstoneOps.length > 0) {
+      this.blenderRedstoneBridge.resetEmpty();
+      for (const op of plan.redstoneOps) {
+        this.blenderRedstoneBridge.placeOrUpdate({
+          blockType: op.blockType,
+          facing: op.facing,
+          gridX: op.x,
+          gridY: op.y,
+          gridZ: op.z,
+          delay: op.delay,
+        });
+      }
+      if (plan.redstoneToggle) {
+        this.blenderRedstoneBridge.interactAt(plan.redstoneToggle.x, plan.redstoneToggle.y, plan.redstoneToggle.z);
+      }
+      if (plan.redstoneSteps > 0) {
+        this.blenderRedstoneBridge.step(plan.redstoneSteps);
+      }
+      this.handleRedstoneSyncTo3D();
+    }
+    for (const proj of plan.projections) {
+      this.handleProjectPhysicsTo3D(proj.title, proj.points, proj.colorHex);
+    }
+    const msg = `Built scene: ${plan.label} (${plan.summary})`;
+    this.viewportGizmo?.showFramedNotification(msg);
+    this.markSceneDirty();
+    return { ok: true, summary: msg };
   }
 
   private handleProjectPhysicsTo3D(

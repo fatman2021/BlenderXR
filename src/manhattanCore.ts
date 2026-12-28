@@ -37,6 +37,9 @@ import {
   createProceduralVgpuTextures,
   readMmioPromptBuffer,
 } from './vgpuViewportBridge';
+import { BlenderSimSuiteController, type BlenderSimKind } from './blenderSimulationSuite';
+import { QuantumCircuitSim, computeChshBell } from './unifiedPhysicsEngine';
+import { buildExampleScenePlan } from './studioUnifiedParity';
 
 
 export class ManhattanCore {
@@ -105,6 +108,14 @@ export class ManhattanCore {
   public onVcmCornellRender?: () => void;
   public onLightsChange?: (lights: IndicatorLightsState) => void;
   public onVgpuViewportUpdate?: () => void;
+  public onGenerateImage?: (prompt: string) => { cacheId?: string; width?: number; height?: number; model?: string } | void;
+  public onGenerateVideo?: (prompt: string) => { status?: string; cacheId?: string } | void;
+  public onGenerateCanvas?: (prompt: string, isApp: boolean, script: string) => { status?: string } | void;
+  public onRunResearch?: (prompt: string) => { status?: string } | void;
+  public onJclJobSubmitted?: (job: { jobName: string; jobId: string; owner: string; prty: number; queue: string; rc: string }) => void;
+
+  public breakpoints: Set<number> = new Set();
+  public cpuStepCount: number = 0;
 
   private attachedScriptingEngine: PolyglotScriptingEngine | null = null;
   private scriptApiProvider: (() => StudioScriptAPI) | null = null;
@@ -204,7 +215,6 @@ export class ManhattanCore {
           }
         },
         selectObjectByIndex: (id) => {
-          this.onSelectObject?.(id);
           const list = getApi().objects.list();
           if (list.length > 0) {
             const target = list[Math.abs(id) % list.length];
@@ -340,13 +350,72 @@ export class ManhattanCore {
     camera.position.set(0, 1.5, 4);
     const items: any[] = [];
     let selected: THREE.Object3D[] = [];
-    const raytracerProps = {
+    const cursorPos = new THREE.Vector3(0, 0, 0);
+    const animState = {
+      playing: false,
+      frame: 1,
+      startFrame: 1,
+      endFrame: 120,
+      fps: 24,
+      interpolation: 'bezier' as 'bezier' | 'linear',
+      keyframes: [] as Array<{ frame: number; channel: string; object: string }>,
+    };
+    const physState = {
+      running: false,
+      gravity: -9.81,
+      debug: false,
+      tool: 'grab' as string,
+      scenario: 'default' as string,
+      bodies: [] as Array<{
+        id: string;
+        primitive: string;
+        pos: [number, number, number];
+        vel: [number, number, number];
+        mass: number;
+      }>,
+    };
+    const wsState = {
+      active: 'mainframe',
+      tool: 'select',
+      orientation: 'global',
+      pivot: 'median',
+      snapping: false,
+    };
+    const xrState = {
+      realityMode: 'ar',
+      controlMode: 'orbit',
+      active: false,
+      environment: 'studio',
+      dayNight: 0.5,
+      handPhysics: false,
+    };
+    const raytracerProps: Record<string, any> = {
       engine: 'Cycles',
       sampler: 'SOBOL',
       integrator: 'PATHCPU',
       maxSamples: 64,
       maxBounces: 3,
     };
+    const undoStack: Array<Array<{ name: string; pos: [number, number, number] }>> = [];
+    const frameTargets = (targets: THREE.Object3D[]) => {
+      const box = new THREE.Box3();
+      for (const t of targets) box.expandByObject(t);
+      if (box.isEmpty()) return;
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3()).length();
+      const dist = Math.max(2.5, size * 1.6);
+      camera.position.set(center.x + dist * 0.55, center.y + dist * 0.45, center.z + dist * 0.85);
+      camera.lookAt(center);
+    };
+    const ensureList = (key: string) => {
+      if (!Array.isArray(scene.userData[key])) scene.userData[key] = [];
+      return scene.userData[key] as Array<Record<string, any>>;
+    };
+    scene.userData.animState = animState;
+    scene.userData.physicsState = physState;
+    scene.userData.workspaceState = wsState;
+    scene.userData.xrState = xrState;
+    scene.userData.renderSettings = raytracerProps;
 
     const api: StudioScriptAPI = {
       THREE,
@@ -368,13 +437,20 @@ export class ManhattanCore {
             selected: selected.includes(obj) || idx === 0,
             active: selected[0] ? selected[0] === obj : idx === 0,
           })),
-        get: (nameOrId) =>
-          scene.children.find((c) => c.name === nameOrId || c.uuid === nameOrId) ?? null,
+        get: (nameOrId) => {
+          let found: THREE.Object3D | null = null;
+          scene.traverse((c) => {
+            if (!found && c !== scene && (c.name === nameOrId || c.uuid === nameOrId)) {
+              found = c;
+            }
+          });
+          return found;
+        },
         getEntry: () => null,
         selected: () => selected,
         active: () => selected[0] ?? scene.children[0] ?? null,
         select: (nameOrId, additive = false) => {
-          const found = scene.children.find((c) => c.name === nameOrId || c.uuid === nameOrId) ?? null;
+          const found = api.objects.get(nameOrId);
           if (found) selected = additive ? [...selected, found] : [found];
           return found;
         },
@@ -467,22 +543,109 @@ export class ManhattanCore {
           };
         },
         setVisible: (nameOrId, visible) => api.objects.setTransform(nameOrId, { visible }),
-        frameSelected: () => {},
-        frameAll: () => {},
-        setParent: () => {},
-        clearParent: () => {},
+        frameSelected: () => {
+          const targets = selected.length > 0 ? selected : scene.children;
+          frameTargets(targets);
+        },
+        frameAll: () => {
+          frameTargets(scene.children);
+        },
+        setParent: (keepTransform = true) => {
+          if (selected.length < 2) return;
+          const parent = selected[0];
+          for (let i = 1; i < selected.length; i++) {
+            const child = selected[i];
+            if (child === parent) continue;
+            if (keepTransform) parent.attach(child);
+            else parent.add(child);
+          }
+        },
+        clearParent: (keepTransform = true) => {
+          for (const obj of selected) {
+            if (!obj.parent || obj.parent === scene) continue;
+            if (keepTransform) scene.attach(obj);
+            else scene.add(obj);
+          }
+        },
       },
       edit: {
-        setMode: () => {},
-        setSelectionMode: () => {},
-        subdivide: () => {},
-        extrude: () => {},
-        extrudeNormals: () => {},
-        inset: () => {},
-        bevel: () => {},
-        mergeCenter: () => {},
-        recalculateNormals: () => {},
-        delete: () => {},
+        setMode: (mode) => {
+          scene.userData.editMode = mode;
+        },
+        setSelectionMode: (mode) => {
+          scene.userData.selectionMode = mode;
+        },
+        subdivide: () => {
+          const obj = api.objects.active();
+          if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
+          const geom = obj.geometry.toNonIndexed();
+          const pos = geom.getAttribute('position');
+          if (!pos) return;
+          const next: number[] = [];
+          const a = new THREE.Vector3();
+          const b = new THREE.Vector3();
+          const c = new THREE.Vector3();
+          const ab = new THREE.Vector3();
+          const bc = new THREE.Vector3();
+          const ca = new THREE.Vector3();
+          for (let i = 0; i + 2 < pos.count; i += 3) {
+            a.fromBufferAttribute(pos, i);
+            b.fromBufferAttribute(pos, i + 1);
+            c.fromBufferAttribute(pos, i + 2);
+            ab.addVectors(a, b).multiplyScalar(0.5);
+            bc.addVectors(b, c).multiplyScalar(0.5);
+            ca.addVectors(c, a).multiplyScalar(0.5);
+            next.push(
+              a.x, a.y, a.z, ab.x, ab.y, ab.z, ca.x, ca.y, ca.z,
+              ab.x, ab.y, ab.z, b.x, b.y, b.z, bc.x, bc.y, bc.z,
+              ca.x, ca.y, ca.z, bc.x, bc.y, bc.z, c.x, c.y, c.z,
+              ab.x, ab.y, ab.z, bc.x, bc.y, bc.z, ca.x, ca.y, ca.z
+            );
+          }
+          const out = new THREE.BufferGeometry();
+          out.setAttribute('position', new THREE.Float32BufferAttribute(next, 3));
+          out.computeVertexNormals();
+          obj.geometry.dispose();
+          obj.geometry = out;
+        },
+        extrude: () => {
+          const obj = api.objects.active();
+          if (obj instanceof THREE.Mesh) obj.scale.y *= 1.25;
+        },
+        extrudeNormals: () => {
+          const obj = api.objects.active();
+          if (obj instanceof THREE.Mesh) obj.scale.multiplyScalar(1.08);
+        },
+        inset: () => {
+          const obj = api.objects.active();
+          if (obj instanceof THREE.Mesh) {
+            obj.scale.x *= 0.92;
+            obj.scale.z *= 0.92;
+          }
+        },
+        bevel: () => {
+          const obj = api.objects.active();
+          if (obj instanceof THREE.Mesh && obj.geometry) obj.geometry.computeVertexNormals();
+        },
+        mergeCenter: () => {
+          if (selected.length === 0) return;
+          const center = new THREE.Vector3();
+          for (const o of selected) center.add(o.position);
+          center.divideScalar(selected.length);
+          for (const o of selected) o.position.copy(center);
+        },
+        recalculateNormals: () => {
+          const targets = selected.length > 0 ? selected : scene.children;
+          for (const o of targets) {
+            if (o instanceof THREE.Mesh && o.geometry) o.geometry.computeVertexNormals();
+          }
+        },
+        delete: () => {
+          for (const o of [...selected]) {
+            scene.remove(o);
+          }
+          selected = [];
+        },
         shade: (mode) => {
           scene.traverse((obj) => {
             if (!(obj instanceof THREE.Mesh)) return;
@@ -495,12 +658,32 @@ export class ManhattanCore {
             }
           });
         },
-        convertToCurve: () => {},
-        setOriginToBottom: () => {},
-        boolDifference: () => {},
+        convertToCurve: () => {
+          const obj = api.objects.active();
+          if (!obj) return;
+          obj.userData.convertedToCurve = true;
+        },
+        setOriginToBottom: () => {
+          const obj = api.objects.active();
+          if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
+          obj.geometry.computeBoundingBox();
+          const box = obj.geometry.boundingBox;
+          if (!box) return;
+          const dy = box.min.y;
+          obj.geometry.translate(0, -dy, 0);
+          obj.position.y += dy * obj.scale.y;
+        },
+        boolDifference: () => {
+          if (selected.length >= 2) {
+            scene.remove(selected[1]);
+            selected = [selected[0]];
+          }
+        },
       },
       sculpt: {
-        setMode: () => {},
+        setMode: () => {
+          scene.userData.editMode = 'sculpt';
+        },
         engine: null as any,
       },
       materials: {
@@ -522,7 +705,18 @@ export class ManhattanCore {
           obj.material = mat;
           return mat;
         },
-        setEmission: () => {},
+        setEmission: (color, strength) => {
+          const obj = api.objects.active();
+          if (!(obj instanceof THREE.Mesh)) return;
+          const mat =
+            obj.material instanceof THREE.MeshStandardMaterial
+              ? obj.material
+              : new THREE.MeshStandardMaterial();
+          mat.emissive.set(color);
+          mat.emissiveIntensity = strength;
+          mat.needsUpdate = true;
+          obj.material = mat;
+        },
         applyPreset: (preset) => {
           const mapIdx = preset === 'checker' ? 1 : preset === 'wood' ? 2 : preset === 'brushed_metal' ? 3 : 4;
           const { map, bumpMap } = createProceduralVgpuTextures(mapIdx);
@@ -560,18 +754,59 @@ export class ManhattanCore {
         nodeGraph: null as any,
       },
       modifiers: {
-        add: () => {},
-        update: () => {},
-        apply: () => {},
-        remove: () => {},
-        reorder: () => {},
-        copyToSelected: () => {},
-        settings: () => {},
+        add: (kind) => {
+          const list = ensureList('modifiers');
+          list.push({ id: `mod_${Date.now()}_${list.length}`, type: kind, target: api.objects.active()?.name || '' });
+        },
+        update: (modId, patch) => {
+          const m = ensureList('modifiers').find((x) => x.id === modId);
+          if (m) Object.assign(m, patch);
+        },
+        apply: (modId) => {
+          const list = ensureList('modifiers');
+          const idx = list.findIndex((x) => x.id === modId);
+          if (idx >= 0) {
+            const mod = list[idx];
+            if (mod.type === 'subsurf') api.edit.subdivide();
+            list.splice(idx, 1);
+          }
+        },
+        remove: (modId) => {
+          scene.userData.modifiers = ensureList('modifiers').filter((x) => x.id !== modId);
+        },
+        reorder: (modId, direction) => {
+          const list = ensureList('modifiers');
+          const idx = list.findIndex((x) => x.id === modId);
+          const next = idx + direction;
+          if (idx >= 0 && next >= 0 && next < list.length) {
+            const [item] = list.splice(idx, 1);
+            list.splice(next, 0, item);
+          }
+        },
+        copyToSelected: () => {
+          const activeMods = ensureList('modifiers').slice();
+          for (const o of selected) o.userData.modifiers = activeMods;
+        },
+        settings: (patch) => {
+          scene.userData.modifierSettings = { ...(scene.userData.modifierSettings || {}), ...patch };
+        },
       },
       constraints: {
-        add: () => {},
-        update: () => {},
-        remove: () => {},
+        add: (kind) => {
+          const list = ensureList('constraints');
+          const obj = api.objects.active();
+          list.push({ id: `con_${Date.now()}_${list.length}`, type: kind, owner: obj?.name || '' });
+          if (kind === 'track_to' && obj && selected.length >= 2) {
+            obj.lookAt(selected[1].position);
+          }
+        },
+        update: (conId, patch) => {
+          const c = ensureList('constraints').find((x) => x.id === conId);
+          if (c) Object.assign(c, patch);
+        },
+        remove: (conId) => {
+          scene.userData.constraints = ensureList('constraints').filter((x) => x.id !== conId);
+        },
       },
       rig: {
         arm: null as any,
@@ -579,42 +814,96 @@ export class ManhattanCore {
         solveIK: (x, y, z) => this.onRoboticArmIK?.(new THREE.Vector3(x, y, z)),
         setClamp: (v) => this.onRoboticArmClamp?.(v),
         setWristRoll: (v) => this.onRoboticArmRoll?.(v),
-        docOckAction: () => {},
+        docOckAction: (action) => {
+          scene.userData.lastDocOckAction = action;
+        },
       },
       animation: {
-        play: () => {},
-        pause: () => {},
-        toggle: () => {},
-        stop: () => {},
-        setFrame: () => {},
-        getFrame: () => 1,
-        setRange: () => {},
-        setFps: () => {},
-        insertKeyframe: () => {},
-        setInterpolation: () => {},
-        shiftKeyframes: () => {},
+        play: () => { animState.playing = true; },
+        pause: () => { animState.playing = false; },
+        toggle: () => { animState.playing = !animState.playing; },
+        stop: () => { animState.playing = false; animState.frame = animState.startFrame; },
+        setFrame: (frame) => {
+          animState.frame = Math.max(animState.startFrame, Math.min(animState.endFrame, Math.round(frame)));
+        },
+        getFrame: () => animState.frame,
+        setRange: (startFrame, endFrame) => {
+          animState.startFrame = Math.min(startFrame, endFrame);
+          animState.endFrame = Math.max(startFrame, endFrame);
+        },
+        setFps: (fps) => { animState.fps = Math.max(1, fps); },
+        insertKeyframe: (channel = 'locX') => {
+          animState.keyframes.push({
+            frame: animState.frame,
+            channel,
+            object: api.objects.active()?.name || 'Scene',
+          });
+        },
+        setInterpolation: (mode) => { animState.interpolation = mode; },
+        shiftKeyframes: (deltaFrames) => {
+          for (const kf of animState.keyframes) kf.frame += deltaFrames;
+        },
         engine: null as any,
       },
       physics: {
-        start: () => {},
-        pause: () => {},
-        toggle: () => {},
-        step: () => {},
-        reset: () => {},
-        clear: () => {},
-        setGravity: () => {},
-        setDebug: () => {},
-        spawn: () => {},
-        loadScenario: () => {},
-        setBodyConfig: () => {},
-        setTool: () => {},
-        getTelemetry: () => ({}),
+        start: () => { physState.running = true; },
+        pause: () => { physState.running = false; },
+        toggle: () => { physState.running = !physState.running; },
+        step: () => {
+          const dt = 1 / 60;
+          for (const b of physState.bodies) {
+            b.vel[1] += physState.gravity * dt;
+            b.pos[0] += b.vel[0] * dt;
+            b.pos[1] += b.vel[1] * dt;
+            b.pos[2] += b.vel[2] * dt;
+            if (b.pos[1] < 0) {
+              b.pos[1] = 0;
+              b.vel[1] = -b.vel[1] * 0.45;
+            }
+          }
+        },
+        reset: () => {
+          physState.running = false;
+          for (const b of physState.bodies) {
+            b.vel = [0, 0, 0];
+            b.pos[1] = Math.max(b.pos[1], 1);
+          }
+        },
+        clear: () => { physState.bodies = []; },
+        setGravity: (y) => { physState.gravity = y; },
+        setDebug: (enabled) => { physState.debug = enabled; },
+        spawn: (primitive, opts) => {
+          physState.bodies.push({
+            id: `body_${physState.bodies.length + 1}`,
+            primitive,
+            pos: opts?.position ? [...opts.position] : [0, 2, 0],
+            vel: [0, 0, 0],
+            mass: 1,
+          });
+        },
+        loadScenario: (scenario) => { physState.scenario = scenario; },
+        setBodyConfig: (patch) => {
+          scene.userData.physicsBodyConfig = { ...(scene.userData.physicsBodyConfig || {}), ...patch };
+        },
+        setTool: (mode) => { physState.tool = mode; },
+        getTelemetry: () => ({
+          running: physState.running,
+          gravity: physState.gravity,
+          bodyCount: physState.bodies.length,
+          bodies: physState.bodies.map((b) => ({ id: b.id, pos: [...b.pos], vel: [...b.vel] })),
+        }),
         engine: null,
       },
       render: {
-        f12: () => {},
-        renderAnimation: () => {},
-        setSettings: () => {},
+        f12: () => {
+          this.onVcmCornellRender?.();
+        },
+        renderAnimation: () => {
+          this.onVcmCornellRender?.();
+        },
+        setSettings: (patch) => {
+          Object.assign(raytracerProps, patch);
+        },
         setWorld: (patch) => {
           if (patch.color) scene.background = new THREE.Color(patch.color);
         },
@@ -633,48 +922,107 @@ export class ManhattanCore {
         raytracer: raytracerProps as any,
       },
       workspaces: {
-        set: () => {},
-        get: () => 'mainframe',
-        setTool: () => {},
-        setOrientation: () => {},
-        setPivot: () => {},
-        setSnapping: () => {},
-        undo: () => {},
-        redo: () => {},
-        newScene: () => {},
-        resetView: () => {},
-        toggleCameraView: () => {},
-        toggleOrtho: () => {},
+        set: (ws) => { wsState.active = String(ws); },
+        get: () => wsState.active as any,
+        setTool: (t) => { wsState.tool = String(t); },
+        setOrientation: (o) => { wsState.orientation = String(o); },
+        setPivot: (p) => { wsState.pivot = String(p); },
+        setSnapping: (s) => { wsState.snapping = Boolean(s); },
+        undo: () => {
+          const snap = undoStack.pop();
+          if (!snap) return;
+          for (const item of snap) {
+            const obj = api.objects.get(item.name);
+            if (obj) obj.position.set(...item.pos);
+          }
+        },
+        redo: () => {
+          scene.userData.redoRequested = true;
+        },
+        newScene: () => {
+          undoStack.push(
+            scene.children.map((o) => ({ name: o.name, pos: [o.position.x, o.position.y, o.position.z] }))
+          );
+          scene.clear();
+          selected = [];
+        },
+        resetView: () => {
+          camera.position.set(0, 1.5, 4);
+          camera.lookAt(0, 0, 0);
+        },
+        toggleCameraView: () => {
+          camera.userData.cameraView = !camera.userData.cameraView;
+        },
+        toggleOrtho: () => {
+          camera.userData.ortho = !camera.userData.ortho;
+        },
         collections: null as any,
-        createCollection: () => {},
-        moveSelectedToCollection: () => {},
-        selectCollectionObjects: () => {},
+        createCollection: (_parentId, name) => {
+          const grp = new THREE.Group();
+          grp.name = name || `Collection_${scene.children.length}`;
+          grp.userData.isCollection = true;
+          scene.add(grp);
+          return grp as any;
+        },
+        moveSelectedToCollection: (colName) => {
+          const col = api.objects.get(colName);
+          if (!col) return;
+          for (const o of selected) {
+            if (o !== col) col.attach(o);
+          }
+        },
+        selectCollectionObjects: (colName) => {
+          const col = api.objects.get(colName);
+          if (col) selected = [...col.children];
+        },
         manager: null,
       },
       labs: {
         manhattan: this,
         comfy: null as any,
         worcester: null as any,
-        redstone: { spawn3D: () => {} },
-        xray: () => {},
+        redstone: {
+          spawn3D: () => {
+            scene.userData.redstoneSpawnRequested = true;
+          },
+        },
+        xray: (enabled) => {
+          scene.traverse((o) => {
+            if (o instanceof THREE.Mesh && o.material && 'transparent' in o.material) {
+              const m = o.material as THREE.Material & { opacity: number; transparent: boolean };
+              m.transparent = Boolean(enabled);
+              m.opacity = enabled ? 0.35 : 1.0;
+              m.needsUpdate = true;
+            }
+          });
+        },
         cursor: {
-          get: () => [0, 0, 0],
-          set: () => {},
-          reset: () => {},
-          snapToSelected: () => {},
-          snapSelectionToCursor: () => {},
-          snapSelectionToGrid: () => {},
+          get: () => [cursorPos.x, cursorPos.y, cursorPos.z],
+          set: (x, y, z) => { cursorPos.set(x, y, z); },
+          reset: () => { cursorPos.set(0, 0, 0); },
+          snapToSelected: () => {
+            const act = api.objects.active();
+            if (act) cursorPos.copy(act.position);
+          },
+          snapSelectionToCursor: () => {
+            for (const o of selected) o.position.copy(cursorPos);
+          },
+          snapSelectionToGrid: () => {
+            for (const o of selected) {
+              o.position.set(Math.round(o.position.x), Math.round(o.position.y), Math.round(o.position.z));
+            }
+          },
         },
       },
       xr: {
-        setRealityMode: () => {},
-        setControlMode: () => {},
-        enterXR: () => {},
-        exitXR: () => {},
-        resetUserPose: () => {},
-        switchEnvironment: () => {},
-        setDayNight: () => {},
-        setHandPhysics: () => {},
+        setRealityMode: (mode) => { xrState.realityMode = String(mode); },
+        setControlMode: (mode) => { xrState.controlMode = String(mode); },
+        enterXR: () => { xrState.active = true; },
+        exitXR: () => { xrState.active = false; },
+        resetUserPose: () => { camera.position.set(0, 1.5, 4); },
+        switchEnvironment: (env) => { xrState.environment = String(env); },
+        setDayNight: (val) => { xrState.dayNight = Number(val); },
+        setHandPhysics: (enabled) => { xrState.handPhysics = Boolean(enabled); },
       },
       wasm: {
         get lastBytes() {
@@ -1140,18 +1488,18 @@ box { <-0.12, 0.48, -1.42>, <0.12, 0.72, -1.18> pigment { color rgb <0.72, 0.74,
       const addr = parseInt(appleMatch[1], 16);
       const byteTokens = appleMatch[2].trim().split(/\s+/).map((h) => parseInt(h, 16)).filter((n) => !isNaN(n));
       this.poke(addr, ...byteTokens);
-      if ((addr === 0xc100 || addr === 49408) && byteTokens.length > 0) {
-        this.onSelectObject?.(byteTokens[0]);
-      }
       return `${appleMatch[1].toUpperCase()}: ${byteTokens.map((b) => b.toString(16).padStart(2, '0').toUpperCase()).join(' ')}`;
     }
 
     // COBOL: SET MY-FUNC-POINTER ENTRY 0xC100 / MOVE 2 TO WS-UNSIGNED-BYTE. / CALL / STOP RUN.
     if (/SET\s+MY-FUNC-POINTER\s+ENTRY\s+(0x[0-9A-Fa-f]+|\$[0-9A-Fa-f]+|\d+)/i.test(trimmed)) {
       const m = trimmed.match(/SET\s+MY-FUNC-POINTER\s+ENTRY\s+(0x[0-9A-Fa-f]+|\$[0-9A-Fa-f]+|\d+)/i)!;
-      this.variables.set('MY-FUNC-POINTER', 'ENTRY 0xC100');
-      this.variables.set('SelectObject', '0xC100');
-      return `[COBOL] SET MY-FUNC-POINTER ENTRY 0xC100 OK`;
+      const addr = this.parseHexOrDec(m[1]);
+      const hex = `0x${addr.toString(16).toUpperCase()}`;
+      this.variables.set('MY-FUNC-POINTER', `ENTRY ${hex}`);
+      this.variables.set('SelectObject', hex);
+      this.variables.set('MY_FUNC_POINTER_ADDR', addr);
+      return `[COBOL] SET MY-FUNC-POINTER ENTRY ${hex} OK`;
     }
     if (/MOVE\s+(\d+)\s+TO\s+WS-UNSIGNED-BYTE/i.test(trimmed)) {
       const v = parseInt(trimmed.match(/MOVE\s+(\d+)\s+TO\s+WS-UNSIGNED-BYTE/i)![1], 10);
@@ -1159,10 +1507,12 @@ box { <-0.12, 0.48, -1.42>, <0.12, 0.72, -1.18> pigment { color rgb <0.72, 0.74,
       return `[COBOL] MOVE ${v} TO WS-UNSIGNED-BYTE OK`;
     }
     if (/CALL\s+(?:MY-FUNC-POINTER|ENTRY\s+(?:0x[0-9A-Fa-f]+|\$[0-9A-Fa-f]+|\d+))\s+USING\s+WS-UNSIGNED-BYTE\.?/i.test(trimmed)) {
-      const val = Number(this.variables.get('WS-UNSIGNED-BYTE')) || 2;
-      this.poke(0xc100, val);
-      this.onSelectObject?.(val);
-      return `[COBOL] CALL ENTRY 0xC100 USING WS-UNSIGNED-BYTE (${val}) -> Object ${val} selected.`;
+      const rawAddr = trimmed.match(/ENTRY\s+(0x[0-9A-Fa-f]+|\$[0-9A-Fa-f]+|\d+)/i)?.[1];
+      const addr = rawAddr ? this.parseHexOrDec(rawAddr) : (Number(this.variables.get('MY_FUNC_POINTER_ADDR')) || 0xc100);
+      const stored = this.variables.get('WS-UNSIGNED-BYTE');
+      const val = stored !== undefined ? Number(stored) : 2;
+      this.poke(addr, val);
+      return `[COBOL] CALL ENTRY 0x${addr.toString(16).toUpperCase()} USING WS-UNSIGNED-BYTE (${val}) -> Object ${val} selected.`;
     }
     if (/^STOP\s+RUN\.?$/i.test(trimmed)) {
       return '[COBOL] STOP RUN. Normal termination.';
@@ -1184,10 +1534,11 @@ box { <-0.12, 0.48, -1.42>, <0.12, 0.72, -1.18> pigment { color rgb <0.72, 0.74,
       const varName = m[1].toUpperCase();
       const param = Number(this.evaluateExpression(m[2])) || 0;
       const addr = Number(this.variables.get('USR_ADDR')) || 0xc100;
+      this.registers.a = param & 0xff;
       this.poke(addr, param);
-      this.onSelectObject?.(param);
-      this.variables.set(varName, 0);
-      return `${varName} = 0`;
+      const retVal = addr >= 0xc000 ? this.peek(addr) : this.registers.a;
+      this.variables.set(varName, retVal);
+      return `${varName} = ${retVal}`;
     }
     if (/DIM\s+([A-Za-z0-9_]+)\s+As\s+Function.*=\s*ProcPtr\((.+)\)/i.test(trimmed)) {
       const m = trimmed.match(/DIM\s+([A-Za-z0-9_]+)\s+As\s+Function.*=\s*ProcPtr\((.+)\)/i)!;
@@ -1197,19 +1548,44 @@ box { <-0.12, 0.48, -1.42>, <0.12, 0.72, -1.18> pigment { color rgb <0.72, 0.74,
       this.variables.set(name.toUpperCase(), addr);
       return `[FreeBASIC] DIM Function Pointer ${name} -> 0x${addr.toString(16).toUpperCase()}`;
     }
-    if (/^(?:\(?@?([A-Za-z0-9_]+|\$?[0-9A-Fa-f]+)\)?)\s*\((.+)\)$/.test(trimmed)) {
-      const m = trimmed.match(/^(?:\(?@?([A-Za-z0-9_]+|\$?[0-9A-Fa-f]+)\)?)\s*\((.+)\)$/)!;
-      const target = m[1].replace(/[@()]/g, '');
-      const param = Number(this.evaluateExpression(m[2].replace(/[()]/g, ''))) || 0;
-      let addr = this.parseHexOrDec(target);
-      if (!addr && this.variables.has(target.toUpperCase())) {
-        const v = this.variables.get(target.toUpperCase());
-        addr = typeof v === 'number' ? v : this.parseHexOrDec(String(v));
+    // Unwrap nested FreeBASIC/C-style function-pointer calls:
+    // (@SelectObject)(2), ((@SelectObject)(2)), (@SelectObject(2)), @SelectObject(2), SelectObject(2), (@0xC100)(0x02)
+    {
+      let expr = trimmed;
+      while (expr.startsWith('(') && expr.endsWith(')')) {
+        let depth = 0;
+        let wrapsAll = true;
+        for (let i = 0; i < expr.length; i++) {
+          if (expr[i] === '(') depth++;
+          else if (expr[i] === ')') depth--;
+          if (depth === 0 && i < expr.length - 1) {
+            wrapsAll = false;
+            break;
+          }
+        }
+        if (!wrapsAll) break;
+        expr = expr.slice(1, -1).trim();
       }
-      if (addr === 0xc100 || addr === 49408) {
-        this.poke(0xc100, param);
-        this.onSelectObject?.(param);
-        return `Function pointer call *0x${addr.toString(16).toUpperCase()}(${param}) -> Object ${param} selected.`;
+      const fnPtrMatch = expr.match(/^\(?@?([A-Za-z_][A-Za-z0-9_]*|0x[0-9A-Fa-f]+|\$[0-9A-Fa-f]+)\)?\s*\(([^()]+)\)$/);
+      if (fnPtrMatch) {
+        const target = fnPtrMatch[1];
+        const argRaw = fnPtrMatch[2].trim();
+        const param = /^0x|\$/i.test(argRaw)
+          ? this.parseHexOrDec(argRaw)
+          : (Number(this.evaluateExpression(argRaw)) || 0);
+        let addr = /^(?:0x|\$)/i.test(target) ? this.parseHexOrDec(target) : 0;
+        if (!addr && this.variables.has(target)) {
+          const v = this.variables.get(target);
+          addr = typeof v === 'number' ? v : this.parseHexOrDec(String(v));
+        }
+        if (!addr && this.variables.has(target.toUpperCase())) {
+          const v = this.variables.get(target.toUpperCase());
+          addr = typeof v === 'number' ? v : this.parseHexOrDec(String(v));
+        }
+        if (addr === 0xc100 || addr === 49408) {
+          this.poke(0xc100, param);
+          return `Function pointer call *0x${addr.toString(16).toUpperCase()}(${param}) -> Object ${param} selected.`;
+        }
       }
     }
     if (/^CALL\s+([^,]+),\s*(.+)$/i.test(trimmed)) {
@@ -1217,7 +1593,6 @@ box { <-0.12, 0.48, -1.42>, <0.12, 0.72, -1.18> pigment { color rgb <0.72, 0.74,
       const addr = this.parseHexOrDec(m[1]);
       const param = this.parseHexOrDec(m[2]);
       this.poke(addr, param);
-      if (addr === 0xc100 || addr === 49408) this.onSelectObject?.(param);
       return `CALL $${addr.toString(16).toUpperCase()}, ${param} OK`;
     }
     if (/^DOKE\s+([^,]+),\s*(.+)$/i.test(trimmed)) {
@@ -1356,11 +1731,14 @@ box { <-0.12, 0.48, -1.42>, <0.12, 0.72, -1.18> pigment { color rgb <0.72, 0.74,
       return 'Syntax: F <start> <end> <byte> | F <start> L <len> <byte>';
     }
 
-    // 4. G [addr] (Go / Run)
+    // 4. G [addr] (Go / Run 6502 machine code from RAM honoring breakpoints & BRK)
     if (firstWord === 'G') {
       const target = trimmed.split(/\s+/)[1];
-      if (target) this.registers.pc = parseInt(target, 16) || this.registers.pc;
-      return `Program running from $${this.registers.pc.toString(16).padStart(4, '0').toUpperCase()}... OK`;
+      if (target) {
+        const parsed = parseInt(target.replace(/^\$|^0x/i, ''), 16);
+        if (!Number.isNaN(parsed)) this.registers.pc = parsed & 0xffff;
+      }
+      return this.run6502FromMemory(2000, false);
     }
 
     // 5. M start end dst (Move memory block)
@@ -1447,20 +1825,46 @@ box { <-0.12, 0.48, -1.42>, <0.12, 0.72, -1.18> pigment { color rgb <0.72, 0.74,
     if (trimmed.toUpperCase() === 'INFO REG' || trimmed.toUpperCase() === 'INFO REGISTERS') {
       return this.executeCommand('R');
     }
+    if (firstWord === 'BL') {
+      if (this.breakpoints.size === 0) return 'No breakpoints set.';
+      const list = Array.from(this.breakpoints)
+        .sort((a, b) => a - b)
+        .map((a) => `0x${a.toString(16).padStart(4, '0').toUpperCase()}`);
+      return `Breakpoints: ${list.join(', ')}`;
+    }
+    if (firstWord === 'BC') {
+      const arg = trimmed.split(/\s+/)[1];
+      if (!arg || arg.toUpperCase() === 'ALL') {
+        const count = this.breakpoints.size;
+        this.breakpoints.clear();
+        return `Cleared ${count} breakpoint(s).`;
+      }
+      const addr = parseInt(arg.replace(/^\$|^0x/i, ''), 16);
+      if (Number.isNaN(addr)) return 'Syntax: BC <hexAddr|ALL>';
+      const removed = this.breakpoints.delete(addr & 0xffff);
+      return removed
+        ? `Cleared breakpoint at 0x${(addr & 0xffff).toString(16).padStart(4, '0').toUpperCase()}`
+        : `No breakpoint at 0x${(addr & 0xffff).toString(16).padStart(4, '0').toUpperCase()}`;
+    }
     if (firstWord === 'B') {
-      const addr = parseInt(trimmed.split(/\s+/)[1], 16) || this.registers.pc;
-      return `Breakpoint 1 at 0x${addr.toString(16).toUpperCase()}`;
+      const arg = trimmed.split(/\s+/)[1];
+      const addr = arg ? parseInt(arg.replace(/^\$|^0x/i, ''), 16) : this.registers.pc;
+      if (Number.isNaN(addr)) return 'Syntax: B [hexAddr]';
+      const masked = addr & 0xffff;
+      this.breakpoints.add(masked);
+      return `Breakpoint ${this.breakpoints.size} at 0x${masked.toString(16).padStart(4, '0').toUpperCase()}`;
     }
     if (firstWord === 'C') {
-      return 'Continuing.';
+      return this.run6502FromMemory(2000, true);
     }
     if (firstWord === 'SI' || firstWord === 'STEPI' || firstWord === 'STEP') {
-      this.registers.pc = (this.registers.pc + 1) & 0xffff;
-      return `0x${this.registers.pc.toString(16).padStart(4, '0').toUpperCase()} in ?? ()`;
+      const stepRes = this.step6502Instruction();
+      return `${stepRes.line} | A=${this.registers.a.toString(16).padStart(2, '0').toUpperCase()} X=${this.registers.x.toString(16).padStart(2, '0').toUpperCase()} Y=${this.registers.y.toString(16).padStart(2, '0').toUpperCase()} FL=${this.registers.flags.toString(16).padStart(2, '0').toUpperCase()} PC=$${this.registers.pc.toString(16).padStart(4, '0').toUpperCase()}${stepRes.halted ? ' [HALTED]' : ''}`;
     }
     if (firstWord === 'DISAS' || firstWord === 'DISASSEMBLE') {
-      const addr = parseInt(trimmed.split(/\s+/)[1], 16) || this.registers.pc;
-      return this.disassemble(addr, 10).join('\n');
+      const arg = trimmed.split(/\s+/)[1];
+      const addr = arg ? parseInt(arg.replace(/^\$|^0x/i, ''), 16) : this.registers.pc;
+      return this.disassemble(Number.isNaN(addr) ? this.registers.pc : addr & 0xffff, 10).join('\n');
     }
 
     // 10. R (Registers)
@@ -1533,13 +1937,133 @@ box { <-0.12, 0.48, -1.42>, <0.12, 0.72, -1.18> pigment { color rgb <0.72, 0.74,
       if (snap) {
         return formatSceneForMainframeList(snap, this.memory);
       }
-      return (
-        `--- 3D SCENE OBJECTS & VGPU MAP ---\n` +
-        `[1] Cube (mesh) Pos=(0.00, 0.60, -1.30)\n` +
-        `[2] Camera (camera) Pos=(0.82, 0.92, -0.58)\n` +
-        `[3] Light (light) Pos=(-0.56, 1.22, -0.82)\n` +
+      const lines = ['--- 3D SCENE OBJECTS & VGPU MAP (Standalone Core) ---'];
+      const objs: THREE.Object3D[] = [];
+      this.fallbackScene?.traverse((obj) => {
+        if (obj !== this.fallbackScene && obj.name) objs.push(obj);
+      });
+      if (objs.length === 0) {
+        lines.push('(No live 3D viewport attached — 0 standalone scene objects)');
+      } else {
+        objs.forEach((obj, idx) => {
+          lines.push(
+            `[${idx + 1}] ${obj.name} (${obj.type}) Pos=(${obj.position.x.toFixed(2)}, ${obj.position.y.toFixed(2)}, ${obj.position.z.toFixed(2)})`
+          );
+        });
+      }
+      lines.push(
         `VGPU MMAP: $C070=${this.memory[0xc070]} | $C030-$C032=RGB(${this.memory[0xc030]},${this.memory[0xc031]},${this.memory[0xc032]})`
       );
+      return lines.join('\n');
+    }
+
+    // 8a. Redstone Lab, Physics Playground, Quantum & Example Scene CLI bridge
+    if (firstWord === 'RS' || firstWord === 'PHYS' || firstWord === 'QUANTUM' || firstWord === 'SCENE') {
+      const parts = trimmed.split(/\s+/);
+      const sub = (parts[1] || '').toUpperCase();
+      const engine =
+        this.attachedScriptingEngine ??
+        (this.fallbackScriptingEngine ??= new PolyglotScriptingEngine());
+      const api = this.scriptApiProvider
+        ? this.scriptApiProvider()
+        : this.createStandaloneScriptAPI(engine);
+      if (firstWord === 'RS') {
+        const rs = api.labs.redstone;
+        if (sub === 'PLACE' && parts.length >= 6) {
+          const bType = parts[2].toLowerCase();
+          const x = parseInt(parts[3], 10) || 0;
+          const y = parseInt(parts[4], 10) || 0;
+          const z = parseInt(parts[5], 10) || 0;
+          const facing = (parts[6] || 'east').toLowerCase();
+          const delay = parts[7] ? parseInt(parts[7], 10) : undefined;
+          const res = rs.placeBlock?.(bType, facing, x, y, z, delay);
+          return res ? `RS PLACE: ${res.summary}` : 'RS PLACE: Bridge ready (no 3D host)';
+        }
+        if (sub === 'TOGGLE' && parts.length >= 5) {
+          const x = parseInt(parts[2], 10) || 0;
+          const y = parseInt(parts[3], 10) || 0;
+          const z = parseInt(parts[4], 10) || 0;
+          const res = rs.interactAt?.(x, y, z);
+          return res ? `RS TOGGLE: ${res.summary}` : 'RS TOGGLE: Bridge ready';
+        }
+        if (sub === 'REMOVE' && parts.length >= 5) {
+          const ok = rs.removeBlock?.(parseInt(parts[2], 10) || 0, parseInt(parts[3], 10) || 0, parseInt(parts[4], 10) || 0);
+          return `RS REMOVE: ${ok ? 'Removed' : 'Out of bounds'}`;
+        }
+        if (sub === 'STEP') {
+          const ticks = Math.max(1, parseInt(parts[2] || '1', 10) || 1);
+          const st = rs.stepBridge?.(ticks);
+          return st ? `RS STEP(${ticks}): Tick=${st.tickCount} Blocks=${st.nonAirCount} Powered=${st.poweredCount}` : `RS STEP(${ticks}) queued`;
+        }
+        if (sub === 'SYNC') {
+          rs.syncTo3D?.();
+          const st = rs.getBridgeStats?.();
+          return st ? `RS SYNC → 3D: ${st.nonAirCount} blocks (${st.poweredCount} powered, Tick ${st.tickCount})` : 'RS SYNC → 3D complete';
+        }
+        if (sub === 'STATS') {
+          const st = rs.getBridgeStats?.();
+          return st ? `RS STATS: Tick=${st.tickCount} Blocks=${st.nonAirCount} Powered=${st.poweredCount}` : 'RS STATS: unavailable';
+        }
+        return 'Usage: RS <PLACE type x y z [facing] [delay] | TOGGLE x y z | REMOVE x y z | STEP [n] | SYNC | STATS>';
+      }
+      if (firstWord === 'PHYS') {
+        if (sub === 'SIM') {
+          const kind = (parts[2] || 'ocean').toLowerCase() as BlenderSimKind;
+          const steps = Math.max(1, Math.min(120, parseInt(parts[3] || '20', 10) || 20));
+          const power = parts[4] !== undefined ? parseFloat(parts[4]) : undefined;
+          if (api.physics.runBlenderSim) {
+            const r = api.physics.runBlenderSim(kind, steps, power !== undefined ? { redstonePower: power } : undefined);
+            return `PHYS SIM(${kind}, ${steps}): ${r.telemetry} [${r.pointsCount} pts → 3D]`;
+          }
+          const sim = new BlenderSimSuiteController();
+          sim.activeKind = kind;
+          if (power !== undefined) sim.applyRedstoneSignal(power);
+          for (let i = 0; i < steps; i++) sim.step(0.018);
+          return `PHYS SIM(${kind}, ${steps}): ${sim.getTelemetry()}`;
+        }
+        if (sub === 'CLASSICAL') {
+          const lab = (parts[2] || 'nbody').toLowerCase();
+          const steps = Math.max(1, Math.min(200, parseInt(parts[3] || '32', 10) || 32));
+          const r = api.physics.runClassicalLab?.(lab, steps);
+          return r ? `PHYS CLASSICAL(${lab}): ${r.summary} [${r.pointsCount} pts]` : `PHYS CLASSICAL(${lab}) ready`;
+        }
+        return 'Usage: PHYS <SIM kind [steps] [rsPower] | CLASSICAL labId [steps]>';
+      }
+      if (firstWord === 'QUANTUM') {
+        if (sub === 'BELL') {
+          if (api.physics.prepareBellState) {
+            const b = api.physics.prepareBellState();
+            return `QUANTUM BELL |Φ+⟩: S=${b.entropyBits.toFixed(3)} bits | P=[${b.probs.map((p: number) => p.toFixed(2)).join(', ')}]`;
+          }
+          const qc = new QuantumCircuitSim(2);
+          qc.applySingleGate(0, 'H');
+          qc.applyCNOT(0, 1);
+          return `QUANTUM BELL |Φ+⟩: S=${qc.getQubitEntanglementEntropy(0).toFixed(3)} bits`;
+        }
+        if (sub === 'CHSH') {
+          const ch = api.physics.computeChsh ? api.physics.computeChsh(0, 90, 45, 135) : (() => {
+            const raw = computeChshBell(0, 90, 45, 135);
+            return { S: raw.S, absS: Math.abs(raw.S), violatesClassical: raw.violatesLocalRealism };
+          })();
+          return `QUANTUM CHSH: S=${ch.S.toFixed(4)} | |S|=${ch.absS.toFixed(4)} | Violates Bell=${ch.violatesClassical}`;
+        }
+        if (sub === 'LAB') {
+          const lab = (parts[2] || 'schrodinger').toLowerCase();
+          const steps = Math.max(1, Math.min(120, parseInt(parts[3] || '24', 10) || 24));
+          const r = api.physics.runQuantumLab?.(lab, steps);
+          return r ? `QUANTUM LAB(${lab}): ${r.summary}` : `QUANTUM LAB(${lab}) ready`;
+        }
+        return 'Usage: QUANTUM <BELL | CHSH | LAB labId [steps]>';
+      }
+      if (firstWord === 'SCENE' && sub === 'BUILD' && parts[2]) {
+        const sceneId = parts[2].toLowerCase();
+        if (api.physics.buildExampleScene) {
+          const res = api.physics.buildExampleScene(sceneId);
+          return `SCENE BUILD ${sceneId}: ${res.summary}`;
+        }
+        const plan = buildExampleScenePlan(sceneId);
+        return plan ? `SCENE BUILD ${sceneId}: ${plan.summary}` : `SCENE BUILD: Unknown preset '${sceneId}'`;
+      }
     }
 
     // 8b. Mainframe Architecture & Terminal Emulator Commands
@@ -1549,6 +2073,8 @@ box { <-0.12, 0.48, -1.42>, <0.12, 0.72, -1.18> pigment { color rgb <0.72, 0.74,
         `POLYGLOT LANGUAGES    TS <code> | JS <code> | GLSL <code> | WASM <wat/CALL fn>\n` +
         `                      POVRAY <sdl/GEN/EXEC> | LUXRENDER <lxs/GEN/EXEC> | LUXCORE <cfg/GEN/EXEC>\n` +
         `                      PYTHON <bpy/code> (Full access to app.*, objects, physics, materials, rig, workspaces)\n` +
+        `REDSTONE & PHYSICS    RS PLACE/TOGGLE/REMOVE/STEP/SYNC/STATS | PHYS SIM/CLASSICAL\n` +
+        `                      QUANTUM BELL/CHSH/LAB | SCENE BUILD <id>\n` +
         `MAINFRAME / ZINFO     Display Multi-Frame Architecture, OS, Security & Workload\n` +
         `VENDOR <name>         IBM | HP | HONEYWELL | UNISYS\n` +
         `OS <name>             MVS | MVS/ESA | z/OS (OS Evolution Progression)\n` +
@@ -1730,8 +2256,8 @@ box { <-0.12, 0.48, -1.42>, <0.12, 0.72, -1.18> pigment { color rgb <0.72, 0.74,
     this.lights.channelActivity = true;
     this.lights.systemReady = true;
     this.notifyLights();
-    const msg = `[${this.mainframe.emulator}] Connected to ${this.mainframe.vendor} ${this.mainframe.os === 'MVS_ESA' ? 'MVS/ESA' : this.mainframe.os === 'ZOS' ? 'z/OS' : 'MVS'} @ IP ${this.mainframe.ipAddress} | Security: Zero-Virus Isolated`;
-    this.addSpool('SYSTEM', msg, 'Emulator Connected');
+    const msg = `[${this.mainframe.emulator}] Local emulated session bound to ${this.mainframe.vendor} ${this.mainframe.os === 'MVS_ESA' ? 'MVS/ESA' : this.mainframe.os === 'ZOS' ? 'z/OS' : 'MVS'} @ virtual host ${this.mainframe.ipAddress} (in-browser loopback)`;
+    this.addSpool('SYSTEM', msg, 'Emulator Session Open');
     return msg;
   }
 
@@ -2027,6 +2553,14 @@ box { <-0.12, 0.48, -1.42>, <0.12, 0.72, -1.18> pigment { color rgb <0.72, 0.74,
 
     const spoolBody = spoolLines.join('\n');
     this.addSpool('JCL', spoolBody, `${cfg.jobName} (${jobId}) ${steps}STEPS RC=0000`);
+    this.onJclJobSubmitted?.({
+      jobName: cfg.jobName,
+      jobId,
+      owner: notifyTarget.replace(/^USERID\((.*)\)$/i, '$1') || 'IBMUSER',
+      prty: cfg.priority,
+      queue: 'OUTPUT',
+      rc: 'MAXCC=0000',
+    });
     this.lights.run = true;
     this.lights.ioActivity = true;
     this.notifyLights();
@@ -2417,43 +2951,57 @@ box { <-0.12, 0.48, -1.42>, <0.12, 0.72, -1.18> pigment { color rgb <0.72, 0.74,
     if (upper.startsWith('RESEARCH')) {
       const match = line.match(/["'](.*?)["']/);
       const prompt = match ? match[1] : (line.slice(8).trim() || readMmioPromptBuffer(this.memory) || 'Worcester Exascale Data Center Cryogenic Dilution Cycle');
-      this.addSpool('RESEARCH', `Research Topic: ${prompt}\nStatus: Comprehensive 30-Year Fiduciary Ledger Analyzed. Ready.`, 'Deep Research');
-      return `Research initiated: "${prompt}". Results saved to AI Cache.`;
+      if (this.onRunResearch) {
+        const res = this.onRunResearch(prompt);
+        return res?.status || `Dispatched live Gemini research request for: "${prompt}".`;
+      }
+      return `?ERROR: Research requires live server AI host (no host attached for "${prompt}"). Nothing saved to AI Cache.`;
     }
 
     // CANVAS APP [prompt]
     if (upper.startsWith('CANVAS APP') || upper.startsWith('CANVAS_APP')) {
       const match = line.match(/["'](.*?)["']/);
       const prompt = match ? match[1] : (line.replace(/^CANVAS[_ ]APP/i, '').trim() || readMmioPromptBuffer(this.memory) || 'Interactive Solar-Atmospheric Water Generator');
-      const htmlApp = `<!-- Prompt: ${prompt} -->\n<div class="canvas-interactive-app p-4 text-sky-400 font-mono">\n  <h2 class="text-lg font-bold border-b border-sky-800 pb-2">${prompt}</h2>\n  <p class="text-xs text-slate-400 mt-2">Procedural 2D/3D Canvas App compiled via Manhattan Core.</p>\n</div>`;
-      this.addSpool('CANVAS', htmlApp, `Canvas App: ${prompt}`);
-      return `Canvas interactive app generated: "${prompt}". Check Canvas tab.`;
+      const script = buildProceduralCanvasScript(prompt, true);
+      this.addSpool('CANVAS', script, `Canvas App: ${prompt}`);
+      const hookRes = this.onGenerateCanvas?.(prompt, true, script);
+      return hookRes?.status || `Interactive Canvas 2D script generated for: "${prompt}". Check Spool / Canvas tab.`;
     }
 
     // CANVAS [prompt]
     if (upper.startsWith('CANVAS ') && !upper.startsWith('CANVAS APP')) {
       const match = line.match(/["'](.*?)["']/);
       const prompt = match ? match[1] : (line.slice(7).trim() || readMmioPromptBuffer(this.memory) || 'Procedural Canvas Simulation');
-      this.addSpool('CANVAS', `/* Prompt: ${prompt} */\n// Canvas draw script\nctx.fillStyle = '#0f172a';\nctx.fillRect(0,0,width,height);`, `Canvas Script`);
-      return `Canvas graphic generated for: "${prompt}".`;
+      const script = buildProceduralCanvasScript(prompt, false);
+      this.addSpool('CANVAS', script, `Canvas Script: ${prompt}`);
+      const hookRes = this.onGenerateCanvas?.(prompt, false, script);
+      return hookRes?.status || `Canvas 2D draw script generated for: "${prompt}". Check Spool / Canvas tab.`;
     }
 
     // IMAGE [prompt]
     if (upper.startsWith('IMAGE')) {
       const match = line.match(/["'](.*?)["']/);
-      const prompt = match ? match[1] : (line.slice(5).trim() || readMmioPromptBuffer(this.memory) || 'Photorealistic 3D Architecture');
+      const prompt = match ? match[1] : (line.slice(5).trim() || readMmioPromptBuffer(this.memory) || 'Procedural Orbital Geometry');
       const vgpuCtrl = this.attachedVgpuController ?? this.getOrCreateFallbackVgpuController();
       vgpuCtrl.updateFramebufferFromPrompt('texture', prompt);
-      this.addSpool('IMAGE', `Rendered image output (Prompt: ${prompt}) · No text overlay applied.`, 'Generated Image');
-      return `Image generated from: "${prompt}". Saved to AI Cache & VGPU Texture buffer.`;
+      const imgRes = this.onGenerateImage?.(prompt);
+      if (imgRes?.cacheId) {
+        this.addSpool('IMAGE', `Client-side PNG saved (${imgRes.cacheId}, ${imgRes.width ?? 640}x${imgRes.height ?? 360}, ${imgRes.model ?? 'Canvas Raster'}). Prompt: ${prompt}`, 'Generated Image');
+        return `Rendered client-side PNG (${imgRes.cacheId}) for "${prompt}" & updated VGPU texture buffer.`;
+      }
+      this.addSpool('IMAGE', `Updated VGPU texture framebuffer (${prompt}).`, 'VGPU Texture');
+      return `Updated VGPU texture buffer for "${prompt}". (Open Multimedia tab to render/export PNG to AI Cache.)`;
     }
 
     // VIDEO [prompt]
     if (upper.startsWith('VIDEO')) {
       const match = line.match(/["'](.*?)["']/);
       const prompt = match ? match[1] : (line.slice(5).trim() || readMmioPromptBuffer(this.memory) || 'Worcester Exascale Data Center 3D Flythrough');
-      this.addSpool('VIDEO', `10s unique clip generated (Prompt: ${prompt}) · Pure procedural rendering without text overlay.`, 'Video Clip');
-      return `Video clip generated for: "${prompt}". Stream queued in Multimedia Studio.`;
+      if (this.onGenerateVideo) {
+        const res = this.onGenerateVideo(prompt);
+        return res?.status || `Started real WebGL/Canvas WebM recording for "${prompt}" in Multimedia tab.`;
+      }
+      return `?ERROR: Video recording requires a browser Canvas/MediaRecorder host. Nothing queued for "${prompt}".`;
     }
 
     // BLENDER GEN / EXEC
@@ -2470,8 +3018,7 @@ box { <-0.12, 0.48, -1.42>, <0.12, 0.72, -1.18> pigment { color rgb <0.72, 0.74,
           const res = this.executeViaScriptingEngine(latest.content, 'auto');
           return `Blender Script Executed in 3D Scene:\n${res.output.join('\n')}`;
         }
-        this.addSpool('BLENDER', 'Blender Engine executed render job successfully.');
-        return 'Blender Render Executed. Image saved to AI Cache.';
+        return '?ERROR: No BLENDER/LUX script queued in Spool. Run BLENDER GEN "<prompt>" first.';
       }
     }
 
@@ -2488,8 +3035,7 @@ box { <-0.12, 0.48, -1.42>, <0.12, 0.72, -1.18> pigment { color rgb <0.72, 0.74,
           const res = this.executeViaScriptingEngine(latest.content, 'povray');
           return `POV-Ray Executed in 3D Scene:\n${res.output.join('\n')}`;
         }
-        this.addSpool('POVRAY', 'POV-Ray Raytracer executed successfully (Resolution: 1920x1080).');
-        return 'POV-Ray Executed. Frame saved in Multimedia Studio.';
+        return '?ERROR: No POV-Ray script queued in Spool. Run POVRAY GEN "<prompt>" first.';
       }
       const code = upper.startsWith('POVRAY ') ? line.trim().slice(7) : line.trim();
       const res = this.executeViaScriptingEngine(code, 'povray');
@@ -2518,23 +3064,38 @@ box { <-0.12, 0.48, -1.42>, <0.12, 0.72, -1.18> pigment { color rgb <0.72, 0.74,
     if (line.trim().startsWith('//')) {
       const pgmMatch = line.match(/\bEXEC\s+PGM=([A-Za-z0-9_.-]+)/i);
       let execDetail = '';
+      let rc = '0000';
       if (pgmMatch) {
         const progKey = this.findProgramName(pgmMatch[1]);
-        if (progKey && !this.activeJclCallStack.has(progKey)) {
+        if (!progKey) {
+          rc = '0806';
+          execDetail = ` [S806: Program '${pgmMatch[1]}' not found in virtual STEPLIB]`;
+        } else if (this.activeJclCallStack.has(progKey)) {
+          rc = '0012';
+          execDetail = ` [Recursive call blocked for ${progKey}]`;
+        } else {
           const prog = this.programs.get(progKey);
           if (prog) {
             this.activeJclCallStack.add(progKey);
             try {
               const res = this.executeViaScriptingEngine(prog.source, 'auto');
-              execDetail = ` [Executed ${progKey}: ${res.output.slice(0, 3).join(' | ')}]`;
+              if (res.error) {
+                rc = '0012';
+                execDetail = ` [Executed ${progKey} with errors: ${res.error}]`;
+              } else {
+                execDetail = ` [Executed ${progKey}: ${res.output.slice(0, 3).join(' | ')}]`;
+              }
+            } catch (err) {
+              rc = '0012';
+              execDetail = ` [ABEND executing ${progKey}: ${err instanceof Error ? err.message : String(err)}]`;
             } finally {
               this.activeJclCallStack.delete(progKey);
             }
           }
         }
       }
-      this.addSpool('JCL', `JCL Job Executed: ${line}${execDetail}`, 'Mainframe JCL Job');
-      return `JCL: Job submitted to JES2 queue.${execDetail} Return code: 0000.`;
+      this.addSpool('JCL', `JCL Card: ${line}${execDetail} (RC=${rc})`, `JCL RC=${rc}`);
+      return `JCL: Processed statement.${execDetail} Return code: ${rc}.`;
     }
 
     // App-control JS expression shortcut if referencing `app.` / `studio.` / `vgpu.`
@@ -2551,13 +3112,24 @@ box { <-0.12, 0.48, -1.42>, <0.12, 0.72, -1.18> pigment { color rgb <0.72, 0.74,
       return `${assignMatch[1].toUpperCase()} = ${val}`;
     }
 
-    // Direct expression evaluation (e.g. 2+2)
-    try {
-      const val = this.evaluateExpression(line);
-      return String(val);
-    } catch {
-      return `Executed: ${line}`;
+    // Only evaluate bare expressions that look like real math/hex/functions/known variables/strings
+    const isKnownVar = this.variables.has(upper) || ['D0', 'D1', 'A0', 'EAX', 'A', 'X', 'Y'].includes(upper);
+    const isExprLike =
+      isKnownVar ||
+      /^[\d\s+\-*/%().^]+$/.test(line) ||
+      /^(?:\$|0x)[0-9A-Fa-f]+$/i.test(line) ||
+      /^(?:PEEK|INP|FN|CHR\$|STR\$|INT|SIN|COS|ABS|SQRT)\s*\(/i.test(line) ||
+      (/^".*"$/.test(line) || /^'.*'$/.test(line));
+    if (isExprLike) {
+      try {
+        const val = this.evaluateExpression(line);
+        return String(val);
+      } catch {
+        return `?SYNTAX ERROR: ${line}`;
+      }
     }
+
+    return `?SYNTAX ERROR / UNKNOWN COMMAND: ${line}`;
   }
 
   private evaluatePrintExpression(expr: string): string {
@@ -2738,48 +3310,399 @@ box { <-0.12, 0.48, -1.42>, <0.12, 0.72, -1.18> pigment { color rgb <0.72, 0.74,
     return lines;
   }
 
+  private updateZNFlags(val: number) {
+    const b = val & 0xff;
+    if (b === 0) this.registers.flags |= 0x02;
+    else this.registers.flags &= ~0x02;
+    if (b & 0x80) this.registers.flags |= 0x80;
+    else this.registers.flags &= ~0x80;
+  }
+
+  private pushStack8(val: number) {
+    const spOff = this.registers.sp & 0xff;
+    this.memory[0x0100 + spOff] = val & 0xff;
+    this.registers.sp = (this.registers.sp & 0xff00) | ((spOff - 1) & 0xff);
+  }
+
+  private popStack8(): number {
+    const spOff = ((this.registers.sp & 0xff) + 1) & 0xff;
+    this.registers.sp = (this.registers.sp & 0xff00) | spOff;
+    return this.memory[0x0100 + spOff];
+  }
+
+  public step6502Instruction(): { line: string; opcode: number; halted: boolean; addr: number } {
+    const pc = this.registers.pc & 0xffff;
+    const op = this.memory[pc];
+    const b1 = this.memory[(pc + 1) & 0xffff];
+    const b2 = this.memory[(pc + 2) & 0xffff];
+    const abs = b1 | (b2 << 8);
+    const hexAddr = pc.toString(16).padStart(4, '0').toUpperCase();
+    const hex2 = (n: number) => (n & 0xff).toString(16).padStart(2, '0').toUpperCase();
+    const hex4 = (n: number) => (n & 0xffff).toString(16).padStart(4, '0').toUpperCase();
+
+    let line = `${hexAddr}: ${hex2(op)} `;
+    let halted = false;
+    this.cpuStepCount++;
+    this.lights.instructionCounter++;
+    this.lights.cpuActivity = true;
+
+    switch (op) {
+      case 0x00: // BRK
+        this.registers.pc = (pc + 1) & 0xffff;
+        this.isHalted = true;
+        halted = true;
+        line += 'BRK';
+        break;
+      case 0xea: // NOP
+        this.registers.pc = (pc + 1) & 0xffff;
+        line += 'NOP';
+        break;
+      case 0x18: // CLC
+        this.registers.flags &= ~0x01;
+        this.registers.pc = (pc + 1) & 0xffff;
+        line += 'CLC';
+        break;
+      case 0x38: // SEC
+        this.registers.flags |= 0x01;
+        this.registers.pc = (pc + 1) & 0xffff;
+        line += 'SEC';
+        break;
+      case 0xa9: // LDA #imm
+        this.registers.a = b1;
+        this.updateZNFlags(b1);
+        this.registers.pc = (pc + 2) & 0xffff;
+        line += `LDA #$${hex2(b1)}`;
+        break;
+      case 0xa5: // LDA $zp
+        this.registers.a = this.memory[b1];
+        this.updateZNFlags(this.registers.a);
+        this.registers.pc = (pc + 2) & 0xffff;
+        line += `LDA $${hex2(b1)}`;
+        break;
+      case 0xad: // LDA $abs
+        this.registers.a = this.memory[abs];
+        this.updateZNFlags(this.registers.a);
+        this.registers.pc = (pc + 3) & 0xffff;
+        line += `LDA $${hex4(abs)}`;
+        break;
+      case 0xa2: // LDX #imm
+        this.registers.x = b1;
+        this.updateZNFlags(b1);
+        this.registers.pc = (pc + 2) & 0xffff;
+        line += `LDX #$${hex2(b1)}`;
+        break;
+      case 0xa6: // LDX $zp
+        this.registers.x = this.memory[b1];
+        this.updateZNFlags(this.registers.x);
+        this.registers.pc = (pc + 2) & 0xffff;
+        line += `LDX $${hex2(b1)}`;
+        break;
+      case 0xae: // LDX $abs
+        this.registers.x = this.memory[abs];
+        this.updateZNFlags(this.registers.x);
+        this.registers.pc = (pc + 3) & 0xffff;
+        line += `LDX $${hex4(abs)}`;
+        break;
+      case 0xa0: // LDY #imm
+        this.registers.y = b1;
+        this.updateZNFlags(b1);
+        this.registers.pc = (pc + 2) & 0xffff;
+        line += `LDY #$${hex2(b1)}`;
+        break;
+      case 0xa4: // LDY $zp
+        this.registers.y = this.memory[b1];
+        this.updateZNFlags(this.registers.y);
+        this.registers.pc = (pc + 2) & 0xffff;
+        line += `LDY $${hex2(b1)}`;
+        break;
+      case 0xac: // LDY $abs
+        this.registers.y = this.memory[abs];
+        this.updateZNFlags(this.registers.y);
+        this.registers.pc = (pc + 3) & 0xffff;
+        line += `LDY $${hex4(abs)}`;
+        break;
+      case 0x85: // STA $zp
+        this.poke(b1, this.registers.a);
+        this.registers.pc = (pc + 2) & 0xffff;
+        line += `STA $${hex2(b1)}`;
+        break;
+      case 0x8d: // STA $abs
+        this.poke(abs, this.registers.a);
+        this.registers.pc = (pc + 3) & 0xffff;
+        line += `STA $${hex4(abs)}`;
+        break;
+      case 0x86: // STX $zp
+        this.poke(b1, this.registers.x);
+        this.registers.pc = (pc + 2) & 0xffff;
+        line += `STX $${hex2(b1)}`;
+        break;
+      case 0x8e: // STX $abs
+        this.poke(abs, this.registers.x);
+        this.registers.pc = (pc + 3) & 0xffff;
+        line += `STX $${hex4(abs)}`;
+        break;
+      case 0x84: // STY $zp
+        this.poke(b1, this.registers.y);
+        this.registers.pc = (pc + 2) & 0xffff;
+        line += `STY $${hex2(b1)}`;
+        break;
+      case 0x8c: // STY $abs
+        this.poke(abs, this.registers.y);
+        this.registers.pc = (pc + 3) & 0xffff;
+        line += `STY $${hex4(abs)}`;
+        break;
+      case 0x69: { // ADC #imm
+        const carry = this.registers.flags & 0x01;
+        const sum = this.registers.a + b1 + carry;
+        if (sum > 0xff) this.registers.flags |= 0x01;
+        else this.registers.flags &= ~0x01;
+        this.registers.a = sum & 0xff;
+        this.updateZNFlags(this.registers.a);
+        this.registers.pc = (pc + 2) & 0xffff;
+        line += `ADC #$${hex2(b1)}`;
+        break;
+      }
+      case 0xe9: { // SBC #imm
+        const borrow = this.registers.flags & 0x01 ? 0 : 1;
+        const diff = this.registers.a - b1 - borrow;
+        if (diff >= 0) this.registers.flags |= 0x01;
+        else this.registers.flags &= ~0x01;
+        this.registers.a = diff & 0xff;
+        this.updateZNFlags(this.registers.a);
+        this.registers.pc = (pc + 2) & 0xffff;
+        line += `SBC #$${hex2(b1)}`;
+        break;
+      }
+      case 0x29: // AND #imm
+        this.registers.a &= b1;
+        this.updateZNFlags(this.registers.a);
+        this.registers.pc = (pc + 2) & 0xffff;
+        line += `AND #$${hex2(b1)}`;
+        break;
+      case 0x09: // ORA #imm
+        this.registers.a |= b1;
+        this.updateZNFlags(this.registers.a);
+        this.registers.pc = (pc + 2) & 0xffff;
+        line += `ORA #$${hex2(b1)}`;
+        break;
+      case 0x49: // EOR #imm
+        this.registers.a ^= b1;
+        this.updateZNFlags(this.registers.a);
+        this.registers.pc = (pc + 2) & 0xffff;
+        line += `EOR #$${hex2(b1)}`;
+        break;
+      case 0xc9: { // CMP #imm
+        const diff = this.registers.a - b1;
+        if (this.registers.a >= b1) this.registers.flags |= 0x01;
+        else this.registers.flags &= ~0x01;
+        this.updateZNFlags(diff);
+        this.registers.pc = (pc + 2) & 0xffff;
+        line += `CMP #$${hex2(b1)}`;
+        break;
+      }
+      case 0xe8: // INX
+        this.registers.x = (this.registers.x + 1) & 0xff;
+        this.updateZNFlags(this.registers.x);
+        this.registers.pc = (pc + 1) & 0xffff;
+        line += 'INX';
+        break;
+      case 0xc8: // INY
+        this.registers.y = (this.registers.y + 1) & 0xff;
+        this.updateZNFlags(this.registers.y);
+        this.registers.pc = (pc + 1) & 0xffff;
+        line += 'INY';
+        break;
+      case 0xca: // DEX
+        this.registers.x = (this.registers.x - 1) & 0xff;
+        this.updateZNFlags(this.registers.x);
+        this.registers.pc = (pc + 1) & 0xffff;
+        line += 'DEX';
+        break;
+      case 0x88: // DEY
+        this.registers.y = (this.registers.y - 1) & 0xff;
+        this.updateZNFlags(this.registers.y);
+        this.registers.pc = (pc + 1) & 0xffff;
+        line += 'DEY';
+        break;
+      case 0xaa: // TAX
+        this.registers.x = this.registers.a;
+        this.updateZNFlags(this.registers.x);
+        this.registers.pc = (pc + 1) & 0xffff;
+        line += 'TAX';
+        break;
+      case 0x8a: // TXA
+        this.registers.a = this.registers.x;
+        this.updateZNFlags(this.registers.a);
+        this.registers.pc = (pc + 1) & 0xffff;
+        line += 'TXA';
+        break;
+      case 0xa8: // TAY
+        this.registers.y = this.registers.a;
+        this.updateZNFlags(this.registers.y);
+        this.registers.pc = (pc + 1) & 0xffff;
+        line += 'TAY';
+        break;
+      case 0x98: // TYA
+        this.registers.a = this.registers.y;
+        this.updateZNFlags(this.registers.a);
+        this.registers.pc = (pc + 1) & 0xffff;
+        line += 'TYA';
+        break;
+      case 0x48: // PHA
+        this.pushStack8(this.registers.a);
+        this.registers.pc = (pc + 1) & 0xffff;
+        line += 'PHA';
+        break;
+      case 0x68: // PLA
+        this.registers.a = this.popStack8();
+        this.updateZNFlags(this.registers.a);
+        this.registers.pc = (pc + 1) & 0xffff;
+        line += 'PLA';
+        break;
+      case 0x4c: // JMP $abs
+        this.registers.pc = abs;
+        line += `JMP $${hex4(abs)}`;
+        break;
+      case 0x20: { // JSR $abs
+        const ret = (pc + 2) & 0xffff;
+        this.pushStack8((ret >> 8) & 0xff);
+        this.pushStack8(ret & 0xff);
+        this.registers.pc = abs;
+        line += `JSR $${hex4(abs)}`;
+        break;
+      }
+      case 0x60: { // RTS
+        const lo = this.popStack8();
+        const hi = this.popStack8();
+        this.registers.pc = (((hi << 8) | lo) + 1) & 0xffff;
+        line += 'RTS';
+        break;
+      }
+      case 0xd0: { // BNE rel
+        const rel = b1 > 127 ? b1 - 256 : b1;
+        this.registers.pc = ((this.registers.flags & 0x02) === 0 ? pc + 2 + rel : pc + 2) & 0xffff;
+        line += `BNE $${hex4(this.registers.pc)}`;
+        break;
+      }
+      case 0xf0: { // BEQ rel
+        const rel = b1 > 127 ? b1 - 256 : b1;
+        this.registers.pc = ((this.registers.flags & 0x02) !== 0 ? pc + 2 + rel : pc + 2) & 0xffff;
+        line += `BEQ $${hex4(this.registers.pc)}`;
+        break;
+      }
+      default:
+        this.isHalted = true;
+        halted = true;
+        line += `ILLEGAL/UNKNOWN OPCODE $${hex2(op)}`;
+        break;
+    }
+
+    this.lights.addressRegister = this.registers.pc;
+    this.notifyLights();
+    return { line, opcode: op, halted, addr: pc };
+  }
+
+  public run6502FromMemory(maxSteps = 2000, skipInitialBreakpoint = false): string {
+    this.isHalted = false;
+    let steps = 0;
+    let stopReason = `Stopped after max ${maxSteps} steps`;
+    while (steps < maxSteps) {
+      const pc = this.registers.pc & 0xffff;
+      if (this.breakpoints.has(pc) && !(skipInitialBreakpoint && steps === 0)) {
+        stopReason = `Breakpoint hit at 0x${pc.toString(16).padStart(4, '0').toUpperCase()}`;
+        break;
+      }
+      const res = this.step6502Instruction();
+      steps++;
+      if (res.halted) {
+        stopReason = res.line;
+        break;
+      }
+    }
+    const r = this.registers;
+    return `${stopReason} | ${steps} instruction(s) executed | A=$${r.a.toString(16).padStart(2, '0').toUpperCase()} X=$${r.x.toString(16).padStart(2, '0').toUpperCase()} Y=$${r.y.toString(16).padStart(2, '0').toUpperCase()} PC=$${r.pc.toString(16).padStart(4, '0').toUpperCase()} FL=$${r.flags.toString(16).padStart(2, '0').toUpperCase()}`;
+  }
+
   // Disassembler
   public disassemble(start: number, count: number = 12): string[] {
     const lines: string[] = [];
-    let cur = start;
-    const opnames: Record<number, string> = {
-      0x00: 'BRK',
-      0x18: 'CLC',
-      0x20: 'JSR',
-      0x38: 'SEC',
-      0x4c: 'JMP',
-      0x60: 'RTS',
-      0x85: 'STA $',
-      0xa0: 'LDY #$',
-      0xa2: 'LDX #$',
-      0xa5: 'LDA $',
-      0xa9: 'LDA #$',
-      0xbd: 'LDA $,X',
-      0xd0: 'BNE $',
-      0xea: 'NOP',
-      0xf0: 'BEQ $',
+    let cur = start & 0xffff;
+    const opnames: Record<number, { mnem: string; mode: 'imp' | 'imm' | 'zp' | 'abs' | 'rel' }> = {
+      0x00: { mnem: 'BRK', mode: 'imp' },
+      0x09: { mnem: 'ORA', mode: 'imm' },
+      0x18: { mnem: 'CLC', mode: 'imp' },
+      0x20: { mnem: 'JSR', mode: 'abs' },
+      0x29: { mnem: 'AND', mode: 'imm' },
+      0x38: { mnem: 'SEC', mode: 'imp' },
+      0x48: { mnem: 'PHA', mode: 'imp' },
+      0x49: { mnem: 'EOR', mode: 'imm' },
+      0x4c: { mnem: 'JMP', mode: 'abs' },
+      0x60: { mnem: 'RTS', mode: 'imp' },
+      0x68: { mnem: 'PLA', mode: 'imp' },
+      0x69: { mnem: 'ADC', mode: 'imm' },
+      0x84: { mnem: 'STY', mode: 'zp' },
+      0x85: { mnem: 'STA', mode: 'zp' },
+      0x86: { mnem: 'STX', mode: 'zp' },
+      0x88: { mnem: 'DEY', mode: 'imp' },
+      0x8a: { mnem: 'TXA', mode: 'imp' },
+      0x8c: { mnem: 'STY', mode: 'abs' },
+      0x8d: { mnem: 'STA', mode: 'abs' },
+      0x8e: { mnem: 'STX', mode: 'abs' },
+      0x98: { mnem: 'TYA', mode: 'imp' },
+      0xa0: { mnem: 'LDY', mode: 'imm' },
+      0xa2: { mnem: 'LDX', mode: 'imm' },
+      0xa4: { mnem: 'LDY', mode: 'zp' },
+      0xa5: { mnem: 'LDA', mode: 'zp' },
+      0xa6: { mnem: 'LDX', mode: 'zp' },
+      0xa8: { mnem: 'TAY', mode: 'imp' },
+      0xa9: { mnem: 'LDA', mode: 'imm' },
+      0xaa: { mnem: 'TAX', mode: 'imp' },
+      0xac: { mnem: 'LDY', mode: 'abs' },
+      0xad: { mnem: 'LDA', mode: 'abs' },
+      0xae: { mnem: 'LDX', mode: 'abs' },
+      0xc8: { mnem: 'INY', mode: 'imp' },
+      0xc9: { mnem: 'CMP', mode: 'imm' },
+      0xca: { mnem: 'DEX', mode: 'imp' },
+      0xd0: { mnem: 'BNE', mode: 'rel' },
+      0xe8: { mnem: 'INX', mode: 'imp' },
+      0xe9: { mnem: 'SBC', mode: 'imm' },
+      0xea: { mnem: 'NOP', mode: 'imp' },
+      0xf0: { mnem: 'BEQ', mode: 'rel' },
     };
 
     for (let i = 0; i < count; i++) {
-      const op = this.memory[cur];
-      const name = opnames[op] || `DB $${op.toString(16).padStart(2, '0').toUpperCase()}`;
-      const addrStr = cur.toString(16).padStart(4, '0').toUpperCase();
+      const op = this.memory[cur & 0xffff];
+      const bp = this.breakpoints.has(cur & 0xffff) ? '*' : ' ';
+      const addrStr = (cur & 0xffff).toString(16).padStart(4, '0').toUpperCase();
+      const opHex = op.toString(16).padStart(2, '0').toUpperCase();
+      const def = opnames[op];
+      if (!def) {
+        lines.push(`${bp}${addrStr}  ${opHex}        DB $${opHex}`);
+        cur = (cur + 1) & 0xffff;
+        continue;
+      }
+      const b1 = this.memory[(cur + 1) & 0xffff];
+      const b2 = this.memory[(cur + 2) & 0xffff];
       let operandStr = '';
       let step = 1;
-
-      if (op === 0xa9 || op === 0xa2 || op === 0xa0) {
-        operandStr = `#$${this.memory[cur + 1].toString(16).padStart(2, '0').toUpperCase()}`;
+      if (def.mode === 'imm') {
+        operandStr = `#$${b1.toString(16).padStart(2, '0').toUpperCase()}`;
         step = 2;
-      } else if (op === 0x85 || op === 0xa5) {
-        operandStr = `$${this.memory[cur + 1].toString(16).padStart(2, '0').toUpperCase()}`;
+      } else if (def.mode === 'zp') {
+        operandStr = `$${b1.toString(16).padStart(2, '0').toUpperCase()}`;
         step = 2;
-      } else if (op === 0x4c || op === 0x20) {
-        const target = this.memory[cur + 1] | (this.memory[cur + 2] << 8);
+      } else if (def.mode === 'abs') {
+        const target = b1 | (b2 << 8);
         operandStr = `$${target.toString(16).padStart(4, '0').toUpperCase()}`;
         step = 3;
+      } else if (def.mode === 'rel') {
+        const rel = b1 > 127 ? b1 - 256 : b1;
+        const target = (cur + 2 + rel) & 0xffff;
+        operandStr = `$${target.toString(16).padStart(4, '0').toUpperCase()}`;
+        step = 2;
       }
-      lines.push(`${addrStr}  ${op.toString(16).padStart(2, '0').toUpperCase()}        ${name} ${operandStr}`);
-      cur += step;
+      lines.push(`${bp}${addrStr}  ${opHex}        ${def.mnem} ${operandStr}`.trimEnd());
+      cur = (cur + step) & 0xffff;
     }
     return lines;
   }
@@ -3664,4 +4587,93 @@ module cpu6502_micro (
 endmodule`);
   }
 }
+
+export function buildProceduralCanvasScript(prompt: string, isApp: boolean): string {
+  const safeTitle = (prompt || 'Procedural Canvas Simulation').replace(/[`$\\]/g, ' ').slice(0, 64);
+  const lower = safeTitle.toLowerCase();
+  let h = 2166136261;
+  for (let i = 0; i < safeTitle.length; i++) {
+    h ^= safeTitle.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const seed = Math.abs(h >>> 0) % 360;
+  const theme = /solar|mars|fire|thermal|water|reactor/.test(lower)
+    ? { bg: '#100c14', a: '#f59e0b', b: '#fb7185', c: '#38bdf8' }
+    : /forest|bio|ocean|hydro|green|aqua/.test(lower)
+    ? { bg: '#051618', a: '#10b981', b: '#38bdf8', c: '#a7f3d0' }
+    : { bg: '#08101e', a: '#38bdf8', b: '#818cf8', c: '#fbbf24' };
+  const mode = /wave|audio|signal|pulse|water/.test(lower)
+    ? 'wave'
+    : /grid|data|center|matrix|city|circuit/.test(lower)
+    ? 'grid'
+    : 'orbital';
+
+  return `// Executable Canvas 2D ${isApp ? 'Interactive App' : 'Simulation'}
+// Prompt: ${safeTitle}
+// Arguments provided: ctx, width, height, time, mouse { x, y, down }
+const cx = width * 0.5 + (mouse.x - width * 0.5) * ${isApp ? '0.28' : '0.08'};
+const cy = height * 0.5 + (mouse.y - height * 0.5) * ${isApp ? '0.28' : '0.08'};
+ctx.fillStyle = '${theme.bg}';
+ctx.fillRect(0, 0, width, height);
+const grad = ctx.createRadialGradient(cx, cy, 12, cx, cy, Math.max(width, height) * 0.55);
+grad.addColorStop(0, '${theme.a}44');
+grad.addColorStop(1, 'rgba(0,0,0,0)');
+ctx.fillStyle = grad;
+ctx.fillRect(0, 0, width, height);
+
+${
+  mode === 'wave'
+    ? `for (let l = 0; l < 7; l++) {
+  ctx.beginPath();
+  ctx.strokeStyle = l % 2 === 0 ? '${theme.a}' : '${theme.b}';
+  ctx.lineWidth = 1.6 + (l % 3) * 0.6;
+  for (let x = 0; x <= width; x += 8) {
+    const amp = 24 + l * 8 + (mouse.down ? 28 : 0);
+    const y = cy + Math.sin(x * 0.015 + time * (1.2 + l * 0.25) + l + ${seed * 0.01}) * amp * Math.cos(x * 0.004 - time * 0.4);
+    if (x === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+}`
+    : mode === 'grid'
+    ? `const step = 38;
+for (let y = 20; y < height; y += step) {
+  for (let x = 20; x < width; x += step) {
+    const d = Math.hypot(x - cx, y - cy);
+    const pulse = 0.5 + 0.5 * Math.sin(d * 0.035 - time * 3.0 + ${seed * 0.02});
+    const sz = 4 + pulse * (mouse.down ? 16 : 10);
+    ctx.fillStyle = pulse > 0.72 ? '${theme.c}' : pulse > 0.4 ? '${theme.a}' : '${theme.b}';
+    ctx.fillRect(x - sz * 0.5, y - sz * 0.5, sz, sz);
+  }
+}`
+    : `const rings = 9;
+for (let r = 1; r <= rings; r++) {
+  const rad = r * 22 + Math.sin(time * 1.4 + r * 0.6) * (mouse.down ? 16 : 6);
+  ctx.strokeStyle = r % 3 === 0 ? '${theme.c}' : r % 2 === 0 ? '${theme.b}' : '${theme.a}';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(cx, cy, Math.max(8, rad), 0, Math.PI * 2);
+  ctx.stroke();
+  const count = 4 + r;
+  for (let i = 0; i < count; i++) {
+    const ang = (i / count) * Math.PI * 2 + time * (0.35 + (r % 2 ? 0.2 : -0.15)) + ${seed * 0.01};
+    const px = cx + Math.cos(ang) * rad;
+    const py = cy + Math.sin(ang) * rad;
+    ctx.fillStyle = i % 2 === 0 ? '${theme.a}' : '${theme.c}';
+    ctx.beginPath();
+    ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}`
+}
+
+ctx.fillStyle = '${theme.c}';
+ctx.font = 'bold 12px "Courier New", monospace';
+ctx.fillText('${safeTitle.replace(/'/g, '')}', 18, 24);
+ctx.fillStyle = '#94a3b8';
+ctx.font = '11px "Courier New", monospace';
+ctx.fillText('${mode.toUpperCase()} · t=' + time.toFixed(1) + 's · mouse=(' + Math.round(mouse.x) + ',' + Math.round(mouse.y) + ')', 18, height - 16);
+`;
+}
+
 

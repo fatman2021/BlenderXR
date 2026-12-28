@@ -1,5 +1,6 @@
-// Real-time Live 3D Scene & Cornell Box VCM / Path Tracer
+// Real-time Live 3D Scene, Cornell Box & Quest Optical (Water + Glass) Path Tracer
 import type { ViewportSceneObjectSummary, ViewportSceneSnapshot } from './viewportTabSync';
+import { refractRay, schlickFresnel } from './apolloGraphicsStandard';
 
 export type OpticalRenderProfile =
   | 'standard_pbr'
@@ -202,18 +203,18 @@ export class RaytracerEngine {
   public isRendering: boolean = false;
   public currentSample: number = 0;
   public maxSamples: number = 64;
-  public maxBounces: number = 3;
-  public mode: 'scene' | 'cornell' = 'scene';
+  public maxBounces: number = 4;
+  public mode: 'scene' | 'cornell' | 'quest' = 'scene';
   public opticalProfile: OpticalRenderProfile = 'standard_pbr';
   public denoiseEnabled: boolean = true;
   public exposure: number = 1.0;
   public syncedSnapshot: ViewportSceneSnapshot | null = null;
   private animFrameId: number | null = null;
 
-  // Low-resolution progressive buffer (160x160) for fast real-time sampling
+  // Progressive buffer (160x160 default, 192x192 in Quest optical mode)
   private renderWidth: number = 160;
   private renderHeight: number = 160;
-  private accumBuffer: Float32Array = new Float32Array(160 * 160 * 3);
+  private accumBuffer: Float32Array = new Float32Array(192 * 192 * 3);
   private previewImageData: ImageData | null = null;
 
   public setCanvas(canvas: HTMLCanvasElement) {
@@ -233,7 +234,7 @@ export class RaytracerEngine {
     }
   }
 
-  public setRenderMode(mode: 'scene' | 'cornell') {
+  public setRenderMode(mode: 'scene' | 'cornell' | 'quest') {
     this.mode = mode;
     if (this.canvas && this.ctx && !this.isRendering) {
       this.drawPreview();
@@ -270,8 +271,8 @@ export class RaytracerEngine {
   // Draw initial sharp preview scene onto canvas immediately so it is never black
   public drawPreview() {
     if (!this.canvas || !this.ctx) return;
-    this.renderWidth = 160;
-    this.renderHeight = 160;
+    this.renderWidth = this.mode === 'quest' ? 192 : 160;
+    this.renderHeight = this.mode === 'quest' ? 192 : 160;
     this.accumBuffer.fill(0);
     this.currentSample = 0;
 
@@ -343,13 +344,64 @@ export class RaytracerEngine {
   private renderPass(width: number, height: number, imgData: ImageData) {
     const data = imgData.data;
     const snap = this.syncedSnapshot;
+    const useQuest = this.mode === 'quest';
     const useLiveScene =
       this.mode === 'scene' &&
       snap !== null &&
       snap.objects.some((o) => o.visible && (o.type === 'mesh' || o.type === 'armature'));
 
-    const camPos = useLiveScene ? snap!.cameraPosition : [0, 1.0, 3.0];
-    const camTarget = useLiveScene ? snap!.cameraTarget : [0, 1.0, 0];
+    let camPos = useQuest
+      ? [0, 1.45, 4.15]
+      : useLiveScene
+      ? [...snap!.cameraPosition]
+      : [0, 1.0, 3.0];
+    let camTarget = useQuest
+      ? [0, 0.72, -1.2]
+      : useLiveScene
+      ? [...snap!.cameraTarget]
+      : [0, 1.0, 0];
+
+    if (useLiveScene && snap) {
+      const heroObjs = snap.objects.filter((o) => {
+        if (!o.visible || (o.type !== 'mesh' && o.type !== 'armature')) return false;
+        const lower = (o.name || '').toLowerCase();
+        const isGround =
+          lower.endsWith('_ground') ||
+          lower.includes('cloud') ||
+          (o.halfExtents[1] < 0.25 && Math.max(o.halfExtents[0], o.halfExtents[2]) > 8);
+        return !isGround;
+      });
+      if (heroObjs.length > 0) {
+        let minX = Infinity, minY = Infinity, minZ = Infinity;
+        let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+        for (const o of heroObjs) {
+          minX = Math.min(minX, o.position[0] - o.halfExtents[0]);
+          minY = Math.min(minY, o.position[1] - o.halfExtents[1]);
+          minZ = Math.min(minZ, o.position[2] - o.halfExtents[2]);
+          maxX = Math.max(maxX, o.position[0] + o.halfExtents[0]);
+          maxY = Math.max(maxY, o.position[1] + o.halfExtents[1]);
+          maxZ = Math.max(maxZ, o.position[2] + o.halfExtents[2]);
+        }
+        const cx = (minX + maxX) * 0.5;
+        const cy = (minY + maxY) * 0.5;
+        const cz = (minZ + maxZ) * 0.5;
+        const radius = Math.max(
+          1.2,
+          Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) * 0.5
+        );
+        const curDist = Math.hypot(
+          camPos[0] - camTarget[0],
+          camPos[1] - camTarget[1],
+          camPos[2] - camTarget[2]
+        );
+        const offsetFromHero = Math.hypot(camPos[0] - cx, camPos[1] - cy, camPos[2] - cz);
+        if (curDist > radius * 3.2 || offsetFromHero > radius * 3.8 || curDist < 0.2) {
+          camTarget = [cx, cy, cz];
+          camPos = [cx + radius * 1.15, Math.max(cy + radius * 0.45, 2.2), cz + radius * 1.45];
+        }
+      }
+    }
+
     const forward = this.normalize([
       camTarget[0] - camPos[0],
       camTarget[1] - camPos[1],
@@ -361,7 +413,7 @@ export class RaytracerEngine {
 
     const optSpec = this.getOpticalProfileSpec();
     const aspect = width / height;
-    const baseFovDeg = useLiveScene ? snap!.cameraFov || 50 : 45;
+    const baseFovDeg = useQuest ? 42 : useLiveScene ? snap!.cameraFov || 50 : 45;
     const fovDeg = Math.max(18, Math.min(92, baseFovDeg * optSpec.fovScale));
     const fov = Math.tan((fovDeg * Math.PI) / 360);
 
@@ -378,15 +430,18 @@ export class RaytracerEngine {
         const rayOrigin = optSpec.dofBlur > 0
           ? [camPos[0] + lensJx * 0.6, camPos[1] + lensJy * 0.6, camPos[2]]
           : camPos;
-        const rayDir = useLiveScene
-          ? this.normalize([
-              forward[0] + right[0] * sx + up[0] * sy,
-              forward[1] + right[1] * sx + up[1] * sy,
-              forward[2] + right[2] * sx + up[2] * sy,
-            ])
-          : this.normalize([sx, sy, -1]);
+        const rayDir =
+          useLiveScene || useQuest
+            ? this.normalize([
+                forward[0] + right[0] * sx + up[0] * sy,
+                forward[1] + right[1] * sx + up[1] * sy,
+                forward[2] + right[2] * sx + up[2] * sy,
+              ])
+            : this.normalize([sx, sy, -1]);
 
-        const color = useLiveScene
+        const color = useQuest
+          ? this.traceQuestRay(rayOrigin, rayDir, 0)
+          : useLiveScene
           ? this.traceSceneRay(rayOrigin, rayDir, snap!, 0)
           : this.traceRay(rayOrigin, rayDir, 0);
 
@@ -432,13 +487,15 @@ export class RaytracerEngine {
     let hitObj: ViewportSceneObjectSummary | null = null;
     let hitFloor = false;
 
-    // 1. Check studio floor at y = 0.48
+    // 1. Check studio / ground floor plane at y = 0 (or legacy 0.48 for small studio scenes)
     if (Math.abs(dir[1]) > 1e-5) {
-      const tFloor = (0.48 - origin[1]) / dir[1];
+      const floorY = snap.objects.length > 6 ? 0.0 : 0.48;
+      const tFloor = (floorY - origin[1]) / dir[1];
       if (tFloor > 1e-4 && tFloor < tMin) {
         const fx = origin[0] + tFloor * dir[0];
         const fz = origin[2] + tFloor * dir[2];
-        if (Math.abs(fx) < 6 && Math.abs(fz + 1.3) < 6) {
+        const bound = snap.objects.length > 6 ? 90 : 12;
+        if (Math.abs(fx) < bound && Math.abs(fz) < bound) {
           tMin = tFloor;
           hitFloor = true;
           hitNormal = dir[1] < 0 ? [0, 1, 0] : [0, -1, 0];
@@ -478,7 +535,13 @@ export class RaytracerEngine {
     }
 
     if (!hitObj && !hitFloor) {
-      return this.hexToRgb(snap.worldBgColor);
+      const baseBg = this.hexToRgb(snap.worldBgColor);
+      const t = Math.max(0, Math.min(1, dir[1] * 0.65 + 0.35));
+      return [
+        Math.max(0.06, baseBg[0] * (0.7 + 0.6 * (1 - t)) + 0.14 * (1 - t)),
+        Math.max(0.09, baseBg[1] * (0.75 + 0.55 * (1 - t)) + 0.22 * (1 - t)),
+        Math.max(0.14, baseBg[2] * (0.85 + 0.4 * (1 - t)) + 0.34 * (1 - t)),
+      ];
     }
 
     const hitPoint = [
@@ -669,6 +732,228 @@ export class RaytracerEngine {
       }
     }
     return tNear > 1e-4 ? { t: tNear, normal } : null;
+  }
+
+  /**
+   * Optical Sky dome matching sunset atmospheric scattering & Mie solar corona.
+   */
+  private sampleQuestSky(dir: number[]): [number, number, number] {
+    const sunDir = this.normalize([0.28, 0.24, -0.93]);
+    const t = Math.max(0, Math.min(1, dir[1] * 0.5 + 0.5));
+    const horizonGlow = Math.pow(1 - Math.abs(dir[1]), 4.2);
+    let r = 0.06 + (1 - t) * 0.14 + horizonGlow * 0.88;
+    let g = 0.14 + (1 - t) * 0.22 + horizonGlow * 0.44;
+    let b = 0.36 + t * 0.28 + horizonGlow * 0.22;
+
+    const sunDot = Math.max(0, dir[0] * sunDir[0] + dir[1] * sunDir[1] + dir[2] * sunDir[2]);
+    const corona = Math.pow(sunDot, 18) * 1.45;
+    const disk = Math.pow(sunDot, 360) * 9.5;
+    r += corona * 1.0 + disk * 1.0;
+    g += corona * 0.72 + disk * 0.92;
+    b += corona * 0.4 + disk * 0.75;
+    return [r, g, b];
+  }
+
+  /**
+   * Quest: A Long Ray's Journey Into Light (1985 Apollo/Domain homage, AAA optical target).
+   * Features real Snell's law dielectric glass refraction, Schlick Fresnel reflections,
+   * Beer-Lambert absorption, rippled water reflections, and glass-focused caustics.
+   */
+  private traceQuestRay(origin: number[], dir: number[], depth: number): [number, number, number] {
+    if (depth > Math.max(4, this.maxBounces)) return this.sampleQuestSky(dir);
+
+    const sunDir = this.normalize([0.28, 0.24, -0.93]);
+    let tMin = Infinity;
+    let hitKind: 'none' | 'water' | 'plinth' | 'glass_aqua' | 'chrome' | 'glass_amber' = 'none';
+    let hitNormal: [number, number, number] = [0, 1, 0];
+
+    // 1. Rippled reflective water plane at y = 0
+    if (dir[1] < -1e-4) {
+      const tWater = (0 - origin[1]) / dir[1];
+      if (tWater > 1e-4 && tWater < tMin) {
+        tMin = tWater;
+        hitKind = 'water';
+        const wx = origin[0] + tWater * dir[0];
+        const wz = origin[2] + tWater * dir[2];
+        const rippleX = Math.cos(wx * 5.2 + wz * 2.1) * 0.045 + Math.cos(wx * 11.4 - wz * 4.3) * 0.022;
+        const rippleZ = Math.sin(wz * 4.8 - wx * 1.9) * 0.045 + Math.sin(wz * 9.6 + wx * 3.1) * 0.022;
+        const n = this.normalize([-rippleX, 1, -rippleZ]);
+        hitNormal = [n[0], n[1], n[2]];
+      }
+    }
+
+    // 2. Checkered marble optical plinth resting in the water
+    const plinthHit = this.intersectAABB(origin, dir, [-2.15, 0.0, -2.5], [2.15, 0.28, 0.3]);
+    if (plinthHit && plinthHit.t > 1e-4 && plinthHit.t < tMin) {
+      tMin = plinthHit.t;
+      hitKind = 'plinth';
+      hitNormal = [plinthHit.normal[0], plinthHit.normal[1], plinthHit.normal[2]];
+    }
+
+    // 3. Refractive aqua optical glass sphere (IOR 1.52, center left-front)
+    const aquaCenter: [number, number, number] = [-0.95, 0.96, -0.75];
+    const tAqua = this.intersectSphereAny(origin, dir, aquaCenter, 0.68);
+    if (tAqua > 1e-4 && tAqua < tMin) {
+      tMin = tAqua;
+      hitKind = 'glass_aqua';
+      const hp = [origin[0] + tAqua * dir[0], origin[1] + tAqua * dir[1], origin[2] + tAqua * dir[2]];
+      const n = this.normalize([hp[0] - aquaCenter[0], hp[1] - aquaCenter[1], hp[2] - aquaCenter[2]]);
+      hitNormal = [n[0], n[1], n[2]];
+    }
+
+    // 4. Precision Romulus-D mirror chrome sphere (center-back)
+    const chromeCenter: [number, number, number] = [0.22, 1.06, -1.65];
+    const tChrome = this.intersectSphereAny(origin, dir, chromeCenter, 0.78);
+    if (tChrome > 1e-4 && tChrome < tMin) {
+      tMin = tChrome;
+      hitKind = 'chrome';
+      const hp = [origin[0] + tChrome * dir[0], origin[1] + tChrome * dir[1], origin[2] + tChrome * dir[2]];
+      const n = this.normalize([hp[0] - chromeCenter[0], hp[1] - chromeCenter[1], hp[2] - chromeCenter[2]]);
+      hitNormal = [n[0], n[1], n[2]];
+    }
+
+    // 5. Warm amber refractive crystal sphere (right-front)
+    const amberCenter: [number, number, number] = [1.18, 0.82, -0.58];
+    const tAmber = this.intersectSphereAny(origin, dir, amberCenter, 0.54);
+    if (tAmber > 1e-4 && tAmber < tMin) {
+      tMin = tAmber;
+      hitKind = 'glass_amber';
+      const hp = [origin[0] + tAmber * dir[0], origin[1] + tAmber * dir[1], origin[2] + tAmber * dir[2]];
+      const n = this.normalize([hp[0] - amberCenter[0], hp[1] - amberCenter[1], hp[2] - amberCenter[2]]);
+      hitNormal = [n[0], n[1], n[2]];
+    }
+
+    if (hitKind === 'none') {
+      return this.sampleQuestSky(dir);
+    }
+
+    const hp = [origin[0] + tMin * dir[0], origin[1] + tMin * dir[1], origin[2] + tMin * dir[2]];
+    const dotDN = dir[0] * hitNormal[0] + dir[1] * hitNormal[1] + dir[2] * hitNormal[2];
+    const reflDir = this.normalize([
+      dir[0] - 2 * dotDN * hitNormal[0],
+      dir[1] - 2 * dotDN * hitNormal[1],
+      dir[2] - 2 * dotDN * hitNormal[2],
+    ]);
+
+    if (hitKind === 'chrome') {
+      const refl = this.traceQuestRay(
+        [hp[0] + hitNormal[0] * 1e-3, hp[1] + hitNormal[1] * 1e-3, hp[2] + hitNormal[2] * 1e-3],
+        reflDir,
+        depth + 1
+      );
+      const specSun = Math.pow(Math.max(0, reflDir[0] * sunDir[0] + reflDir[1] * sunDir[1] + reflDir[2] * sunDir[2]), 180) * 4.5;
+      return [refl[0] * 0.92 + specSun, refl[1] * 0.94 + specSun * 0.92, refl[2] * 0.97 + specSun * 0.8];
+    }
+
+    if (hitKind === 'glass_aqua' || hitKind === 'glass_amber') {
+      const ior = hitKind === 'glass_aqua' ? 1.52 : 1.62;
+      const entering = dotDN < 0;
+      const outN: [number, number, number] = entering
+        ? hitNormal
+        : [-hitNormal[0], -hitNormal[1], -hitNormal[2]];
+      const eta = entering ? 1.0 / ior : ior;
+      const cosI = Math.min(1, Math.max(0, -(dir[0] * outN[0] + dir[1] * outN[1] + dir[2] * outN[2])));
+      const fresnel = schlickFresnel(cosI, ior);
+
+      const reflCol = this.traceQuestRay(
+        [hp[0] + outN[0] * 1e-3, hp[1] + outN[1] * 1e-3, hp[2] + outN[2] * 1e-3],
+        reflDir,
+        depth + 1
+      );
+
+      const refrDir = refractRay([dir[0], dir[1], dir[2]], outN, eta);
+      if (!refrDir) {
+        return reflCol; // Total internal reflection
+      }
+
+      const refrCol = this.traceQuestRay(
+        [hp[0] - outN[0] * 1.5e-3, hp[1] - outN[1] * 1.5e-3, hp[2] - outN[2] * 1.5e-3],
+        refrDir,
+        depth + 1
+      );
+
+      // Beer-Lambert glass tint attenuation
+      const tint: [number, number, number] =
+        hitKind === 'glass_aqua' ? [0.76, 0.96, 1.0] : [1.0, 0.84, 0.56];
+      const specSun = Math.pow(Math.max(0, reflDir[0] * sunDir[0] + reflDir[1] * sunDir[1] + reflDir[2] * sunDir[2]), 240) * 6.0;
+      return [
+        reflCol[0] * fresnel + refrCol[0] * tint[0] * (1 - fresnel) + specSun,
+        reflCol[1] * fresnel + refrCol[1] * tint[1] * (1 - fresnel) + specSun * 0.95,
+        reflCol[2] * fresnel + refrCol[2] * tint[2] * (1 - fresnel) + specSun * 0.88,
+      ];
+    }
+
+    if (hitKind === 'water') {
+      const cosI = Math.min(1, Math.max(0, -dotDN));
+      const fresnel = Math.min(0.95, Math.max(0.14, schlickFresnel(cosI, 1.333) + 0.08));
+      const refl = this.traceQuestRay(
+        [hp[0] + hitNormal[0] * 1e-3, hp[1] + hitNormal[1] * 1e-3, hp[2] + hitNormal[2] * 1e-3],
+        reflDir,
+        depth + 1
+      );
+      const spec = Math.pow(Math.max(0, reflDir[0] * sunDir[0] + reflDir[1] * sunDir[1] + reflDir[2] * sunDir[2]), 110) * 4.2;
+      const distFade = Math.exp(-tMin * 0.045);
+      const deepWater: [number, number, number] = [0.02, 0.11, 0.2];
+      // Water caustics shimmer around plinth perimeter
+      const caustic =
+        Math.max(0, Math.sin(hp[0] * 6.5 + hp[2] * 4.2) * Math.cos(hp[2] * 7.8 - hp[0] * 3.1)) *
+        Math.exp(-Math.hypot(hp[0], hp[2] + 1.0) * 0.28) *
+        0.22;
+      return [
+        (deepWater[0] + caustic * 0.7) * (1 - fresnel) + refl[0] * fresnel * distFade + spec * 1.0,
+        (deepWater[1] + caustic * 0.95) * (1 - fresnel) + refl[1] * fresnel * distFade + spec * 0.82,
+        (deepWater[2] + caustic * 1.1) * (1 - fresnel) + refl[2] * fresnel * distFade + spec * 0.56,
+      ];
+    }
+
+    // Checkered marble plinth with soft glass-focused caustics & subtle mirror polish
+    const check = (Math.floor(hp[0] * 2.2) + Math.floor(hp[2] * 2.2)) & 1;
+    const baseAlbedo: [number, number, number] = check === 0 ? [0.76, 0.78, 0.81] : [0.18, 0.22, 0.28];
+    const nDotL = Math.max(0, hitNormal[0] * sunDir[0] + hitNormal[1] * sunDir[1] + hitNormal[2] * sunDir[2]);
+    // Simple shadow test toward the sun against the 3 hero spheres
+    const inShadow =
+      this.intersectSphereAny(hp, sunDir, aquaCenter, 0.68) > 1e-3 ||
+      this.intersectSphereAny(hp, sunDir, chromeCenter, 0.78) > 1e-3 ||
+      this.intersectSphereAny(hp, sunDir, amberCenter, 0.54) > 1e-3;
+    const lightGain = inShadow ? 0.28 : 0.28 + nDotL * 1.18;
+
+    // Bright refractive caustic pools beneath the two glass spheres
+    const dAquaCaustic = Math.hypot(hp[0] - (aquaCenter[0] - 0.16), hp[2] - (aquaCenter[2] + 0.35));
+    const dAmberCaustic = Math.hypot(hp[0] - (amberCenter[0] - 0.12), hp[2] - (amberCenter[2] + 0.28));
+    const cAqua = Math.exp(-dAquaCaustic * dAquaCaustic * 12) * 1.25;
+    const cAmber = Math.exp(-dAmberCaustic * dAmberCaustic * 14) * 1.15;
+
+    const refl = depth < 2
+      ? this.traceQuestRay(
+          [hp[0] + hitNormal[0] * 1e-3, hp[1] + hitNormal[1] * 1e-3, hp[2] + hitNormal[2] * 1e-3],
+          reflDir,
+          depth + 1
+        )
+      : [0.1, 0.15, 0.25];
+    const polish = 0.22;
+    return [
+      baseAlbedo[0] * lightGain * (1 - polish) + refl[0] * polish + cAqua * 0.5 + cAmber * 1.0,
+      baseAlbedo[1] * lightGain * (1 - polish) + refl[1] * polish + cAqua * 0.9 + cAmber * 0.72,
+      baseAlbedo[2] * lightGain * (1 - polish) + refl[2] * polish + cAqua * 1.05 + cAmber * 0.28,
+    ];
+  }
+
+  /**
+   * Sphere intersection supporting rays originating INSIDE dielectric glass spheres.
+   */
+  private intersectSphereAny(origin: number[], dir: number[], center: number[], radius: number): number {
+    const oc0 = origin[0] - center[0];
+    const oc1 = origin[1] - center[1];
+    const oc2 = origin[2] - center[2];
+    const b = oc0 * dir[0] + oc1 * dir[1] + oc2 * dir[2];
+    const c = oc0 * oc0 + oc1 * oc1 + oc2 * oc2 - radius * radius;
+    const disc = b * b - c;
+    if (disc < 0) return -1;
+    const sq = Math.sqrt(disc);
+    const t0 = -b - sq;
+    if (t0 > 1e-4) return t0;
+    const t1 = -b + sq;
+    return t1 > 1e-4 ? t1 : -1;
   }
 
   // Ray Tracing Path function

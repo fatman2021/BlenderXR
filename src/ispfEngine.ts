@@ -334,6 +334,13 @@ export class IspfEngine {
   public activeActionMenuId: string | null = null;
   public statusMessage: string = 'ENTER USERID AND PASSWORD TO LOGON TO TSO/ISPF.';
   private nextScreenIdCounter: number = 1;
+  private logonTimeMs: number = 0;
+  public dynamicJobs: Array<{ jobName: string; jobId: string; owner: string; prty: number; queue: string; rc: string }> = [];
+
+  public recordJesJob(job: { jobName: string; jobId: string; owner: string; prty: number; queue: string; rc: string }): void {
+    this.dynamicJobs.unshift(job);
+    if (this.dynamicJobs.length > 20) this.dynamicJobs.pop();
+  }
 
   constructor(autoLogon: boolean = false) {
     if (autoLogon) {
@@ -370,6 +377,7 @@ export class IspfEngine {
     this.paneScreenIndices = [0, 0];
     this.actionBarOpen = false;
     this.activeActionMenuId = null;
+    this.logonTimeMs = Date.now();
     this.statusMessage = `TSO/E LOGON ACCEPTED FOR ${this.userId} — WELCOME TO ISPF PRIMARY OPTION MENU.`;
     return { ok: true, message: this.statusMessage };
   }
@@ -483,15 +491,26 @@ export class IspfEngine {
     if (scr.screenId === 'COMMAND' || upper.startsWith('TSO ')) {
       const tsoCmd = upper.startsWith('TSO ') ? upper.slice(4).trim() : upper;
       if (tsoCmd === 'TIME') {
-        this.statusMessage = `IKJ56650I TIME-11:58:00 AM. CPU-00:00:02 SERVICE-1420 SESSION-00:12:40 (${this.userId})`;
+        const now = new Date();
+        const elapsedSec = this.logonTimeMs > 0 ? Math.max(0, Math.floor((now.getTime() - this.logonTimeMs) / 1000)) : 0;
+        const hh = String(Math.floor(elapsedSec / 3600)).padStart(2, '0');
+        const mm = String(Math.floor((elapsedSec % 3600) / 60)).padStart(2, '0');
+        const ss = String(elapsedSec % 60).padStart(2, '0');
+        const clock = now.toLocaleTimeString('en-US', { hour12: true });
+        this.statusMessage = `IKJ56650I TIME-${clock}. SESSION-${hh}:${mm}:${ss} (${this.userId}) [VIRTUAL TSO]`;
         return this.statusMessage;
       }
       if (tsoCmd === 'LISTCAT' || tsoCmd === 'LISTDS') {
-        this.statusMessage = `IDC3012I CATALOG FOR ${this.userId}: ${this.userId}.TEST.JCL (DSORG=PO), ${this.userId}.COBOL.SRC, BANK.CORE.VSAM`;
+        this.statusMessage = `IDC3012I VIRTUAL CATALOG FOR ${this.userId}: ${this.userId}.TEST.JCL (DSORG=PO), ${this.userId}.COBOL.SRC`;
         return this.statusMessage;
       }
       if (tsoCmd === 'STATUS') {
-        this.statusMessage = `IKJ56192I JOB ADJOB01(JOB00412) EXECUTING/PRINT CLASS=A FOR ${this.userId}`;
+        if (this.dynamicJobs.length > 0) {
+          const j = this.dynamicJobs[0];
+          this.statusMessage = `IKJ56192I JOB ${j.jobName}(${j.jobId}) ${j.queue} ${j.rc} FOR ${j.owner}`;
+        } else {
+          this.statusMessage = `IKJ56192I NO SUBMITTED JOBS IN VIRTUAL JES2 QUEUE FOR ${this.userId}.`;
+        }
         return this.statusMessage;
       }
     }
@@ -743,10 +762,22 @@ export class IspfEngine {
     const scr = this.screens[screenIndex];
     if (!scr) return null;
     const def = SCREEN_DEFS[scr.screenId];
-    const total = def.lines.length;
+    let lines = def.lines;
+    if (scr.screenId === 'SDSF') {
+      const header = def.lines.slice(0, 8);
+      const liveRows = this.dynamicJobs.map(
+        (j) =>
+          `${j.jobName.padEnd(9)} ${j.jobId.padEnd(9)} ${j.owner.padEnd(8)} ${String(j.prty).padStart(2, '0')}   ${j.queue.padEnd(10)} ${j.rc}`
+      );
+      lines =
+        liveRows.length > 0
+          ? [...header, ...liveRows]
+          : [...header, '(No JES2 jobs submitted yet in this session. Run SUB in BASIC/JCL mode.)'];
+    }
+    const total = lines.length;
     const maxOffset = Math.max(0, total - PAGE_VISIBLE_LINES);
     const offset = Math.min(scr.scrollOffset, maxOffset);
-    const visibleLines = def.lines.slice(offset, offset + PAGE_VISIBLE_LINES);
+    const visibleLines = lines.slice(offset, offset + PAGE_VISIBLE_LINES);
     const endRow = Math.min(total, offset + visibleLines.length);
     return {
       logicalId: scr.id,
@@ -754,7 +785,7 @@ export class IspfEngine {
       title: def.title,
       panelId: def.panelId,
       promptLabel: def.promptLabel,
-      lines: def.lines,
+      lines,
       visibleLines,
       totalLines: total,
       scrollOffset: offset,

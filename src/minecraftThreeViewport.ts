@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  WorldStationsManager,
+  buildCurvedStoneArchGeometry,
+  type WorldStationEventPayload,
+} from './worldStations3D';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { CardinalDir, ChargeStrength, SimulatedCellState } from './redstoneFundamentals';
 import {
@@ -43,6 +48,18 @@ import {
   type MobCombatFeedback,
   type WorldVoxelKind,
 } from './minecraftEndlessWorld';
+import {
+  BUILTIN_CLIMBABLE_VOLUMES,
+  classifyVoxelClimbSurface,
+  createInitialClimbingState,
+  findClimbableVolumeAt,
+  sampleClimbPlatformHeight,
+  stepClimbingPhysics,
+  type ClimbSurfaceKind,
+  type ClimbableVolume,
+  type ClimbingState,
+} from './climbingEngine';
+import { evaluateReactiveKinematics } from './proceduralOperatorEngine';
 import type { WorldEntity } from './minecraftSurvivalGuide';
 import {
   UNIFIED_COMPOUNDS,
@@ -96,10 +113,39 @@ import {
 } from './wonderlandCharacters';
 import {
   applyWonderlandRigPose,
+  buildLivingActorRig3D,
+  buildUnderworldSentryRig3D,
   buildWonderlandCharacterRig3D,
   buildWonderlandRoomProps3D,
+  createSpeechBubble3D,
+  setRigSpeechLine,
+  updateLivingActorRig3D,
+  updateSpeechBubbleVisual3D,
+  type LivingActorRig3D,
+  type SpeechBubbleVisual3D,
+  type UnderworldSentryRig3D,
   type WonderlandCharacterRig3D,
 } from './wonderlandCharacterMeshes';
+import {
+  assignBiologicalSexForId,
+  getDialogueBankForMobOrEnemy,
+  getVoiceProfileForActorKind,
+  type BiologicalSex,
+  type LivingActorsState,
+} from './livingActorsEngine';
+import {
+  PLAYER_UNDERWORLD_RADIUS,
+  UNDERWORLD_SENTRY_PROFILE,
+  buildSentryCanonPassageEvent,
+  computeFacingYawToward,
+  estimateSpeechDurationSec,
+  findNearestInteractableWonderlandCharacter,
+  getCharacterPhysicsProfile,
+  resolvePlayerCharacterCollision,
+  shortestAngleDelta,
+  stepUnderworldCharacterInteraction,
+  type UnderworldInteractionEvent,
+} from './underworldInteraction';
 
 export type MinecraftCameraMode = 'fpv' | 'third_person' | 'orbit';
 
@@ -117,6 +163,12 @@ export interface UnifiedCompoundsSyncPayload {
   districtGates?: Record<UnifiedDistrictId, DistrictGateStatus>;
   underworldCollectedKeys?: string[];
   wonderlandState?: WonderlandNarrativeState;
+  showSignals?: boolean;
+  showChargeXRay?: boolean;
+  showGrid?: boolean;
+  toolMode?: string;
+  selectedFacing?: string;
+  selectedBlock?: string;
 }
 
 export interface MinecraftTargetedVoxel {
@@ -142,6 +194,9 @@ export interface MinecraftTargetedVoxel {
   crossRealmDistrictId?: UnifiedDistrictId;
   underworldAction?: 'exit_surface' | 'drink_me' | 'eat_me' | 'bed_fall';
   wonderlandCharId?: WonderlandCharacterId;
+  underworldSentryIndex?: number;
+  livingActorId?: string;
+  worldStationId?: string;
   compoundLabel?: string;
   endlessPos?: {
     wx: number;
@@ -200,11 +255,18 @@ export interface MinecraftViewportCallbacks {
   onExitUnderworldToOverworld?: () => void;
   onAliceConsumablePicked?: (kind: 'drink_me' | 'eat_me') => void;
   onWonderlandInteract?: (charId: WonderlandCharacterId) => void;
+  onLivingActorInteract?: (actorId: string, action: 'talk' | 'attack') => void;
+  onUnderworldSpeechEvent?: (ev: UnderworldInteractionEvent) => void;
+  onLocationGateBlocked?: (message: string) => void;
+  onUnderworldRoomEntered?: (rx: number, rz: number) => void;
   onTaskGateBlocked?: (districtId: UnifiedDistrictId, requirementText: string) => void;
   onHoverVoxelChange?: (target: MinecraftTargetedVoxel | null) => void;
   onHotbarWheel?: (deltaSlot: number) => void;
   onCameraModeChange?: (mode: MinecraftCameraMode) => void;
   onCrouchChange?: (crouching: boolean) => void;
+  onClimbStateChange?: (state: ClimbingState) => void;
+  onWorldStationPromptChange?: (prompt: { id: string; prompt: string; realm: 'overworld' | 'underworld' } | null) => void;
+  onWorldStationEvent?: (payload: WorldStationEventPayload) => void;
   onToggleCrafting?: () => void;
   onEatFood?: () => void;
   onToggleShield?: () => void;
@@ -287,8 +349,8 @@ export function skyColorForLightLevel(skyLight: number): SkyAtmosphereParams {
   return {
     skyHex,
     fogHex,
-    sunIntensity: 0.35 + t * 2.15,
-    ambientIntensity: 0.38 + t * 0.62,
+    sunIntensity: 0.42 + t * 2.08,
+    ambientIntensity: 0.50 + t * 0.54, // calibrated TFT-friendly floor (avoids crushed dark rooms)
     sunAngleRad: (t - 0.15) * Math.PI * 0.85,
     isNight: skyLight <= 5,
   };
@@ -996,6 +1058,7 @@ export class MinecraftThreeViewport {
   private compoundTargets: THREE.Object3D[] = [];
   private underworldTargets: THREE.Object3D[] = [];
   private underworldCharacterRigs: WonderlandCharacterRig3D[] = [];
+  private underworldSentryRigs: UnderworldSentryRig3D[] = [];
   private wonderlandAnimClock = 0;
   private activeDistrictId: UnifiedDistrictId | null = 'minecraft_hub';
   private unifiedPayload: UnifiedCompoundsSyncPayload | null = null;
@@ -1045,9 +1108,27 @@ export class MinecraftThreeViewport {
       hpBarBg: THREE.Mesh;
       hpBarFill: THREE.Mesh;
       bodyMats: THREE.MeshStandardMaterial[];
+      speechBubble?: SpeechBubbleVisual3D;
+      biologicalSex: BiologicalSex;
     }
   >();
   private mobHitMeshes: THREE.Object3D[] = [];
+  private livingActorsGroup = new THREE.Group();
+  private livingActorRigs = new Map<string, LivingActorRig3D>();
+  private livingActorHitMeshes: THREE.Object3D[] = [];
+  private livingActorsRef: LivingActorsState | null = null;
+  private activeLocationGateLocked = false;
+  private activeLocationGateMessage = '';
+  private lastLocationGateWarnMs = 0;
+  private lastReportedUnderworldRoomKey = '';
+  private activeSpeakerKey3D = '';
+  private suppressed3DSpeakerKey: string | null = null;
+  private activeSpeakerLine3D = '';
+  private activeSpeakerChunkText3D = '';
+  private activeSpeakerChunkBadge3D = '';
+  private activeOverworldRabbitSpeakTimer = 0;
+  private overworldRabbitBumpCooldown = 0;
+  private livingActorBumpCooldowns = new Map<string, number>();
 
   // Player & first-person viewmodel
   private steveGroup!: THREE.Group;
@@ -1125,6 +1206,7 @@ export class MinecraftThreeViewport {
 
   // Camera & continuous physics state
   public cameraMode: MinecraftCameraMode = 'fpv';
+  private climbCamPos: THREE.Vector3 | null = null;
   private yaw = -Math.PI * 0.44; // Looking from [3,1] slightly SE/E across the cottage circuit & lamp wall
   private pitch = -0.22;
   private orbitDist = 8.4;
@@ -1137,6 +1219,12 @@ export class MinecraftThreeViewport {
   private walkAnimTime = 0;
   private swingTime = 0;
   private crouching = false;
+  private climbingState: ClimbingState = createInitialClimbingState();
+  private climbInputOverride: -1 | 0 | 1 = 0;
+  private lastReportedClimbKey = '';
+  private climbLandmarksGroup = new THREE.Group();
+  private worldStations = new WorldStationsManager();
+  private lastStationPromptKey = '__init__';
 
   // Input & raycast state (zero-GC pre-allocations)
   private pressedKeys = new Set<string>();
@@ -1346,10 +1434,15 @@ export class MinecraftThreeViewport {
       this.relicV56Group.root,
       this.merchantsGroup.root,
       this.chunkGroup,
+      this.climbLandmarksGroup,
+      this.worldStations.root,
       this.entitiesGroup,
+      this.livingActorsGroup,
       this.lampWallGroup,
       this.particleGroup
     );
+    this.buildClimbableLandmarks3D();
+    this.worldStations.buildAll();
 
     // First-person held block & Steve forearm attached directly to camera
     const fpvArmMat = new THREE.MeshStandardMaterial({ color: 0xd9a077, roughness: 0.85 });
@@ -1708,12 +1801,21 @@ export class MinecraftThreeViewport {
     const deltas = world?.endlessDeltas;
     const refY = curY ?? this.playerWorldY;
     if (refY < -4.0) {
-      return { groundY: UNDERWORLD_FLOOR_Y + 1.0, inWater: false, biome: 'valley' };
+      const uwPlat = sampleClimbPlatformHeight(wx, wz, refY);
+      return {
+        groundY: uwPlat !== null && uwPlat < -2.0 ? uwPlat : UNDERWORLD_FLOOR_Y + 1.0,
+        inWater: false,
+        biome: 'valley',
+      };
     }
     const fwx = Math.floor(wx);
     const fwz = Math.floor(wz);
     if (isRabbitHoleShaftXZ(fwx, fwz) || isBedHoleShaftXZ(fwx, fwz)) {
       return { groundY: UNDERWORLD_FLOOR_Y + 1.0, inWater: false, biome: 'valley' };
+    }
+    const owClimbPlat = sampleClimbPlatformHeight(wx, wz, refY);
+    if (owClimbPlat !== null && owClimbPlat >= 1.0) {
+      return { groundY: owClimbPlat, inWater: false, biome: 'valley' };
     }
     if (world && isCoreArenaXZ(fwx, fwz)) {
       const { row, col } = voxelWorldToCell(wx, wz);
@@ -1736,6 +1838,276 @@ export class MinecraftThreeViewport {
       return { groundY: compY, inWater: false, biome: 'valley' };
     }
     return getEndlessSurfaceHeightAt(seed, deltas, wx, wz, curY);
+  }
+
+  private buildClimbableLandmarks3D() {
+    this.climbLandmarksGroup.clear();
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x9c6b3b, roughness: 0.85 });
+    const rungMat = new THREE.MeshStandardMaterial({ color: 0xc29563, roughness: 0.8 });
+    const plankDeckMat = new THREE.MeshStandardMaterial({ color: 0xa87d48, roughness: 0.85 });
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x707780, roughness: 0.94 });
+    const holdMat = new THREE.MeshStandardMaterial({ color: 0xb6bec7, roughness: 0.8 });
+    const vineMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.85, side: THREE.DoubleSide });
+    const glowVineMat = new THREE.MeshStandardMaterial({
+      color: 0x34d399,
+      emissive: 0x059669,
+      emissiveIntensity: 0.65,
+      roughness: 0.65,
+      side: THREE.DoubleSide,
+    });
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.92 });
+    const leafMat = new THREE.MeshStandardMaterial({ color: 0x2f7e32, roughness: 0.88 });
+    const uwLeafMat = new THREE.MeshStandardMaterial({ color: 0x0d9488, emissive: 0x115e59, emissiveIntensity: 0.3, roughness: 0.85 });
+
+    const addLadder = (cx: number, cz: number, minY: number, maxY: number, rotY = 0) => {
+      const g = new THREE.Group();
+      const h = maxY - minY;
+      const railGeo = new THREE.BoxGeometry(0.11, h, 0.11);
+      const railL = new THREE.Mesh(railGeo, woodMat);
+      railL.position.set(-0.34, minY + h * 0.5, 0);
+      const railR = railL.clone();
+      railR.position.x = 0.34;
+      g.add(railL, railR);
+      const rungCount = Math.max(3, Math.floor(h / 0.48));
+      const rungGeo = new THREE.BoxGeometry(0.76, 0.08, 0.09);
+      for (let i = 0; i <= rungCount; i += 1) {
+        const rung = new THREE.Mesh(rungGeo, rungMat);
+        rung.position.set(0, minY + 0.25 + (i * (h - 0.35)) / rungCount, 0.02);
+        g.add(rung);
+      }
+      g.position.set(cx, 0, cz);
+      g.rotation.y = rotY;
+      this.climbLandmarksGroup.add(g);
+    };
+
+    const addVineWall = (cx: number, cz: number, width: number, minY: number, maxY: number, glow: boolean) => {
+      const h = maxY - minY;
+      const mat = glow ? glowVineMat : vineMat;
+      const cols = Math.max(3, Math.round(width / 0.55));
+      for (let i = 0; i < cols; i += 1) {
+        const x = cx - width * 0.42 + (i / Math.max(1, cols - 1)) * (width * 0.84);
+        const strand = new THREE.Mesh(new THREE.BoxGeometry(0.28, h - (i % 2) * 0.25, 0.08), mat);
+        strand.position.set(x, minY + h * 0.5 + (i % 2) * 0.12, cz);
+        this.climbLandmarksGroup.add(strand);
+      }
+    };
+
+    const addRockWall = (cx: number, cz: number, width: number, depth: number, minY: number, maxY: number, holdZDir: number) => {
+      const h = maxY - minY;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(width, h, depth), stoneMat);
+      body.position.set(cx, minY + h * 0.5, cz);
+      this.climbLandmarksGroup.add(body);
+      const rows = Math.max(4, Math.floor(h / 0.65));
+      for (let r = 0; r < rows; r += 1) {
+        const hy = minY + 0.55 + r * 0.62;
+        if (hy >= maxY - 0.2) break;
+        const hx = cx + ((r % 2 === 0 ? -0.45 : 0.42) + Math.sin(r * 2.1) * 0.22);
+        const hold = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.18, 0.24), holdMat);
+        hold.position.set(hx, hy, cz + holdZDir * (depth * 0.5 + 0.08));
+        this.climbLandmarksGroup.add(hold);
+      }
+    };
+
+    const addClimbableTree = (cx: number, cz: number, minY: number, maxY: number, leaves: THREE.Material) => {
+      const h = maxY - minY;
+      const trunk = new THREE.Mesh(new THREE.BoxGeometry(1.05, h, 1.05), trunkMat);
+      trunk.position.set(cx, minY + h * 0.5, cz);
+      this.climbLandmarksGroup.add(trunk);
+      // Bark climbing nubs on all 4 faces so player can climb from any side
+      for (let r = 0; r < Math.floor(h / 0.85); r += 1) {
+        const hy = minY + 0.6 + r * 0.85;
+        const notch = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.14, 0.36), rungMat);
+        notch.position.set(cx, hy, cz);
+        notch.rotation.y = (r * Math.PI) / 2;
+        this.climbLandmarksGroup.add(notch);
+      }
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.75, 4.0), leaves);
+      canopy.position.set(cx, maxY - 0.37, cz);
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.65, 2.4), leaves);
+      crown.position.set(cx, maxY + 0.32, cz);
+      crown.visible = false; // keep canopy platform walkable without head clipping
+      this.climbLandmarksGroup.add(canopy, crown);
+    };
+
+    const addDeck = (minX: number, maxX: number, minZ: number, maxZ: number, y: number, mat: THREE.Material) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(maxX - minX, 0.32, maxZ - minZ), mat);
+      m.position.set((minX + maxX) * 0.5, y - 0.16, (minZ + maxZ) * 0.5);
+      this.climbLandmarksGroup.add(m);
+    };
+
+    // --- OVERWORLD LANDMARKS ---
+    addLadder(11.05, 4.18, 1.0, 6.0, 0);
+    addDeck(9.8, 12.6, 4.2, 6.8, 6.0, plankDeckMat);
+    const p1 = new THREE.Mesh(new THREE.BoxGeometry(0.32, 5.0, 0.32), trunkMat);
+    p1.position.set(10.0, 3.5, 6.5);
+    const p2 = p1.clone();
+    p2.position.set(12.4, 3.5, 6.5);
+    this.climbLandmarksGroup.add(p1, p2);
+
+    addRockWall(14.6, -1.15, 2.6, 2.1, 1.0, 7.0, 1);
+    addVineWall(14.6, -2.28, 2.4, 1.0, 7.0, false);
+    addClimbableTree(12.0, -6.5, 1.0, 7.0, leafMat);
+
+    // --- RABBIT HOLE SHAFT LADDER (connects Y=-11 to Y=+1!) ---
+    addLadder(7.92, -2.0, -11.0, 1.05, -Math.PI / 2);
+
+    // --- UNDERWORLD LANDMARKS (Y = -11 .. -5) ---
+    addLadder(-0.4, -5.85, -11.0, -5.0, 0);
+    addDeck(-1.8, 1.0, -7.8, -5.9, -5.0, plankDeckMat);
+
+    addVineWall(5.9, -5.3, 1.8, -11.0, -5.0, true);
+    addDeck(4.5, 7.3, -7.4, -5.4, -5.0, stoneMat);
+
+    addClimbableTree(-5.2, 4.8, -11.0, -5.0, uwLeafMat);
+    addRockWall(5.8, 5.4, 2.2, 1.8, -11.0, -5.0, -1);
+  }
+
+  public getClimbingState(): ClimbingState {
+    return { ...this.climbingState };
+  }
+
+  public setClimbInput(dir: -1 | 0 | 1): void {
+    this.climbInputOverride = dir;
+  }
+
+  public releaseClimb(): void {
+    if (this.climbingState.isClimbing) {
+      this.climbingState.lastAutoExitVolumeId = this.climbingState.volumeId;
+      this.climbingState.lastAutoExitEdge = this.climbingState.climbDir < 0 ? 'bottom' : 'top';
+      this.climbingState.autoClimbCooldownSec = 1.8;
+      this.climbingState.isClimbing = false;
+      this.climbingState.surfaceKind = null;
+      this.climbingState.surfaceLabel = '';
+      this.climbingState.volumeId = null;
+      this.climbingState.climbDir = 0;
+      this.climbingState.autoClimbDir = 0;
+      this.climbInputOverride = 0;
+      this.lastReportedClimbKey = '';
+    }
+  }
+
+  private detectClimbSurfaceAtPlayer(): {
+    kind: ClimbSurfaceKind;
+    label: string;
+    volumeId: string | null;
+    minY: number;
+    maxY: number;
+    faceNormalX: number;
+    faceNormalZ: number;
+    volume: ClimbableVolume | null;
+  } | null {
+    const px = this.playerWorldX;
+    const py = this.playerWorldY;
+    const pz = this.playerWorldZ;
+
+    // 1. Check explicit built-in climbable landmarks (Overworld, Shaft, Underworld)
+    const vol = findClimbableVolumeAt(px, py, pz, BUILTIN_CLIMBABLE_VOLUMES, 0.34);
+    if (vol) {
+      let nx = vol.faceNormalX ?? 0;
+      let nz = vol.faceNormalZ ?? 0;
+      if (nx === 0 && nz === 0) {
+        const cx = (vol.minX + vol.maxX) * 0.5;
+        const cz = (vol.minZ + vol.maxZ) * 0.5;
+        const dx = px - cx;
+        const dz = pz - cz;
+        const len = Math.hypot(dx, dz);
+        if (len > 0.001) {
+          nx = dx / len;
+          nz = dz / len;
+        } else {
+          nz = 1;
+        }
+      }
+      return {
+        kind: vol.kind,
+        label: vol.label,
+        volumeId: vol.id,
+        minY: vol.minY,
+        maxY: vol.maxY,
+        faceNormalX: nx,
+        faceNormalZ: nz,
+        volume: vol,
+      };
+    }
+
+    // 2. Check procedural Overworld voxels (every tree trunk, rock cliff, placed ladder/vine!)
+    if (py >= -0.5) {
+      const world = this.currentWorld;
+      const seed = world?.endlessSeed ?? 1337;
+      const deltas = world?.endlessDeltas;
+      const probes: Array<[number, number]> = [
+        [0, 0],
+        [-Math.sin(this.yaw) * 0.62, -Math.cos(this.yaw) * 0.62],
+        [0.62, 0],
+        [-0.62, 0],
+        [0, 0.62],
+        [0, -0.62],
+      ];
+      for (const [ox, oz] of probes) {
+        const vx = Math.floor(px + ox);
+        const vz = Math.floor(pz + oz);
+        let vySample = Math.floor(py + 0.55);
+        let vId = deltas ? getVoxelAt(seed, deltas, vx, vySample, vz) : getBaseVoxelAt(seed, vx, vySample, vz);
+        let kind = classifyVoxelClimbSurface(vId);
+        // When standing at the top rim of a stone wall/ladder/vine, also probe just below feet so auto-climb DOWN works cleanly.
+        if (!kind && (ox !== 0 || oz !== 0)) {
+          vySample = Math.floor(py - 0.35);
+          vId = deltas ? getVoxelAt(seed, deltas, vx, vySample, vz) : getBaseVoxelAt(seed, vx, vySample, vz);
+          kind = classifyVoxelClimbSurface(vId);
+        }
+        if (!kind) continue;
+        // Scan upward to find the climbable column top
+        let topBlockY = vySample;
+        for (let up = 1; up <= 16; up += 1) {
+          const above = deltas
+            ? getVoxelAt(seed, deltas, vx, vySample + up, vz)
+            : getBaseVoxelAt(seed, vx, vySample + up, vz);
+          if (classifyVoxelClimbSurface(above) === kind || above === 'oak_leaves' || above === 'spruce_leaves') {
+            topBlockY = vySample + up;
+          } else {
+            break;
+          }
+        }
+        const ledgeY = topBlockY + 1.0;
+        const nearTopRim = Math.abs(ledgeY - py) <= 0.45 && vySample < Math.floor(py + 0.2);
+        if (kind === 'rock_wall' && !nearTopRim && ledgeY - py < 1.15 && !this.climbingState.isClimbing) continue;
+        const dx = px - (vx + 0.5);
+        const dz = pz - (vz + 0.5);
+        const len = Math.hypot(dx, dz);
+        return {
+          kind,
+          label:
+            kind === 'ladder'
+              ? 'Ladder'
+              : kind === 'vine'
+                ? 'Vines'
+                : kind === 'tree'
+                  ? 'Tree Trunk'
+                  : 'Stone / Rock Wall',
+          volumeId: `vox:${vx},${vz}`,
+          minY: WORLD_MIN_Y,
+          maxY: Math.min(WORLD_MAX_Y, ledgeY),
+          faceNormalX: len > 0.001 ? dx / len : Math.sin(this.yaw),
+          faceNormalZ: len > 0.001 ? dz / len : Math.cos(this.yaw),
+          volume: null,
+        };
+      }
+    }
+    return null;
+  }
+
+  public getWorldStationsManager(): WorldStationsManager {
+    return this.worldStations;
+  }
+
+  public interactNearestWorldStation(): boolean {
+    const st = this.worldStations.findNearestStation(this.playerWorldX, this.playerWorldY, this.playerWorldZ);
+    if (!st) return false;
+    const ev = this.worldStations.interactWithStation(st.id, this.currentWorld);
+    if (!ev) return false;
+    this.spawnBlockParticlesAtWorld(ev.x, ev.y, ev.z, ev.colorHex, 14);
+    this.callbacks.onWorldStationEvent?.(ev);
+    return true;
   }
 
   public syncPlayerFromGrid(world: MinecraftWorldState, snapCameraYaw = false) {
@@ -1899,6 +2271,10 @@ export class MinecraftThreeViewport {
   }
 
   public enterUnderworldFromBedFall() {
+    if (this.activeLocationGateLocked) {
+      this.callbacks.onLocationGateBlocked?.(this.activeLocationGateMessage);
+      return;
+    }
     // True gravity fall into the Bedroom Bedside Chute (Y = 1 -> -11), never an instant snap-teleport!
     this.underworldEnteredTriggered = false;
     this.underworldAliceTriggered = false;
@@ -1918,6 +2294,10 @@ export class MinecraftThreeViewport {
   }
 
   public enterUnderworldFromRabbitHole() {
+    if (this.activeLocationGateLocked) {
+      this.callbacks.onLocationGateBlocked?.(this.activeLocationGateMessage);
+      return;
+    }
     // True gravity fall down the Looking-Glass Rabbit Hole shaft (Y = 1 -> -11), passing shelves, marmalade & ticking clocks!
     this.underworldEnteredTriggered = false;
     this.underworldAliceTriggered = false;
@@ -1938,16 +2318,98 @@ export class MinecraftThreeViewport {
   }
 
   public exitUnderworldToSurface() {
+    if (this.activeLocationGateLocked) {
+      this.callbacks.onLocationGateBlocked?.(this.activeLocationGateMessage);
+      return;
+    }
     this.underworldEnteredTriggered = false;
     this.underworldAliceTriggered = false;
     this.underworldPadCooldown = 1.2;
+    this.lastReportedUnderworldRoomKey = '';
     this.underworldFillLight.intensity = 0;
     this.disposeTransientGroup(this.underworld3DGroup, true);
     this.underworldTargets = [];
     this.underworldCharacterRigs = [];
+    this.underworldSentryRigs = [];
     this.underworldBuiltKey = '';
     this.teleportToWorldPos(-3.5, 0.5, -Math.PI * 0.44, -0.22);
     this.callbacks.onExitUnderworldToOverworld?.();
+  }
+
+  public setLocationSpeechGate(locked: boolean, message: string): void {
+    this.activeLocationGateLocked = locked;
+    this.activeLocationGateMessage = message;
+  }
+
+  public setActiveSpeakerChunk(ev: UnderworldInteractionEvent | null, chunkText: string, chunkBadge: string): void {
+    if (!ev || ev.entityKind === 'player') {
+      this.activeSpeakerChunkText3D = '';
+      this.activeSpeakerChunkBadge3D = '';
+      return;
+    }
+    this.activeSpeakerKey3D =
+      ev.entityKind === 'sentry'
+        ? `sentry:${ev.sentryIndex ?? ev.speakerName.toLowerCase()}`
+        : ev.entityKind === 'mob' || ev.entityKind === 'enemy' || ev.entityKind === 'boss'
+          ? `actor:${ev.actorId ?? ev.speakerName.toLowerCase()}`
+          : `char:${ev.charId ?? ev.speakerName.toLowerCase()}`;
+    this.activeSpeakerLine3D = ev.line;
+    this.activeSpeakerChunkText3D = chunkText;
+    this.activeSpeakerChunkBadge3D = chunkBadge;
+
+    const wState = this.unifiedPayload?.wonderlandState ?? createWonderlandNarrativeState();
+    if (ev.entityKind === 'wonderland_character' && ev.charId) {
+      const charKey = `char:${ev.charId}`;
+      const suppressed = this.suppressed3DSpeakerKey === charKey;
+      const inOverworld = this.playerWorldY >= -0.5;
+      const rig = this.underworldCharacterRigs.find((r) => r.spec.id === ev.charId);
+      if (rig) {
+        const suppressRig = suppressed || (ev.charId === 'white_rabbit' && inOverworld);
+        applyWonderlandRigPose(rig, wState, this.wonderlandAnimClock, true, chunkText, chunkBadge, suppressRig);
+      }
+      if (ev.charId === 'white_rabbit') {
+        const rabbitRig = this.mobRigs.get('npc_white_rabbit');
+        if (rabbitRig?.speechBubble) {
+          const showOverworldRabbit = inOverworld && !suppressed && this.activeOverworldRabbitSpeakTimer > 0;
+          updateSpeechBubbleVisual3D(
+            rabbitRig.speechBubble,
+            '♂ The White Rabbit',
+            ev.line,
+            '#c084fc',
+            showOverworldRabbit,
+            this.wonderlandAnimClock,
+            showOverworldRabbit ? chunkText : undefined,
+            showOverworldRabbit ? chunkBadge : undefined
+          );
+        }
+      }
+    } else if (ev.entityKind === 'sentry' && ev.sentryIndex !== undefined) {
+      const sKey = `sentry:${ev.sentryIndex}`;
+      const suppressed = this.suppressed3DSpeakerKey === sKey;
+      const s = this.underworldSentryRigs.find((r) => r.index === ev.sentryIndex);
+      if (s) {
+        updateSpeechBubbleVisual3D(
+          s.speechBubble,
+          `${s.biologicalSex === 'female' ? '♀' : '♂'} ${s.displayName}`,
+          ev.line,
+          s.runtime.bumpTimer > 0 ? '#ef4444' : s.biologicalSex === 'female' ? '#ec4899' : '#ff6a00',
+          !suppressed,
+          this.wonderlandAnimClock,
+          !suppressed ? chunkText : undefined,
+          !suppressed ? chunkBadge : undefined
+        );
+      }
+    } else if (
+      (ev.entityKind === 'mob' || ev.entityKind === 'enemy' || ev.entityKind === 'boss') &&
+      ev.actorId &&
+      this.livingActorsRef
+    ) {
+      const actor = this.livingActorsRef.actors.find((a) => a.id === ev.actorId);
+      const rig = this.livingActorRigs.get(ev.actorId);
+      if (actor && rig) {
+        updateLivingActorRig3D(rig, actor, this.camera.quaternion, this.wonderlandAnimClock, chunkText, chunkBadge);
+      }
+    }
   }
 
   public focusWonderlandCharacter(charId: WonderlandCharacterId) {
@@ -1968,19 +2430,445 @@ export class MinecraftThreeViewport {
 
     this.underworldAliceTriggered = true;
     this.underworldEnteredTriggered = true;
+    this.underworldPadCooldown = 2.0;
+    this.underworld3DGroup.visible = true;
     this.playerWorldX = standX;
     this.playerWorldZ = standZ;
     this.playerWorldY = UNDERWORLD_FLOOR_Y + 1.04;
     this.playerVelY = 0;
     this.isGrounded = true;
+    if (this.cameraMode === 'orbit') {
+      this.cameraMode = 'fpv';
+    }
     this.yaw = Math.atan2(-(charX - standX), -(charZ - standZ));
     this.pitch = -0.02;
     this.underworldFillLight.intensity = 2.8;
     this.rebuildUnderworldRoomIfNeeded(true);
+    const rig = this.underworldCharacterRigs.find((r) => r.spec.id === charId);
+    if (rig) {
+      const prof = getCharacterPhysicsProfile(charId);
+      rig.runtime.greetCooldown = Math.max(prof.greetCooldownSec, 10.0);
+      rig.runtime.wasInGreetRange = true;
+      const targetYaw = computeFacingYawToward(rig.baseX, rig.baseZ, standX, standZ);
+      rig.runtime.yawOffset = shortestAngleDelta(spec.facingRad, targetYaw);
+      const wState = this.unifiedPayload?.wonderlandState ?? createWonderlandNarrativeState();
+      applyWonderlandRigPose(rig, wState, this.wonderlandAnimClock, true);
+    }
+    for (const other of this.underworldCharacterRigs) {
+      if (other.spec.id !== charId) {
+        other.runtime.wasInGreetRange = true;
+      }
+    }
+    for (const s of this.underworldSentryRigs) {
+      s.runtime.greetCooldown = Math.max(s.runtime.greetCooldown, 12.0);
+      s.runtime.wasInGreetRange = true;
+    }
     if (this.isContextSafe()) {
       this.updateCameraAndCharacters(0);
       this.safeRender();
     }
+  }
+
+  public clearAllUnderworldSpeechVisuals(): void {
+    this.activeSpeakerKey3D = '';
+    this.activeSpeakerLine3D = '';
+    this.activeSpeakerChunkText3D = '';
+    this.activeSpeakerChunkBadge3D = '';
+    this.activeOverworldRabbitSpeakTimer = 0;
+    const rabbitRig = this.mobRigs.get('npc_white_rabbit');
+    if (rabbitRig?.speechBubble) {
+      updateSpeechBubbleVisual3D(rabbitRig.speechBubble, 'The White Rabbit', '', '#c084fc', false, this.wonderlandAnimClock);
+    }
+    const wState = this.unifiedPayload?.wonderlandState ?? createWonderlandNarrativeState();
+    for (const other of this.underworldCharacterRigs) {
+      other.runtime.speakTimer = 0;
+      applyWonderlandRigPose(other, wState, this.wonderlandAnimClock, false);
+    }
+    for (const s of this.underworldSentryRigs) {
+      s.runtime.speakTimer = 0;
+      updateSpeechBubbleVisual3D(s.speechBubble, `${s.biologicalSex === 'female' ? '♀' : '♂'} ${s.displayName}`, '', '#ff6a00', false, this.wonderlandAnimClock);
+      if (s.nameSprite) {
+        const dist = Math.hypot(this.playerWorldX - s.patrolX, this.playerWorldZ - s.patrolZ);
+        s.nameSprite.visible = dist <= 13.0;
+      }
+    }
+    if (this.livingActorsRef) {
+      for (const actor of this.livingActorsRef.actors) {
+        actor.lastSpokenTimer = 0;
+        const rig = this.livingActorRigs.get(actor.id);
+        if (rig) {
+          updateLivingActorRig3D(rig, actor, this.camera.quaternion, this.wonderlandAnimClock);
+        }
+      }
+    }
+    if (this.isContextSafe()) {
+      this.updateCameraAndCharacters(0);
+      this.safeRender();
+    }
+  }
+
+  public setSuppressed3DSpeakerKey(key: string | null): void {
+    this.suppressed3DSpeakerKey = key;
+  }
+
+  public triggerCharacterSpeechVisual(charId: WonderlandCharacterId, line: string, durationSec?: number): void {
+    const wState = this.unifiedPayload?.wonderlandState ?? createWonderlandNarrativeState();
+    const charKey = `char:${charId}`;
+    this.activeSpeakerKey3D = charKey;
+    this.activeSpeakerLine3D = line;
+    const suppressed = this.suppressed3DSpeakerKey === charKey;
+    const inOverworld = this.playerWorldY >= -0.5;
+    const prof = getCharacterPhysicsProfile(charId);
+    const dur = durationSec ?? estimateSpeechDurationSec(line, prof.voice.rate);
+    if (charId === 'white_rabbit') {
+      this.activeOverworldRabbitSpeakTimer = Math.max(this.activeOverworldRabbitSpeakTimer, dur);
+      const rabbitRig = this.mobRigs.get('npc_white_rabbit');
+      if (rabbitRig?.speechBubble) {
+        const showOverworldRabbit = inOverworld && !suppressed;
+        updateSpeechBubbleVisual3D(
+          rabbitRig.speechBubble,
+          '♂ The White Rabbit',
+          line,
+          '#c084fc',
+          showOverworldRabbit,
+          this.wonderlandAnimClock,
+          showOverworldRabbit ? this.activeSpeakerChunkText3D || undefined : undefined,
+          showOverworldRabbit ? this.activeSpeakerChunkBadge3D || undefined : undefined
+        );
+      }
+    }
+    for (const other of this.underworldCharacterRigs) {
+      if (other.spec.id !== charId) {
+        other.runtime.speakTimer = 0;
+        applyWonderlandRigPose(other, wState, this.wonderlandAnimClock, false, undefined, undefined, true);
+      }
+    }
+    for (const s of this.underworldSentryRigs) {
+      s.runtime.speakTimer = 0;
+      s.runtime.greetCooldown = Math.max(s.runtime.greetCooldown, 8.0);
+      updateSpeechBubbleVisual3D(s.speechBubble, `SENTRY-${s.index + 1}`, '', '#ff6a00', false, this.wonderlandAnimClock);
+    }
+    const rig = this.underworldCharacterRigs.find((r) => r.spec.id === charId);
+    if (rig) {
+      setRigSpeechLine(rig, rig.spec.name, line, dur);
+      rig.runtime.greetCooldown = Math.max(rig.runtime.greetCooldown, 8.0);
+      const suppressRig = suppressed || (charId === 'white_rabbit' && inOverworld);
+      applyWonderlandRigPose(
+        rig,
+        wState,
+        this.wonderlandAnimClock,
+        true,
+        suppressRig ? undefined : this.activeSpeakerChunkText3D || undefined,
+        suppressRig ? undefined : this.activeSpeakerChunkBadge3D || undefined,
+        suppressRig
+      );
+    }
+    if (this.isContextSafe()) {
+      this.updateCameraAndCharacters(0);
+      this.safeRender();
+    }
+  }
+
+  public triggerSentrySpeechVisual(sentryIndex: number, line: string, durationSec?: number): void {
+    const wState = this.unifiedPayload?.wonderlandState ?? createWonderlandNarrativeState();
+    this.activeSpeakerKey3D = `sentry:${sentryIndex}`;
+    this.activeSpeakerLine3D = line;
+    for (const other of this.underworldCharacterRigs) {
+      other.runtime.speakTimer = 0;
+      applyWonderlandRigPose(other, wState, this.wonderlandAnimClock, false);
+    }
+    for (const s of this.underworldSentryRigs) {
+      if (s.index === sentryIndex) {
+        const dur = durationSec ?? estimateSpeechDurationSec(line, UNDERWORLD_SENTRY_PROFILE.voice.rate);
+        setRigSpeechLine(s, `SENTRY-${sentryIndex + 1}`, line, dur);
+        updateSpeechBubbleVisual3D(
+          s.speechBubble,
+          `SENTRY-${sentryIndex + 1}`,
+          line,
+          s.runtime.bumpTimer > 0 ? '#ef4444' : '#ff6a00',
+          true,
+          this.wonderlandAnimClock,
+          this.activeSpeakerChunkText3D || undefined,
+          this.activeSpeakerChunkBadge3D || undefined
+        );
+        if (s.nameSprite) s.nameSprite.visible = false;
+      } else {
+        s.runtime.speakTimer = 0;
+        updateSpeechBubbleVisual3D(s.speechBubble, `SENTRY-${s.index + 1}`, '', '#ff6a00', false, this.wonderlandAnimClock);
+      }
+    }
+    if (this.isContextSafe()) {
+      this.updateCameraAndCharacters(0);
+      this.safeRender();
+    }
+  }
+
+  public setActiveSpeakerVisual(ev: UnderworldInteractionEvent | null, durationSec?: number): void {
+    if (!ev || ev.entityKind === 'player') {
+      this.clearAllUnderworldSpeechVisuals();
+      return;
+    }
+    if (ev.entityKind === 'sentry' && ev.sentryIndex !== undefined) {
+      this.triggerSentrySpeechVisual(ev.sentryIndex, ev.line, durationSec);
+      return;
+    }
+    if (ev.entityKind === 'wonderland_character' && ev.charId) {
+      this.triggerCharacterSpeechVisual(ev.charId, ev.line, durationSec);
+      return;
+    }
+    if ((ev.entityKind === 'mob' || ev.entityKind === 'enemy' || ev.entityKind === 'boss') && ev.actorId) {
+      const actorKey = `actor:${ev.actorId}`;
+      this.activeSpeakerKey3D = actorKey;
+      this.activeSpeakerLine3D = ev.line;
+      const suppressed = this.suppressed3DSpeakerKey === actorKey;
+      const dur = durationSec ?? estimateSpeechDurationSec(ev.line, ev.voice.rate);
+      const wState = this.unifiedPayload?.wonderlandState ?? createWonderlandNarrativeState();
+      for (const other of this.underworldCharacterRigs) {
+        other.runtime.speakTimer = 0;
+        applyWonderlandRigPose(other, wState, this.wonderlandAnimClock, false, undefined, undefined, true);
+      }
+      const actor = this.livingActorsRef?.actors.find((a) => a.id === ev.actorId);
+      if (actor) {
+        actor.lastSpokenLine = ev.line;
+        actor.lastSpokenTimer = Math.max(actor.lastSpokenTimer, dur);
+        const rig = this.livingActorRigs.get(actor.id);
+        if (rig) {
+          updateLivingActorRig3D(
+            rig,
+            actor,
+            this.camera.quaternion,
+            this.wonderlandAnimClock,
+            suppressed ? undefined : this.activeSpeakerChunkText3D || undefined,
+            suppressed ? undefined : this.activeSpeakerChunkBadge3D || undefined,
+            suppressed
+          );
+        }
+      }
+      return;
+    }
+    this.clearAllUnderworldSpeechVisuals();
+  }
+
+  public keepActiveSpeakerAlive(ev: UnderworldInteractionEvent | null, minRemainingSec = 2.0): void {
+    if (!ev || ev.entityKind === 'player') return;
+    if (ev.entityKind === 'wonderland_character' && ev.charId === 'white_rabbit') {
+      this.activeOverworldRabbitSpeakTimer = Math.max(this.activeOverworldRabbitSpeakTimer, minRemainingSec);
+    }
+    if (ev.entityKind === 'sentry' && ev.sentryIndex !== undefined) {
+      const s = this.underworldSentryRigs.find((r) => r.index === ev.sentryIndex);
+      if (s && s.runtime.activeSpeechLine) {
+        s.runtime.speakTimer = Math.max(s.runtime.speakTimer, minRemainingSec);
+      }
+      return;
+    }
+    if (ev.entityKind === 'wonderland_character' && ev.charId) {
+      const rig = this.underworldCharacterRigs.find((r) => r.spec.id === ev.charId);
+      if (rig && rig.runtime.activeSpeechLine) {
+        rig.runtime.speakTimer = Math.max(rig.runtime.speakTimer, minRemainingSec);
+      }
+      return;
+    }
+    if ((ev.entityKind === 'mob' || ev.entityKind === 'enemy' || ev.entityKind === 'boss') && ev.actorId) {
+      const actor = this.livingActorsRef?.actors.find((a) => a.id === ev.actorId);
+      if (actor && actor.lastSpokenLine) {
+        actor.lastSpokenTimer = Math.max(actor.lastSpokenTimer, minRemainingSec);
+      }
+    }
+  }
+
+  public syncLivingActors(state: LivingActorsState): void {
+    this.livingActorsRef = state;
+    const inUnderworld = this.playerWorldY < -0.5;
+    const activeIds = new Set<string>();
+    const nextHitMeshes: THREE.Object3D[] = [];
+
+    for (const actor of state.actors) {
+      // Static Underworld rigs already handle their own mesh when in Underworld
+      const handledByUnderworldRig =
+        actor.realm === 'underworld' &&
+        (actor.role === 'character' ||
+          actor.role === 'sentry' ||
+          (actor.charId !== undefined && this.underworldCharacterRigs.some((r) => r.spec.id === actor.charId)));
+      if (handledByUnderworldRig) {
+        if (actor.charId) {
+          const rig = this.underworldCharacterRigs.find((r) => r.spec.id === actor.charId);
+          if (rig) {
+            rig.baseX = actor.x;
+            rig.baseZ = actor.z;
+            if (rig.hpBarBg && rig.hpBarFill) {
+              const showHp = actor.alive && actor.hp < actor.maxHp;
+              rig.hpBarBg.visible = showHp || actor.isBoss;
+              if (rig.hpBarBg.visible) {
+                rig.hpBarBg.quaternion.copy(this.camera.quaternion);
+                const ratio = Math.max(0.02, actor.hp / Math.max(1, actor.maxHp));
+                rig.hpBarFill.scale.set(ratio, 1, 1);
+                rig.hpBarFill.position.x = -(1 - ratio) * 0.43;
+              }
+            }
+            if (!actor.alive) {
+              rig.bodyPivot.rotation.z = Math.PI * 0.5;
+            }
+          }
+        } else if (actor.sentryIndex !== undefined) {
+          const sRig = this.underworldSentryRigs.find((s) => s.index === actor.sentryIndex);
+          if (sRig && sRig.hpBarBg && sRig.hpBarFill) {
+            const showHp = actor.alive && actor.hp < actor.maxHp;
+            sRig.hpBarBg.visible = showHp;
+            if (showHp) {
+              sRig.hpBarBg.quaternion.copy(this.camera.quaternion);
+              const ratio = Math.max(0.02, actor.hp / Math.max(1, actor.maxHp));
+              sRig.hpBarFill.scale.set(ratio, 1, 1);
+              sRig.hpBarFill.position.x = -(1 - ratio) * 0.43;
+            }
+            if (!actor.alive) {
+              sRig.bodyPivot.rotation.z = Math.PI * 0.5;
+            }
+          }
+        }
+        continue;
+      }
+
+      // Dynamic Living Actor Rig (Bosses, Enemies, or cross-realm characters in Overworld/Underworld)
+      const visibleInRealm = inUnderworld ? actor.realm === 'underworld' : actor.realm === 'overworld';
+      if (!visibleInRealm) continue;
+
+      activeIds.add(actor.id);
+      let rig = this.livingActorRigs.get(actor.id);
+      if (!rig) {
+        rig = buildLivingActorRig3D(actor);
+        this.livingActorRigs.set(actor.id, rig);
+        this.livingActorsGroup.add(rig.root);
+      }
+      const isThisSpeaker = this.activeSpeakerKey3D === `actor:${actor.id}`;
+      updateLivingActorRig3D(
+        rig,
+        actor,
+        this.camera.quaternion,
+        this.wonderlandAnimClock,
+        isThisSpeaker ? this.activeSpeakerChunkText3D || undefined : undefined,
+        isThisSpeaker ? this.activeSpeakerChunkBadge3D || undefined : undefined
+      );
+      nextHitMeshes.push(rig.hitMesh);
+    }
+
+    for (const [id, rig] of this.livingActorRigs.entries()) {
+      if (!activeIds.has(id)) {
+        this.livingActorsGroup.remove(rig.root);
+        this.livingActorRigs.delete(id);
+      }
+    }
+    this.livingActorHitMeshes = nextHitMeshes;
+  }
+
+  public interactWithSentryRig(sentryIndex: number, reason: 'manual_talk' | 'bump' | 'auto_greet' = 'manual_talk'): boolean {
+    const sRig = this.underworldSentryRigs.find((s) => s.index === sentryIndex);
+    if (!sRig) return false;
+    const seqIdx = sRig.runtime.lastLineIndex;
+    sRig.runtime.lastLineIndex += 1;
+    if (reason === 'bump') {
+      sRig.runtime.bumpTimer = 0.6;
+      sRig.runtime.bumpCooldown = 2.0;
+    }
+    const sex: BiologicalSex = sRig.biologicalSex;
+    const sVoice = getVoiceProfileForActorKind('sentry', sex);
+    const sBank = getDialogueBankForMobOrEnemy('sentry', sex, sRig.displayName);
+    if (reason === 'manual_talk') {
+      const ev = buildSentryCanonPassageEvent(sentryIndex, seqIdx, 'manual_talk');
+      this.callbacks.onUnderworldSpeechEvent?.({
+        ...ev,
+        speakerName: sRig.displayName,
+        biologicalSex: sex,
+        voice: sVoice,
+      });
+      return true;
+    }
+    const pool = reason === 'bump' ? sBank.hurtLines : sBank.greetings;
+    const line = pool[seqIdx % pool.length];
+    this.callbacks.onUnderworldSpeechEvent?.({
+      entityKind: 'sentry',
+      sentryIndex,
+      biologicalSex: sex,
+      speakerName: sRig.displayName,
+      line,
+      mood: `Sub-grid ${sex} patrol sentry scanning circuit logic`,
+      reason,
+      voice: sVoice,
+    });
+    return true;
+  }
+
+  public interactNearestUnderworldCharacter(): boolean {
+    if (this.playerWorldY >= -0.5) {
+      // Overworld parity: allow pressing [E] next to or looking at The White Rabbit
+      if (this.hoveredVoxel?.wonderlandCharId === 'white_rabbit' || this.hoveredVoxel?.mobId === 'npc_white_rabbit') {
+        this.callbacks.onWonderlandInteract?.('white_rabbit');
+        return true;
+      }
+      const rabbit = this.currentWorld?.survival.entities.find((e) => e.id === 'npc_white_rabbit');
+      if (rabbit) {
+        const d = Math.hypot(this.playerWorldX - (rabbit.x ?? 0), this.playerWorldZ - (rabbit.z ?? 0));
+        if (d <= 4.5) {
+          this.callbacks.onWonderlandInteract?.('white_rabbit');
+          return true;
+        }
+      }
+      return false;
+    }
+    // Check hovered Wonderland character or sentry first
+    if (this.hoveredVoxel?.wonderlandCharId) {
+      this.callbacks.onWonderlandInteract?.(this.hoveredVoxel.wonderlandCharId);
+      return true;
+    }
+    if (this.hoveredVoxel?.underworldSentryIndex !== undefined) {
+      return this.interactWithSentryRig(this.hoveredVoxel.underworldSentryIndex, 'manual_talk');
+    }
+    const nearest = findNearestInteractableWonderlandCharacter(
+      this.underworldCharacterRigs,
+      this.playerWorldX,
+      this.playerWorldZ
+    );
+    let nearestSentry: UnderworldSentryRig3D | null = null;
+    let bestSentryDist = 3.8;
+    for (const s of this.underworldSentryRigs) {
+      const d = Math.hypot(this.playerWorldX - s.patrolX, this.playerWorldZ - s.patrolZ);
+      if (d <= bestSentryDist) {
+        bestSentryDist = d;
+        nearestSentry = s;
+      }
+    }
+    if (nearest && (!nearestSentry || nearest.distance <= bestSentryDist)) {
+      this.callbacks.onWonderlandInteract?.(nearest.spec.id);
+      return true;
+    }
+    if (nearestSentry) {
+      return this.interactWithSentryRig(nearestSentry.index, 'manual_talk');
+    }
+    return false;
+  }
+
+  public getActiveUnderworldSpeakers(): Array<{ id: string; speaker: string; line: string; remainingSec: number }> {
+    const out: Array<{ id: string; speaker: string; line: string; remainingSec: number }> = [];
+    for (const rig of this.underworldCharacterRigs) {
+      if (rig.runtime.speakTimer > 0 && rig.runtime.activeSpeechLine) {
+        out.push({
+          id: rig.spec.id,
+          speaker: rig.spec.name,
+          line: rig.runtime.activeSpeechLine,
+          remainingSec: rig.runtime.speakTimer,
+        });
+      }
+    }
+    for (const s of this.underworldSentryRigs) {
+      if (s.runtime.speakTimer > 0 && s.runtime.activeSpeechLine) {
+        out.push({
+          id: s.id,
+          speaker: `SENTRY-${s.index + 1}`,
+          line: s.runtime.activeSpeechLine,
+          remainingSec: s.runtime.speakTimer,
+        });
+      }
+    }
+    return out;
   }
 
   private getRobloxStudsTexture(): THREE.CanvasTexture {
@@ -2404,6 +3292,20 @@ export class MinecraftThreeViewport {
       labLight.position.set(spec.originX + vw * 0.5, spec.originY + 7, spec.originZ + vd * 0.5);
       this.compoundsGroup.add(labLight);
 
+      // Optional 1-voxel engineering floor grid synced from Redstone Lab toolbar
+      if (payload.showGrid !== false) {
+        const gridSize = Math.max(vw, vd);
+        const labGrid = new THREE.GridHelper(gridSize, gridSize, 0xf59e0b, 0x475569);
+        labGrid.position.set(spec.originX + vw * 0.5 - 0.5, spec.originY + 1.01, spec.originZ + vd * 0.5 - 0.5);
+        this.compoundsGroup.add(labGrid);
+      }
+
+      const showSignals = payload.showSignals !== false;
+      const showChargeXRay = Boolean(payload.showChargeXRay);
+      const xrayMatOn = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.9, depthTest: false });
+      const signalHaloGeo = new THREE.SphereGeometry(0.11, 8, 8);
+      const signalHaloMat = new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.85, depthTest: false });
+
       const hitGeo = this.sharedGeo.hitBox;
       const unitGeo = this.sharedGeo.unitBox;
       const dustRedLit = new THREE.MeshStandardMaterial({
@@ -2427,6 +3329,23 @@ export class MinecraftThreeViewport {
               voxelCoord: [vx, vy, vz] as [number, number, number],
               compoundLabel: `1.21 ${BLOCK_CATALOG[b.type]?.shortLabel ?? b.type}`,
             };
+
+            const isEnergized = Boolean(b.isPowered || b.bulbLit || (b.wirePower ?? 0) > 0);
+            if (showChargeXRay && isEnergized) {
+              const xBox = new THREE.LineSegments(this.sharedGeo.outlineBox, xrayMatOn);
+              xBox.position.set(wx, wy, wz);
+              xBox.scale.set(1.03, 1.03, 1.03);
+              xBox.renderOrder = 20;
+              this.compoundsGroup.add(xBox);
+            }
+            if (showSignals && isEnergized) {
+              const sigLvl = Math.max(0, Math.min(15, b.wirePower ?? (b.isPowered || b.bulbLit ? 15 : 0)));
+              const halo = new THREE.Mesh(signalHaloGeo, signalHaloMat);
+              halo.position.set(wx, wy + 0.62, wz);
+              halo.scale.setScalar(0.55 + (sigLvl / 15) * 0.65);
+              halo.renderOrder = 21;
+              this.compoundsGroup.add(halo);
+            }
 
             const isSelected =
               payload.selectedVoxelCoord &&
@@ -3857,37 +4776,79 @@ export class MinecraftThreeViewport {
         this.compoundsGroup.add(pm);
       }
 
-      // Arena Enemies & Bosses (composite articulated rigs) + windup/AoE telegraph rings
+      // Arena Enemies & Bosses (distinct biological female/male articulated rigs + 3D speech bubbles!)
       for (const en of hg.enemies) {
         const ex = spec.originX + en.x * scale;
         const ez = spec.originZ + en.z * scale;
+        const enSex: BiologicalSex = en.biologicalSex ?? assignBiologicalSexForId(en.id);
+        const isFemale = enSex === 'female';
         const enGroup = new THREE.Group();
         enGroup.position.set(ex, spec.floorY, ez);
-        if (en.isBoss) enGroup.scale.setScalar(1.8);
+        if (en.isBoss) enGroup.scale.setScalar(1.85);
         const emMat = new THREE.MeshStandardMaterial({
           color: en.hurtFlash > 0 ? 0xffffff : en.colorHex,
           emissive: en.hurtFlash > 0 ? 0xffffff : en.colorHex,
           emissiveIntensity: en.hurtFlash > 0 ? 1.1 : en.isBoss ? 0.65 : 0.38,
         });
         const darkTrim = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.6 });
-        const legL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.42, 0.22), darkTrim);
-        legL.position.set(-0.18, 0.21, 0);
-        const legR = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.42, 0.22), darkTrim);
-        legR.position.set(0.18, 0.21, 0);
-        const torso = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.52, 0.42), emMat);
-        torso.position.y = 0.66;
-        const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.36, 0.38), emMat);
-        head.position.y = 1.12;
-        const eyeVisor = new THREE.Mesh(
-          new THREE.BoxGeometry(0.32, 0.1, 0.08),
-          new THREE.MeshBasicMaterial({ color: en.allied ? 0x10b981 : en.windup > 0 ? 0xef4444 : 0x38bdf8 })
+        const legL = new THREE.Mesh(new THREE.BoxGeometry(isFemale ? 0.16 : 0.21, 0.42, 0.22), darkTrim);
+        legL.position.set(isFemale ? -0.15 : -0.18, 0.21, 0);
+        const legR = new THREE.Mesh(new THREE.BoxGeometry(isFemale ? 0.16 : 0.21, 0.42, 0.22), darkTrim);
+        legR.position.set(isFemale ? 0.15 : 0.18, 0.21, 0);
+        if (isFemale) {
+          const hips = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.3, 0.24, 10), emMat);
+          hips.position.y = 0.5;
+          const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.16, 0.18, 10), darkTrim);
+          waist.position.y = 0.68;
+          const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.18, 0.26, 10), emMat);
+          chest.position.y = 0.84;
+          const bL = new THREE.Mesh(new THREE.SphereGeometry(0.095, 8, 6), emMat);
+          bL.position.set(-0.08, 0.86, 0.18);
+          const bR = new THREE.Mesh(new THREE.SphereGeometry(0.095, 8, 6), emMat);
+          bR.position.set(0.08, 0.86, 0.18);
+          enGroup.add(hips, waist, chest, bL, bR);
+        } else {
+          const torso = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.56, 0.44), emMat);
+          torso.position.y = 0.68;
+          const pL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.18, 0.38), darkTrim);
+          pL.position.set(-0.38, 0.86, 0);
+          const pR = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.18, 0.38), darkTrim);
+          pR.position.set(0.38, 0.86, 0);
+          enGroup.add(torso, pL, pR);
+        }
+        const head = new THREE.Mesh(
+          isFemale ? new THREE.SphereGeometry(0.21, 10, 8) : new THREE.BoxGeometry(0.42, 0.36, 0.38),
+          emMat
         );
-        eyeVisor.position.set(0, 1.14, 0.19);
-        const armL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.42, 0.18), emMat);
-        armL.position.set(-0.39, 0.64, 0.08);
-        const armR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.42, 0.18), emMat);
-        armR.position.set(0.39, 0.64, 0.08);
-        enGroup.add(legL, legR, torso, head, eyeVisor, armL, armR);
+        head.position.y = 1.14;
+        const eyeVisor = new THREE.Mesh(
+          new THREE.BoxGeometry(0.3, 0.1, 0.08),
+          new THREE.MeshBasicMaterial({ color: en.allied ? 0x10b981 : en.windup > 0 ? 0xef4444 : isFemale ? 0xf472b6 : 0x38bdf8 })
+        );
+        eyeVisor.position.set(0, 1.15, 0.19);
+        const armL = new THREE.Mesh(new THREE.BoxGeometry(isFemale ? 0.12 : 0.18, 0.42, 0.18), emMat);
+        armL.position.set(isFemale ? -0.32 : -0.42, 0.64, 0.08);
+        const armR = new THREE.Mesh(new THREE.BoxGeometry(isFemale ? 0.12 : 0.18, 0.42, 0.18), emMat);
+        armR.position.set(isFemale ? 0.32 : 0.42, 0.64, 0.08);
+        enGroup.add(legL, legR, head, eyeVisor, armL, armR);
+        if (
+          en.lastSpokenLine &&
+          this.activeSpeakerKey3D === `actor:${en.id}` &&
+          this.suppressed3DSpeakerKey !== `actor:${en.id}`
+        ) {
+          const b = createSpeechBubble3D(1.82, isFemale ? 0xf472b6 : 0x38bdf8);
+          if (b) {
+            updateSpeechBubbleVisual3D(
+              b,
+              `${isFemale ? '♀' : '♂'} ${en.label}`,
+              en.lastSpokenLine,
+              en.isBoss ? '#ef4444' : isFemale ? '#f472b6' : '#38bdf8',
+              true,
+              this.wonderlandAnimClock
+            );
+            enGroup.add(b.sprite);
+          }
+        }
         this.compoundsGroup.add(enGroup);
 
         if (en.allied) {
@@ -4013,7 +4974,7 @@ export class MinecraftThreeViewport {
 
     this.rebuildDistrictGateBarriers(payload.districtGates);
     if (this.playerWorldY < -4.0) {
-      this.rebuildUnderworldRoomIfNeeded(true);
+      this.rebuildUnderworldRoomIfNeeded(false);
     }
   }
 
@@ -4075,18 +5036,45 @@ export class MinecraftThreeViewport {
     if (!force && buildKey === this.underworldBuiltKey) return;
     this.underworldBuiltKey = buildKey;
 
+    // Snapshot active speech & cooldown runtime state so room refreshes never reset live conversations
+    const prevCharRuntime = new Map(this.underworldCharacterRigs.map((r) => [r.spec.id, { ...r.runtime }]));
+    const prevSentryRuntime = new Map(this.underworldSentryRigs.map((s) => [s.id, { ...s.runtime }]));
+
     this.disposeTransientGroup(this.underworld3DGroup, true);
     this.underworldTargets = [];
     this.underworldCharacterRigs = [];
+    this.underworldSentryRigs = [];
 
+    const wkzSurfaces = this.worldStations.getWerkkzeugSurfaces();
     const wallGeo = new THREE.BoxGeometry(1.0, 2.2, 1.0);
-    const floorMat = new THREE.MeshBasicMaterial({ color: aliceMode ? 0x1b223d : 0x091326 });
-    const wallMat = new THREE.MeshStandardMaterial({
-      color: aliceMode ? 0x7e22ce : 0x1cb2ff,
-      emissive: aliceMode ? 0xa855f7 : 0x0284c7,
-      emissiveIntensity: 0.45,
-      roughness: 0.35,
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: aliceMode ? 0x3b3366 : 0x243b5c,
+      map: wkzSurfaces.concreteWall.map,
+      normalMap: wkzSurfaces.concreteWall.normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughness: 0.82,
+      metalness: 0.08,
     });
+    const wallMat = new THREE.MeshStandardMaterial({
+      color: aliceMode ? 0x9333ea : 0x2d8ec8,
+      map: wkzSurfaces.stoneAshlar.map,
+      normalMap: wkzSurfaces.stoneAshlar.normalMap,
+      normalScale: new THREE.Vector2(1.1, 1.1),
+      emissive: aliceMode ? 0x581c87 : 0x0c4a6e,
+      emissiveIntensity: 0.28,
+      roughness: 0.62,
+      metalness: 0.14,
+    });
+    const archVaultMat = new THREE.MeshStandardMaterial({
+      color: aliceMode ? 0x7e22ce : 0x475569,
+      map: wkzSurfaces.stoneAshlar.map,
+      normalMap: wkzSurfaces.stoneAshlar.normalMap,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughness: 0.78,
+      metalness: 0.12,
+      side: THREE.DoubleSide,
+    });
+    const archVaultGeo = buildCurvedStoneArchGeometry(2.4, 3.2, 3.2, Math.PI * 0.20, 0.04);
     const keyholeMat = new THREE.MeshStandardMaterial({
       color: 0xff44fd,
       emissive: 0xd946ef,
@@ -4115,6 +5103,13 @@ export class MinecraftThreeViewport {
       const floor = new THREE.Mesh(new THREE.BoxGeometry(20, 0.16, 12), floorMat);
       floor.position.set(baseX + 10, UNDERWORLD_FLOOR_Y + 0.92, baseZ + 6);
       this.underworld3DGroup.add(floor);
+
+      // Grounded curved procedural stone alcove arch flush on the floor
+      if (rrx === 0 && rrz === 0) {
+        const alcoveArch = new THREE.Mesh(archVaultGeo, archVaultMat);
+        alcoveArch.position.set(baseX + 10, UNDERWORLD_FLOOR_Y + 2.6, baseZ + 1.8);
+        this.underworld3DGroup.add(alcoveArch);
+      }
 
       const roomH = room.tiles.length;
       const roomW = room.tiles[0]?.length ?? 20;
@@ -4197,10 +5192,43 @@ export class MinecraftThreeViewport {
             UNDERWORLD_FLOOR_Y + 1.0,
             baseZ + spec.localPos[1]
           );
+          const savedChar = prevCharRuntime.get(spec.id);
+          if (savedChar) {
+            rig.runtime = savedChar;
+          }
           this.underworld3DGroup.add(rig.root);
           this.underworldCharacterRigs.push(rig);
           this.underworldTargets.push(rig.hitMesh);
         }
+      }
+
+      // Spawn physical 3D Underworld Sentries inside active center room along open aisles clear of NPC talk spots
+      if (ox === 0 && oz === 0) {
+        const sentryDefs = [
+          { tx: 10.6, tz: 8.8, dx: -1.0, dz: 0 },
+          { tx: 3.4, tz: 6.2, dx: 0, dz: 1.0 },
+        ];
+        sentryDefs.forEach((sd, idx) => {
+          const sx = baseX + sd.tx;
+          const sz = baseZ + sd.tz;
+          const sRig = buildUnderworldSentryRig3D(
+            idx,
+            sx,
+            UNDERWORLD_FLOOR_Y + 1.0,
+            sz,
+            baseX,
+            baseZ,
+            sd.dx,
+            sd.dz
+          );
+          const savedSentry = prevSentryRuntime.get(sRig.id);
+          if (savedSentry) {
+            sRig.runtime = savedSentry;
+          }
+          this.underworld3DGroup.add(sRig.root);
+          this.underworldSentryRigs.push(sRig);
+          this.underworldTargets.push(sRig.hitMesh);
+        });
       }
     }
   }
@@ -5339,6 +6367,38 @@ export class MinecraftThreeViewport {
     hpBarBg.add(hpBarFill);
     root.add(hpBarBg);
 
+    // Biological sex assignment & silhouette accents for EVERY Overworld mob/enemy
+    const bioSex: BiologicalSex = ent.biologicalSex ?? assignBiologicalSexForId(ent.id);
+    ent.biologicalSex = bioSex;
+    if (ent.kind === 'zombie' || ent.kind === 'skeleton' || ent.kind === 'villager' || ent.kind === 'iron_golem') {
+      const sexTrimMat = new THREE.MeshStandardMaterial({
+        color: bioSex === 'female' ? 0xf472b6 : 0x38bdf8,
+        roughness: 0.45,
+      });
+      bodyMats.push(sexTrimMat);
+      if (bioSex === 'female') {
+        const bL = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 6), sexTrimMat);
+        bL.position.set(-0.075, 0.96, 0.15);
+        const bR = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 6), sexTrimMat);
+        bR.position.set(0.075, 0.96, 0.15);
+        const sash = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.025, 6, 12), sexTrimMat);
+        sash.rotation.x = Math.PI / 2;
+        sash.position.set(0, 0.72, 0);
+        bodyGroup.add(bL, bR, sash);
+      } else {
+        const pL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.24), sexTrimMat);
+        pL.position.set(-0.28, 1.12, 0);
+        const pR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.24), sexTrimMat);
+        pR.position.set(0.28, 1.12, 0);
+        bodyGroup.add(pL, pR);
+      }
+    }
+
+    // EVERY Overworld mob, enemy, and NPC gets a live 3D overhead speech bubble!
+    const bubbleAccent = ent.id === 'npc_white_rabbit' ? 0xc084fc : bioSex === 'female' ? 0xf472b6 : 0x38bdf8;
+    const speechBubble = createSpeechBubble3D(hitHeight + 0.65, bubbleAccent);
+    if (speechBubble) root.add(speechBubble.sprite);
+
     return {
       kind: ent.kind,
       root,
@@ -5356,6 +6416,8 @@ export class MinecraftThreeViewport {
       hpBarBg,
       hpBarFill,
       bodyMats,
+      speechBubble,
+      biologicalSex: bioSex,
     };
   }
 
@@ -5513,6 +6575,46 @@ export class MinecraftThreeViewport {
         const ratio = Math.max(0.05, ent.hp / ent.maxHp);
         rig.hpBarFill.scale.set(ratio, 1, 1);
         rig.hpBarFill.position.x = -(1 - ratio) * 0.32;
+      }
+
+      // Live auto-updating 3D speech bubble for EVERY Overworld mob, enemy, and NPC
+      if (rig.speechBubble) {
+        if (ent.lastSpokenTimer && ent.lastSpokenTimer > 0) {
+          ent.lastSpokenTimer = Math.max(0, ent.lastSpokenTimer - dt);
+        }
+        const sexGlyph = rig.biologicalSex === 'female' ? '♀' : '♂';
+        if (ent.id === 'npc_white_rabbit') {
+          this.activeOverworldRabbitSpeakTimer = Math.max(0, this.activeOverworldRabbitSpeakTimer - dt);
+          const inOverworld = this.playerWorldY >= -0.5;
+          const showRabbitBubble =
+            inOverworld &&
+            this.suppressed3DSpeakerKey !== 'char:white_rabbit' &&
+            this.activeOverworldRabbitSpeakTimer > 0 &&
+            this.activeSpeakerKey3D === 'char:white_rabbit';
+          updateSpeechBubbleVisual3D(
+            rig.speechBubble,
+            '♂ The White Rabbit',
+            this.activeSpeakerLine3D,
+            '#c084fc',
+            showRabbitBubble,
+            this.wonderlandAnimClock,
+            showRabbitBubble ? this.activeSpeakerChunkText3D || undefined : undefined,
+            showRabbitBubble ? this.activeSpeakerChunkBadge3D || undefined : undefined
+          );
+        } else {
+          const prettyName = `${sexGlyph} ${ent.kind.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}`;
+          const mobSuppressed = this.suppressed3DSpeakerKey === `actor:${ent.id}`;
+          const showMobBubble =
+            !mobSuppressed && Boolean(ent.lastSpokenLine && (ent.lastSpokenTimer ?? 0) > 0);
+          updateSpeechBubbleVisual3D(
+            rig.speechBubble,
+            prettyName,
+            ent.lastSpokenLine ?? '',
+            ent.hostile ? '#ef4444' : rig.biologicalSex === 'female' ? '#f472b6' : '#38bdf8',
+            showMobBubble,
+            this.wonderlandAnimClock
+          );
+        }
       }
     }
   }
@@ -6549,6 +7651,16 @@ export class MinecraftThreeViewport {
   }
 
   public jump() {
+    const climbable = this.detectClimbSurfaceAtPlayer();
+    if (climbable && !this.inWater && (this.climbingState.isClimbing || this.playerWorldY < climbable.maxY - 0.25)) {
+      this.climbingState.isClimbing = true;
+      this.climbingState.surfaceKind = climbable.kind;
+      this.climbingState.surfaceLabel = climbable.label;
+      this.climbingState.volumeId = climbable.volumeId;
+      this.playerVelY = 0;
+      this.isGrounded = false;
+      return;
+    }
     if (this.inWater) {
       this.playerVelY = 3.8;
       this.isGrounded = false;
@@ -6674,13 +7786,243 @@ export class MinecraftThreeViewport {
       hand.rotation.z -= dt * 1.6;
     }
     this.wonderlandAnimClock += dt;
-    if (this.playerWorldY < -0.5 && this.underworldCharacterRigs.length > 0) {
+    if (this.playerWorldY < -0.5) {
       const wState = this.unifiedPayload?.wonderlandState ?? createWonderlandNarrativeState();
       if (wState.dormouseAwakeTimer > 0) {
         wState.dormouseAwakeTimer = Math.max(0, wState.dormouseAwakeTimer - dt);
       }
+      // Step all 16 Wonderland/Looking-Glass characters: solid collision, facing, bump recoil.
+      // allowAutoGreet = false so characters ONLY speak when the player runs into them or interacts!
       for (const rig of this.underworldCharacterRigs) {
-        applyWonderlandRigPose(rig, wState, this.wonderlandAnimClock);
+        const step = stepUnderworldCharacterInteraction(
+          rig.runtime,
+          rig.spec,
+          this.playerWorldX,
+          this.playerWorldZ,
+          dt,
+          PLAYER_UNDERWORLD_RADIUS,
+          false,
+          false
+        );
+        if (step.collision.collided) {
+          this.playerWorldX = step.collision.separatedX;
+          this.playerWorldZ = step.collision.separatedZ;
+        }
+        if (step.event) {
+          this.callbacks.onUnderworldSpeechEvent?.(step.event);
+        }
+        const charKey = `char:${rig.spec.id}`;
+        const isThisSpeaker = this.activeSpeakerKey3D === charKey;
+        const suppressCharBubble =
+          this.suppressed3DSpeakerKey === charKey ||
+          (rig.spec.id === 'white_rabbit' && this.playerWorldY >= -0.5);
+        applyWonderlandRigPose(
+          rig,
+          wState,
+          this.wonderlandAnimClock,
+          step.inTalkRange,
+          isThisSpeaker && !suppressCharBubble ? this.activeSpeakerChunkText3D || undefined : undefined,
+          isThisSpeaker && !suppressCharBubble ? this.activeSpeakerChunkBadge3D || undefined : undefined,
+          suppressCharBubble
+        );
+      }
+
+      // Step patrolling 3D Underworld Sentries: patrol, solid collision, facing, bump-only speech & 3D bubble
+      for (const sRig of this.underworldSentryRigs) {
+        sRig.runtime.bumpTimer = Math.max(0, sRig.runtime.bumpTimer - dt);
+        sRig.runtime.speakTimer = Math.max(0, sRig.runtime.speakTimer - dt);
+        sRig.runtime.greetCooldown = Math.max(0, sRig.runtime.greetCooldown - dt);
+        sRig.runtime.bumpCooldown = Math.max(0, sRig.runtime.bumpCooldown - dt);
+
+        if (sRig.runtime.speakTimer <= 0 && sRig.runtime.bumpTimer <= 0) {
+          const nextX = sRig.patrolX + sRig.patrolDirX * dt;
+          const nextZ = sRig.patrolZ + sRig.patrolDirZ * dt;
+          const blocked =
+            nextX < sRig.roomBaseX + 2.0 ||
+            nextX > sRig.roomBaseX + 18.0 ||
+            nextZ < sRig.roomBaseZ + 2.0 ||
+            nextZ > sRig.roomBaseZ + 10.0 ||
+            this.isUnderworldSolidAt(nextX, nextZ);
+          if (blocked) {
+            sRig.patrolDirX = -sRig.patrolDirX;
+            sRig.patrolDirZ = -sRig.patrolDirZ;
+          } else {
+            sRig.patrolX = nextX;
+            sRig.patrolZ = nextZ;
+          }
+        }
+        sRig.runtime.x = sRig.patrolX;
+        sRig.runtime.z = sRig.patrolZ;
+
+        const col = resolvePlayerCharacterCollision(
+          this.playerWorldX,
+          this.playerWorldZ,
+          PLAYER_UNDERWORLD_RADIUS,
+          sRig.patrolX,
+          sRig.patrolZ,
+          UNDERWORLD_SENTRY_PROFILE.collisionRadius,
+          sRig.runtime.bumpCooldown
+        );
+        if (col.collided) {
+          this.playerWorldX = col.separatedX;
+          this.playerWorldZ = col.separatedZ;
+          if (col.triggerBumpReaction) {
+            sRig.runtime.bumpDirX = -col.normalX;
+            sRig.runtime.bumpDirZ = -col.normalZ;
+            this.interactWithSentryRig(sRig.index, 'bump');
+          }
+        }
+
+        const dist = Math.hypot(this.playerWorldX - sRig.patrolX, this.playerWorldZ - sRig.patrolZ);
+        const inGreet = dist <= UNDERWORLD_SENTRY_PROFILE.greetRadius;
+        // Sentries turn to watch the player silently; they only speak on physical bump or interaction.
+        sRig.runtime.wasInGreetRange = inGreet;
+
+        const targetYaw = inGreet
+          ? computeFacingYawToward(sRig.patrolX, sRig.patrolZ, this.playerWorldX, this.playerWorldZ)
+          : Math.atan2(sRig.patrolDirX, sRig.patrolDirZ);
+        sRig.runtime.yawOffset += shortestAngleDelta(sRig.runtime.yawOffset, targetYaw) * Math.min(1, dt * 6);
+
+        const isSpeaking = sRig.runtime.speakTimer > 0 && dist <= 10.5;
+        const bob = Math.sin(this.wonderlandAnimClock * (isSpeaking ? 8.5 : 3.2)) * (isSpeaking ? 0.09 : 0.05);
+        sRig.root.position.set(sRig.patrolX, sRig.floorY + bob, sRig.patrolZ);
+        sRig.root.rotation.y = sRig.runtime.yawOffset;
+        (sRig.eyeMesh.material as THREE.MeshBasicMaterial).color.setHex(
+          sRig.runtime.bumpTimer > 0 ? 0xef4444 : isSpeaking ? 0xfef08a : 0x14f53c
+        );
+        const sentryKey = `sentry:${sRig.index}`;
+        const isThisSentry = this.activeSpeakerKey3D === sentryKey;
+        const showSentryBubble = isSpeaking && this.suppressed3DSpeakerKey !== sentryKey;
+        updateSpeechBubbleVisual3D(
+          sRig.speechBubble,
+          `${sRig.biologicalSex === 'female' ? '♀' : '♂'} ${sRig.displayName}`,
+          sRig.runtime.activeSpeechLine,
+          sRig.runtime.bumpTimer > 0 ? '#ef4444' : sRig.biologicalSex === 'female' ? '#ec4899' : '#ff6a00',
+          showSentryBubble,
+          this.wonderlandAnimClock,
+          isThisSentry && showSentryBubble ? this.activeSpeakerChunkText3D || undefined : undefined,
+          isThisSentry && showSentryBubble ? this.activeSpeakerChunkBadge3D || undefined : undefined
+        );
+        if (sRig.nameSprite) {
+          sRig.nameSprite.visible = !isSpeaking && dist <= 13.0;
+        }
+      }
+    } else {
+      // Overworld physical bump-to-speak for White Rabbit so walking into him triggers speech & 3D bubble
+      this.overworldRabbitBumpCooldown = Math.max(0, this.overworldRabbitBumpCooldown - dt);
+      const rabbitEnt = this.currentWorld?.survival.entities.find((e) => e.id === 'npc_white_rabbit');
+      if (rabbitEnt && rabbitEnt.x !== undefined && rabbitEnt.z !== undefined) {
+        const col = resolvePlayerCharacterCollision(
+          this.playerWorldX,
+          this.playerWorldZ,
+          PLAYER_UNDERWORLD_RADIUS,
+          rabbitEnt.x,
+          rabbitEnt.z,
+          0.62,
+          this.overworldRabbitBumpCooldown
+        );
+        if (col.collided) {
+          this.playerWorldX = col.separatedX;
+          this.playerWorldZ = col.separatedZ;
+          if (col.triggerBumpReaction) {
+            this.overworldRabbitBumpCooldown = 2.6;
+            const prof = getCharacterPhysicsProfile('white_rabbit');
+            this.callbacks.onUnderworldSpeechEvent?.({
+              entityKind: 'wonderland_character',
+              charId: 'white_rabbit',
+              speakerName: 'The White Rabbit',
+              line: prof.bumpReactionLine,
+              mood: prof.bumpMood,
+              reason: 'bump',
+              voice: prof.voice,
+            });
+          }
+        }
+      }
+    }
+
+    // Physical bump-to-speak for dynamic Living Actors (enemies, bosses, roaming characters) in BOTH realms
+    if (this.livingActorsRef) {
+      const inUwNow = this.playerWorldY < -0.5;
+      for (const [id, cd] of this.livingActorBumpCooldowns.entries()) {
+        if (cd - dt <= 0) this.livingActorBumpCooldowns.delete(id);
+        else this.livingActorBumpCooldowns.set(id, cd - dt);
+      }
+      for (const actor of this.livingActorsRef.actors) {
+        if (!actor.alive) continue;
+        if ((inUwNow ? actor.realm !== 'underworld' : actor.realm !== 'overworld')) continue;
+        if (!this.livingActorRigs.has(actor.id)) continue;
+        const cd = this.livingActorBumpCooldowns.get(actor.id) ?? 0;
+        const col = resolvePlayerCharacterCollision(
+          this.playerWorldX,
+          this.playerWorldZ,
+          PLAYER_UNDERWORLD_RADIUS,
+          actor.x,
+          actor.z,
+          actor.isBoss ? 0.92 : 0.62,
+          cd
+        );
+        if (col.collided) {
+          this.playerWorldX = col.separatedX;
+          this.playerWorldZ = col.separatedZ;
+          if (col.triggerBumpReaction) {
+            this.livingActorBumpCooldowns.set(actor.id, 2.8);
+            actor.yaw = computeFacingYawToward(actor.x, actor.z, col.separatedX, col.separatedZ);
+            if (actor.charId) {
+              const prof = getCharacterPhysicsProfile(actor.charId);
+              this.callbacks.onUnderworldSpeechEvent?.({
+                entityKind: 'wonderland_character',
+                charId: actor.charId,
+                speakerName: actor.name,
+                biologicalSex: actor.biologicalSex,
+                hp: actor.hp,
+                maxHp: actor.maxHp,
+                line: prof.bumpReactionLine,
+                mood: prof.bumpMood,
+                reason: 'bump',
+                voice: prof.voice,
+              });
+            } else {
+              const line = actor.dialogues.hurtLines[0] ?? actor.dialogues.greetings[0];
+              actor.lastSpokenLine = line;
+              actor.lastSpokenTimer = estimateSpeechDurationSec(line, actor.voice.rate);
+              this.callbacks.onUnderworldSpeechEvent?.({
+                entityKind: actor.isBoss ? 'boss' : actor.isEnemy ? 'enemy' : 'mob',
+                actorId: actor.id,
+                biologicalSex: actor.biologicalSex,
+                hp: actor.hp,
+                maxHp: actor.maxHp,
+                speakerName: actor.name,
+                line,
+                mood: `Bumped into ${actor.biologicalSex} ${actor.role}`,
+                reason: 'bump',
+                voice: actor.voice,
+              });
+            }
+          }
+        }
+      }
+      // Keep living-actor 3D speech bubbles & subtitle dialog boxes smoothly animated every frame
+      for (const actor of this.livingActorsRef.actors) {
+        const rig = this.livingActorRigs.get(actor.id);
+        if (!rig) continue;
+        const actorKey = `actor:${actor.id}`;
+        const isThisSpeaker = this.activeSpeakerKey3D === actorKey;
+        const suppressActorBubble = this.suppressed3DSpeakerKey === actorKey;
+        if (!isThisSpeaker) {
+          actor.lastSpokenTimer = 0;
+        } else if (actor.lastSpokenTimer > 0) {
+          actor.lastSpokenTimer = Math.max(0, actor.lastSpokenTimer - dt);
+        }
+        updateLivingActorRig3D(
+          rig,
+          actor,
+          this.camera.quaternion,
+          this.wonderlandAnimClock,
+          isThisSpeaker && !suppressActorBubble ? this.activeSpeakerChunkText3D || undefined : undefined,
+          isThisSpeaker && !suppressActorBubble ? this.activeSpeakerChunkBadge3D || undefined : undefined,
+          suppressActorBubble
+        );
       }
     }
     this.updateCameraAndCharacters(dt);
@@ -6769,7 +8111,20 @@ export class MinecraftThreeViewport {
       } else {
         const surfX = this.sampleWorldSurfaceHeight(candX, this.playerWorldZ, this.playerWorldY);
         const uwBlockedX = this.playerWorldY < -4.0 && this.isUnderworldSolidAt(candX, this.playerWorldZ);
-        if (!uwBlockedX && (surfX.groundY - this.playerWorldY <= 1.12 || world?.player.mode === 'creative')) {
+        let uwRoomGateX = false;
+        if (this.playerWorldY < -4.0 && this.activeLocationGateLocked) {
+          const curRoom = this.underworldWorldToRoomTile(this.playerWorldX, this.playerWorldZ);
+          const nextRoom = this.underworldWorldToRoomTile(candX, this.playerWorldZ);
+          if (curRoom.rx !== nextRoom.rx || curRoom.rz !== nextRoom.rz) {
+            uwRoomGateX = true;
+            const nowWarn = performance.now();
+            if (nowWarn - this.lastLocationGateWarnMs > 1200) {
+              this.lastLocationGateWarnMs = nowWarn;
+              this.callbacks.onLocationGateBlocked?.(this.activeLocationGateMessage);
+            }
+          }
+        }
+        if (!uwBlockedX && !uwRoomGateX && (surfX.groundY - this.playerWorldY <= 1.12 || world?.player.mode === 'creative')) {
           this.playerWorldX = candX;
         }
       }
@@ -6784,7 +8139,20 @@ export class MinecraftThreeViewport {
       } else {
         const surfZ = this.sampleWorldSurfaceHeight(this.playerWorldX, candZ, this.playerWorldY);
         const uwBlockedZ = this.playerWorldY < -4.0 && this.isUnderworldSolidAt(this.playerWorldX, candZ);
-        if (!uwBlockedZ && (surfZ.groundY - this.playerWorldY <= 1.12 || world?.player.mode === 'creative')) {
+        let uwRoomGateZ = false;
+        if (this.playerWorldY < -4.0 && this.activeLocationGateLocked) {
+          const curRoom = this.underworldWorldToRoomTile(this.playerWorldX, this.playerWorldZ);
+          const nextRoom = this.underworldWorldToRoomTile(this.playerWorldX, candZ);
+          if (curRoom.rx !== nextRoom.rx || curRoom.rz !== nextRoom.rz) {
+            uwRoomGateZ = true;
+            const nowWarn = performance.now();
+            if (nowWarn - this.lastLocationGateWarnMs > 1200) {
+              this.lastLocationGateWarnMs = nowWarn;
+              this.callbacks.onLocationGateBlocked?.(this.activeLocationGateMessage);
+            }
+          }
+        }
+        if (!uwBlockedZ && !uwRoomGateZ && (surfZ.groundY - this.playerWorldY <= 1.12 || world?.player.mode === 'creative')) {
           this.playerWorldZ = candZ;
         }
       }
@@ -6812,26 +8180,77 @@ export class MinecraftThreeViewport {
     );
     this.inWater = afterSurf.inWater;
 
-    // Gravity, terrain step-up/down, and water buoyancy
-    const gravity = this.inWater ? 5.5 : 18.0;
-    if (this.playerWorldY < afterSurf.groundY - 0.02 && afterSurf.groundY - this.playerWorldY <= 1.15) {
-      this.playerWorldY = afterSurf.groundY;
-      this.playerVelY = 0;
-      this.isGrounded = true;
-    } else if (this.playerWorldY > afterSurf.groundY + 0.02 || this.playerVelY !== 0) {
-      this.playerVelY -= gravity * dt;
-      if (this.inWater && this.playerVelY < -2.2) this.playerVelY = -2.2;
-      this.playerWorldY += this.playerVelY * dt;
-      if (this.playerWorldY <= afterSurf.groundY) {
+    // Automatic buttonless climbing physics for ladders, hanging vines, tree trunks, and rock walls (UP & DOWN).
+    // Touching the base/mid auto-climbs UP to the top ledge; approaching the top edge after cooldown auto-climbs DOWN to the floor.
+    const climbHit = this.detectClimbSurfaceAtPlayer();
+    const alreadyAtTop =
+      climbHit !== null && !this.climbingState.isClimbing && this.playerWorldY >= climbHit.maxY - 0.25;
+    const wantsUp =
+      (this.climbInputOverride === 1 && !alreadyAtTop) ||
+      (this.pressedKeys.has(' ') && !alreadyAtTop) ||
+      (climbHit !== null && !alreadyAtTop && fwd > 0.15);
+    const wantsDown =
+      this.climbInputOverride === -1 ||
+      this.pressedKeys.has('control') ||
+      (this.climbingState.isClimbing && fwd < -0.15) ||
+      (this.climbingState.isClimbing && this.crouching);
+    const verticalIntent: -1 | 0 | 1 = wantsUp && !wantsDown ? 1 : wantsDown && !wantsUp ? -1 : 0;
+
+    const climbRes = stepClimbingPhysics({
+      state: this.climbingState,
+      playerY: this.playerWorldY,
+      playerVelY: this.playerVelY,
+      groundY: afterSurf.groundY,
+      dt,
+      surfaceKind: climbHit?.kind ?? null,
+      surfaceLabel: climbHit?.label,
+      volumeId: climbHit?.volumeId,
+      surfaceMinY: climbHit?.minY ?? afterSurf.groundY,
+      surfaceMaxY: climbHit?.maxY ?? afterSurf.groundY,
+      faceNormalX: climbHit?.faceNormalX,
+      faceNormalZ: climbHit?.faceNormalZ,
+      verticalIntent,
+      engageRequested: verticalIntent !== 0,
+      autoClimb: true,
+    });
+
+    if (climbRes.isClimbing || climbRes.toppedOut || climbRes.dismountedBottom) {
+      this.playerWorldY = climbRes.nextY;
+      this.playerVelY = climbRes.nextVelY;
+      this.isGrounded = climbRes.isGrounded;
+      if (climbRes.toppedOut && climbHit?.volume?.topPlatform) {
+        const plat = climbHit.volume.topPlatform;
+        this.playerWorldX = Math.max(plat.minX + 0.3, Math.min(plat.maxX - 0.3, (plat.minX + plat.maxX) * 0.5));
+        this.playerWorldZ = Math.max(plat.minZ + 0.3, Math.min(plat.maxZ - 0.3, (plat.minZ + plat.maxZ) * 0.5));
+      }
+    } else {
+      // Gravity, terrain step-up/down, and water buoyancy
+      const gravity = this.inWater ? 5.5 : 18.0;
+      if (this.playerWorldY < afterSurf.groundY - 0.02 && afterSurf.groundY - this.playerWorldY <= 1.15) {
         this.playerWorldY = afterSurf.groundY;
         this.playerVelY = 0;
         this.isGrounded = true;
+      } else if (this.playerWorldY > afterSurf.groundY + 0.02 || this.playerVelY !== 0) {
+        this.playerVelY -= gravity * dt;
+        if (this.inWater && this.playerVelY < -2.2) this.playerVelY = -2.2;
+        this.playerWorldY += this.playerVelY * dt;
+        if (this.playerWorldY <= afterSurf.groundY) {
+          this.playerWorldY = afterSurf.groundY;
+          this.playerVelY = 0;
+          this.isGrounded = true;
+        } else {
+          this.isGrounded = false;
+        }
       } else {
-        this.isGrounded = false;
+        this.playerWorldY = afterSurf.groundY;
+        this.isGrounded = true;
       }
-    } else {
-      this.playerWorldY = afterSurf.groundY;
-      this.isGrounded = true;
+    }
+
+    const reportKey = `${this.climbingState.isClimbing ? 1 : 0}|${this.climbingState.climbDir}|${this.climbingState.surfaceKind ?? ''}|${this.climbingState.nearSurfaceKind ?? ''}|${this.climbingState.surfaceLabel || this.climbingState.nearSurfaceLabel}`;
+    if (reportKey !== this.lastReportedClimbKey) {
+      this.lastReportedClimbKey = reportKey;
+      this.callbacks.onClimbStateChange?.({ ...this.climbingState });
     }
 
     // Render Y < 0 Underworld below as player drops past the shaft lip
@@ -6866,6 +8285,11 @@ export class MinecraftThreeViewport {
       this.rebuildUnderworldRoomIfNeeded(false);
       // Detect stepping on Alice Flasks/Cake inside Y = -12 underworld
       const { rx, rz, tx, ty } = this.underworldWorldToRoomTile(this.playerWorldX, this.playerWorldZ);
+      const roomKey = `${rx},${rz}`;
+      if (roomKey !== this.lastReportedUnderworldRoomKey) {
+        this.lastReportedUnderworldRoomKey = roomKey;
+        this.callbacks.onUnderworldRoomEntered?.(rx, rz);
+      }
       const room = getEndlessUnderworldRoom(
         rx,
         rz,
@@ -6878,6 +8302,23 @@ export class MinecraftThreeViewport {
         this.underworldPotionCooldown = 1.4;
         this.callbacks.onAliceConsumablePicked?.(tileHere);
       }
+    }
+
+    // Animate organic loot props + procedural world objects and update nearby prompt
+    this.worldStations.animate(performance.now() * 0.001, dt);
+    const nearStation = this.worldStations.findNearestStation(
+      this.playerWorldX,
+      this.playerWorldY,
+      this.playerWorldZ
+    );
+    const stationKey = nearStation ? `${nearStation.id}|${nearStation.prompt}` : '';
+    if (stationKey !== this.lastStationPromptKey) {
+      this.lastStationPromptKey = stationKey;
+      this.callbacks.onWorldStationPromptChange?.(
+        nearStation
+          ? { id: nearStation.id, prompt: nearStation.prompt, realm: nearStation.realm }
+          : null
+      );
     }
 
     // Keep sky dome centered around player
@@ -6967,7 +8408,7 @@ export class MinecraftThreeViewport {
       }
       this.underworldFillLight.position.set(this.playerWorldX, this.playerWorldY + 4.8, this.playerWorldZ);
       this.underworldFillLight.intensity = 2.8;
-      if (this.cameraMode === 'fpv') {
+      if (this.cameraMode === 'fpv' && !this.climbingState.isClimbing) {
         const eyeY = this.playerWorldY + 1.55 * Math.min(1.25, Math.max(0.75, this.aliceSizeScale));
         const fx = -Math.sin(this.yaw) * Math.cos(this.pitch);
         const fy = Math.sin(this.pitch);
@@ -7001,10 +8442,43 @@ export class MinecraftThreeViewport {
       this.camera.lookAt(pose.target[0], pose.target[1], pose.target[2]);
     }
 
-    // First-person held hand bob & swing (hidden inside non-Minecraft rooms or underworld camera)
+    // Auto third-person showcase camera while climbing so the player's body, arms, and legs are always clearly visible even from FPV
+    const isClimbingNow = this.climbingState.isClimbing;
+    if (isClimbingNow && (this.cameraMode === 'fpv' || this.cameraMode === 'third_person')) {
+      let nx = this.climbingState.climbFaceNormalX;
+      let nz = this.climbingState.climbFaceNormalZ;
+      const nLen = Math.hypot(nx, nz);
+      if (nLen > 0.001) {
+        nx /= nLen;
+        nz /= nLen;
+      } else {
+        nx = Math.sin(this.yaw);
+        nz = Math.cos(this.yaw);
+      }
+      // Sideways offset along the wall tangent gives a crisp 3/4 view of hands gripping rungs/holds/vines
+      const tx = -nz;
+      const tz = nx;
+      const desired = new THREE.Vector3(
+        this.playerWorldX + nx * 4.5 + tx * 2.3,
+        inUnderworld ? Math.min(-4.6, this.playerWorldY + 2.35) : this.playerWorldY + 2.45,
+        this.playerWorldZ + nz * 4.5 + tz * 2.3
+      );
+      if (!this.climbCamPos) {
+        this.climbCamPos = desired.clone();
+      } else {
+        this.climbCamPos.lerp(desired, Math.min(1, dt * 8.0));
+      }
+      this.camera.position.copy(this.climbCamPos);
+      this.camera.lookAt(this.playerWorldX, this.playerWorldY + 1.15, this.playerWorldZ);
+    } else {
+      this.climbCamPos = null;
+    }
+
+    // First-person held hand bob & swing (hidden while climbing so third-person body animation takes center stage)
     const curDist = inUnderworld ? null : getUnifiedCompoundAtXZ(this.playerWorldX, this.playerWorldZ)?.id;
     const hideHand =
       inUnderworld ||
+      isClimbingNow ||
       curDist === 'robot_odyssey' ||
       curDist === 'roblox_island' ||
       curDist === 'worcester_campus' ||
@@ -7031,22 +8505,76 @@ export class MinecraftThreeViewport {
     this.fpvHandGroup.position.set(0.28 + bobX, -0.22 + bobY, -0.44);
     this.fpvHandGroup.rotation.set(0.18 - swingAngle, -0.52 - swingAngle * 0.3, 0.12);
 
-    // Steve 3rd-person / orbit character (hidden in 1st-person so camera never sits inside Steve's head/eyes)
-    this.steveGroup.visible = this.cameraMode !== 'fpv';
+    // Steve 3rd-person / orbit character (ALWAYS visible while climbing so the player can watch the climb!)
+    this.steveGroup.visible = this.cameraMode !== 'fpv' || isClimbingNow;
     this.steveGroup.scale.setScalar(this.aliceSizeScale);
-    this.steveGroup.position.set(
-      this.playerWorldX,
-      this.playerWorldY - (this.crouching ? 0.14 : 0),
-      this.playerWorldZ
-    );
-    this.steveGroup.rotation.y = this.yaw;
 
-    const legSwing = this.walkAnimTime > 0 ? Math.sin(this.walkAnimTime) * 0.65 : 0;
-    this.steveLeftLeg.rotation.x = legSwing;
-    this.steveRightLeg.rotation.x = -legSwing;
-    this.steveLeftArm.rotation.x = -legSwing * 0.8;
-    this.steveRightArm.rotation.x = legSwing * 0.8 - swingAngle * 1.1;
-    this.steveHead.rotation.x = -this.pitch * 0.55;
+    if (isClimbingNow) {
+      const kin = evaluateReactiveKinematics({
+        phaseRad: this.climbingState.climbAnimTime,
+        speedNorm: 1,
+        isClimbing: true,
+        climbDir: this.climbingState.climbDir || 1,
+      });
+      const sway = Math.cos(this.climbingState.climbAnimTime);
+      // Orient Steve directly into the climbable surface normal (local forward = -Z)
+      const nx = this.climbingState.climbFaceNormalX;
+      const nz = this.climbingState.climbFaceNormalZ;
+      const climbYaw = Math.hypot(nx, nz) > 0.001 ? Math.atan2(nx, nz) : this.yaw;
+
+      this.steveGroup.position.set(
+        this.playerWorldX + sway * 0.04,
+        this.playerWorldY + kin.bobY,
+        this.playerWorldZ
+      );
+      this.steveGroup.rotation.order = 'YXZ';
+      this.steveGroup.rotation.y = climbYaw + kin.torsoTwistY;
+      this.steveGroup.rotation.x = kin.torsoLeanX; // lean chest forward toward rungs / wall / trunk / vines
+
+      // Positive rotation.x swings hanging limbs (-Y) FORWARD (-Z) and UP (+Y) around shoulder/hip pivots!
+      const armHalf = 0.35;
+      const shoulderY = 1.40;
+      this.steveLeftArm.rotation.x = kin.leftArmRx;
+      this.steveLeftArm.position.set(-0.37, shoulderY - armHalf * Math.cos(kin.leftArmRx), -armHalf * Math.sin(kin.leftArmRx));
+      this.steveRightArm.rotation.x = kin.rightArmRx;
+      this.steveRightArm.position.set(0.37, shoulderY - armHalf * Math.cos(kin.rightArmRx), -armHalf * Math.sin(kin.rightArmRx));
+
+      const legHalf = 0.36;
+      const hipY = 0.72;
+      this.steveLeftLeg.rotation.x = kin.leftLegRx;
+      this.steveLeftLeg.position.set(-0.13, hipY - legHalf * Math.cos(kin.leftLegRx), -legHalf * Math.sin(kin.leftLegRx));
+      this.steveRightLeg.rotation.x = kin.rightLegRx;
+      this.steveRightLeg.position.set(0.13, hipY - legHalf * Math.cos(kin.rightLegRx), -legHalf * Math.sin(kin.rightLegRx));
+
+      this.steveHead.rotation.x = kin.headPitchX;
+      this.steveHead.rotation.y = kin.headCounterY;
+    } else {
+      const kin = evaluateReactiveKinematics({
+        phaseRad: this.walkAnimTime > 0 ? this.walkAnimTime : this.wonderlandAnimClock * 2.2,
+        speedNorm: this.walkAnimTime > 0 ? 1 : 0,
+      });
+      this.steveGroup.position.set(
+        this.playerWorldX,
+        this.playerWorldY - (this.crouching ? 0.14 : 0) + kin.bobY,
+        this.playerWorldZ
+      );
+      this.steveGroup.rotation.order = 'YXZ';
+      this.steveGroup.rotation.y = this.yaw + kin.torsoTwistY;
+      this.steveGroup.rotation.x = kin.torsoLeanX;
+
+      // Restore default centered limb anchors
+      this.steveLeftLeg.position.set(-0.13, 0.36, 0);
+      this.steveRightLeg.position.set(0.13, 0.36, 0);
+      this.steveLeftArm.position.set(-0.37, 1.08, 0);
+      this.steveRightArm.position.set(0.37, 1.08, 0);
+
+      this.steveLeftLeg.rotation.x = kin.leftLegRx;
+      this.steveRightLeg.rotation.x = kin.rightLegRx;
+      this.steveLeftArm.rotation.x = kin.leftArmRx;
+      this.steveRightArm.rotation.x = kin.rightArmRx - swingAngle * 1.1;
+      this.steveHead.rotation.x = -this.pitch * 0.55 + kin.headPitchX;
+      this.steveHead.rotation.y = kin.headCounterY;
+    }
   }
 
   private updateTargetRaycast() {
@@ -7063,11 +8591,13 @@ export class MinecraftThreeViewport {
 
     const meshPool = [
       ...this.mobHitMeshes,
+      ...this.livingActorHitMeshes,
       ...this.compoundTargets,
       ...this.underworldTargets,
       ...(this.relicGroup ? this.relicGroup.hitTargets : []),
       ...(this.relicV56Group ? this.relicV56Group.hitTargets : []),
       ...(this.merchantsGroup ? this.merchantsGroup.hitTargets : []),
+      this.worldStations.root,
       ...this.interactiveTargets,
     ];
     const meshHits = meshPool.length > 0 ? this.raycaster.intersectObjects(meshPool, true) : [];
@@ -7161,6 +8691,9 @@ export class MinecraftThreeViewport {
       hitObj.userData?.crossRealmDistrictId === undefined &&
       hitObj.userData?.underworldAction === undefined &&
       hitObj.userData?.wonderlandCharId === undefined &&
+      hitObj.userData?.underworldSentryIndex === undefined &&
+      hitObj.userData?.livingActorId === undefined &&
+      hitObj.userData?.worldStationId === undefined &&
       hitObj.userData?.row === undefined
     ) {
       hitObj = hitObj.parent;
@@ -7188,8 +8721,38 @@ export class MinecraftThreeViewport {
       crossRealmDistrictId?: UnifiedDistrictId;
       underworldAction?: 'exit_surface' | 'drink_me' | 'eat_me' | 'bed_fall';
       wonderlandCharId?: WonderlandCharacterId;
+      underworldSentryIndex?: number;
+      livingActorId?: string;
+      worldStationId?: string;
       compoundLabel?: string;
     };
+
+    if (ud.worldStationId) {
+      const st = this.worldStations.getStationById(ud.worldStationId);
+      if (st) {
+        this.targetOutline.position.set(st.x, st.y + 0.65, st.z);
+        this.targetOutline.scale.set(1.25, 1.25, 1.25);
+        this.targetOutline.visible = true;
+        const targetInfo: MinecraftTargetedVoxel = {
+          row: 0,
+          col: 0,
+          base: st.kind,
+          top: st.kind,
+          ore: 'none',
+          worldStationId: st.id,
+          compoundLabel: st.prompt,
+          wirePower: 0,
+          mechanismActive: true,
+          repeaterLocked: false,
+          containerFill: 0,
+          hitY: st.y + 0.65,
+          isBaseHit: false,
+        };
+        this.hoveredVoxel = targetInfo;
+        this.callbacks.onHoverVoxelChange?.(targetInfo);
+        return;
+      }
+    }
 
     if (ud.voxelCoord) {
       const [vx, vy, vz] = ud.voxelCoord;
@@ -7432,7 +8995,53 @@ export class MinecraftThreeViewport {
         top: spec.name,
         ore: 'none',
         wonderlandCharId: ud.wonderlandCharId,
-        compoundLabel: ud.compoundLabel ?? `${spec.name} — Click / [E] to Speak`,
+        compoundLabel: ud.compoundLabel ?? `${spec.name} — Bump / Click / [E] to Talk`,
+        wirePower: 0,
+        mechanismActive: true,
+        repeaterLocked: false,
+        containerFill: 0,
+        hitY: p.y,
+        isBaseHit: false,
+      };
+      this.hoveredVoxel = targetInfo;
+      this.callbacks.onHoverVoxelChange?.(targetInfo);
+      return;
+    }
+
+    if (ud.livingActorId) {
+      const p = closestMeshHit.object.getWorldPosition(this.rayOriginScratch);
+      this.targetOutline.visible = false;
+      const targetInfo: MinecraftTargetedVoxel = {
+        row: 0,
+        col: 0,
+        base: 'living_actor',
+        top: ud.livingActorId,
+        ore: 'none',
+        livingActorId: ud.livingActorId,
+        compoundLabel: ud.compoundLabel ?? 'Living Actor — Click to Fight / Right-Click to Talk',
+        wirePower: 0,
+        mechanismActive: true,
+        repeaterLocked: false,
+        containerFill: 0,
+        hitY: p.y,
+        isBaseHit: false,
+      };
+      this.hoveredVoxel = targetInfo;
+      this.callbacks.onHoverVoxelChange?.(targetInfo);
+      return;
+    }
+
+    if (ud.underworldSentryIndex !== undefined) {
+      const p = closestMeshHit.object.getWorldPosition(this.rayOriginScratch);
+      this.targetOutline.visible = false;
+      const targetInfo: MinecraftTargetedVoxel = {
+        row: 0,
+        col: 0,
+        base: 'underworld_sentry',
+        top: `SENTRY-${ud.underworldSentryIndex + 1}`,
+        ore: 'none',
+        underworldSentryIndex: ud.underworldSentryIndex,
+        compoundLabel: ud.compoundLabel ?? `Underworld Sentry-${ud.underworldSentryIndex + 1} — Click / [E] to Talk`,
         wirePower: 0,
         mechanismActive: true,
         repeaterLocked: false,
@@ -7683,6 +9292,24 @@ export class MinecraftThreeViewport {
       return true;
     }
 
+    if (target.underworldSentryIndex !== undefined) {
+      return this.interactWithSentryRig(target.underworldSentryIndex, 'manual_talk');
+    }
+
+    if (target.worldStationId) {
+      const ev = this.worldStations.interactWithStation(target.worldStationId, this.currentWorld);
+      if (ev) {
+        this.spawnBlockParticlesAtWorld(ev.x, ev.y, ev.z, ev.colorHex, 14);
+        this.callbacks.onWorldStationEvent?.(ev);
+      }
+      return true;
+    }
+
+    if (target.livingActorId) {
+      this.callbacks.onLivingActorInteract?.(target.livingActorId, 'attack');
+      return true;
+    }
+
     if (target.mobId) {
       if (target.mobId === 'npc_white_rabbit') {
         this.callbacks.onWonderlandInteract?.('white_rabbit');
@@ -7692,6 +9319,24 @@ export class MinecraftThreeViewport {
       const res = attackEndlessMob(world, target.mobId, this.playerWorldX, this.playerWorldZ);
       if (res.hit) {
         if (ent) {
+          const sex: BiologicalSex = ent.biologicalSex ?? assignBiologicalSexForId(ent.id);
+          const pretty = ent.kind.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+          const bank = getDialogueBankForMobOrEnemy(ent.kind, sex, pretty);
+          const line = res.defeated ? bank.defeatLines[0] : bank.hurtLines[0];
+          ent.lastSpokenLine = line;
+          ent.lastSpokenTimer = 4.5;
+          this.callbacks.onUnderworldSpeechEvent?.({
+            entityKind: ent.hostile ? 'enemy' : 'mob',
+            actorId: ent.id,
+            biologicalSex: sex,
+            hp: ent.hp,
+            maxHp: ent.maxHp,
+            speakerName: pretty,
+            line,
+            mood: res.defeated ? 'Defeated' : `Struck (${ent.hp}/${ent.maxHp} HP)`,
+            reason: res.defeated ? 'defeat' : 'combat',
+            voice: getVoiceProfileForActorKind(ent.kind, sex),
+          });
           this.spawnBlockParticlesAtWorld(
             ent.x ?? this.playerWorldX,
             (ent.y ?? 1.0) + 0.55,
@@ -7769,6 +9414,10 @@ export class MinecraftThreeViewport {
     }
     if (target.merchantsEnemyId) {
       this.callbacks.onMerchantsInteract?.(`enemy:${target.merchantsEnemyId}`);
+      return true;
+    }
+    if (target.livingActorId) {
+      this.callbacks.onLivingActorInteract?.(target.livingActorId, 'talk');
       return true;
     }
     if (target.wonderlandCharId) {
@@ -7938,8 +9587,11 @@ export class MinecraftThreeViewport {
     if (key === ' ' || e.code === 'Space') {
       if (!inMerchants) {
         e.preventDefault();
+        this.pressedKeys.add(' ');
         this.jump();
       }
+    } else if (key === 'control') {
+      this.pressedKeys.add('control');
     } else if (key === 'shift') {
       if (!inMerchants) this.toggleCrouch();
     } else if (key === 'v') {
@@ -7964,6 +9616,27 @@ export class MinecraftThreeViewport {
       if (!inMerchants) this.callbacks.onEatFood?.();
     } else if (key === 'q') {
       if (!inMerchants) this.callbacks.onToggleShield?.();
+    } else if (key === 'e') {
+      if (!inMerchants && this.interactNearestWorldStation()) {
+        e.preventDefault();
+      } else if (!inMerchants && this.hoveredVoxel?.worldStationId) {
+        const ev = this.worldStations.interactWithStation(this.hoveredVoxel.worldStationId, this.currentWorld);
+        if (ev) {
+          this.spawnBlockParticlesAtWorld(ev.x, ev.y, ev.z, ev.colorHex, 14);
+          this.callbacks.onWorldStationEvent?.(ev);
+        }
+        e.preventDefault();
+      } else if (!inMerchants && this.playerWorldY < -0.5) {
+        if (this.interactNearestUnderworldCharacter()) {
+          e.preventDefault();
+        }
+      } else if (!inMerchants && this.hoveredVoxel?.wonderlandCharId) {
+        this.callbacks.onWonderlandInteract?.(this.hoveredVoxel.wonderlandCharId);
+        e.preventDefault();
+      } else if (!inMerchants && this.hoveredVoxel?.underworldAction) {
+        this.executePrimaryActionOnTarget(this.hoveredVoxel);
+        e.preventDefault();
+      }
     } else if (
       key === 'w' ||
       key === 'a' ||
@@ -7977,7 +9650,9 @@ export class MinecraftThreeViewport {
   };
 
   private onGlobalKeyUp = (e: KeyboardEvent) => {
-    this.pressedKeys.delete(e.key.toLowerCase());
+    const k = e.key.toLowerCase();
+    this.pressedKeys.delete(k);
+    if (e.code === 'Space') this.pressedKeys.delete(' ');
   };
 
   public dispose() {
@@ -7999,6 +9674,7 @@ export class MinecraftThreeViewport {
     this.relicV56Group = null;
     this.merchantsGroup?.dispose();
     this.merchantsGroup = null;
+    this.worldStations.dispose();
     this.disposeTransientGroup(this.underworld3DGroup, true);
     this.disposeTransientGroup(this.gateBarriersGroup, true);
     this.texBank.dispose();

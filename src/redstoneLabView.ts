@@ -4,6 +4,14 @@ import {
   type UniversalTwinSnapshot,
   type ViewportSceneSnapshot,
 } from './viewportTabSync';
+import { BlenderSimSuiteUI } from './blenderSimSuiteUI';
+import { setAmbientMacroSynthEnabled } from './worldStations3D';
+import {
+  downloadTextFile,
+  requestAiCreate,
+  requestAiEdit,
+  requestAiMerge,
+} from './aiClient';
 import {
   BLOCK_CATALOG,
   BlockCategory,
@@ -109,6 +117,7 @@ import {
   WONDERLAND_CHARACTERS,
   createWonderlandNarrativeState,
   getWonderlandCharacterById,
+  getWonderlandCharactersInRoom,
   interactWithWonderlandCharacter,
   type WonderlandCharacterId,
   type WonderlandNarrativeState,
@@ -120,6 +129,40 @@ import {
   stepDigitalClock,
   type WonderlandBenchState,
 } from './wonderlandLessons';
+import {
+  UNDERWORLD_SENTRY_PROFILE,
+  buildCharacterCanonPassageEvent,
+  buildCharacterReplyToPlayer,
+  buildCharacterSpeechEvent,
+  buildSentryCanonPassageEvent,
+  buildSentryReplyToPlayer,
+  clearConversationFloor,
+  computeActiveChunkForProgress,
+  createConversationFloorState,
+  createLocationSpeechGate,
+  estimateSpeechDurationSec,
+  finishActiveSpeech,
+  formatLocationSpeechGateBlockMessage,
+  getActiveNeuralSpeechStatus,
+  getCharacterPhysicsProfile,
+  getEventSpeakerKey,
+  isLocationSpeechGateClear,
+  isUnderworldSpeechActive,
+  markLocationSpeakerCompleted,
+  passPlayerTurn,
+  preloadUnderworldSpeechLine,
+  requestConversationTurn,
+  speakUnderworldLine,
+  splitSpeechForFastPlayback,
+  stepConversationFloor,
+  stopUnderworldSpeech,
+  submitPlayerTurn,
+  type ConversationFloorState,
+  type LocationSpeechGateState,
+  type NeuralSpeechStatus,
+  type UnderworldInteractionEvent,
+} from './underworldInteraction';
+import { getCanonPassagesForCharacter } from './wonderlandCanonDialogues';
 import { RobotOdysseyCrtView } from './robotOdysseyView';
 import {
   BRICK_COLORS,
@@ -161,6 +204,17 @@ import {
   enterHybridUnderworldViaBedFall,
   enterHybridUnderworldViaRabbitHole,
 } from './hybridWorldEngine';
+import {
+  applyPlayerAttackToActor,
+  createInitialLivingActorsState,
+  moveActorBetweenRealms,
+  reviveLivingActor,
+  spawnEnemyActor,
+  spawnNamedBossActor,
+  stepLivingActorsSimulation,
+  type LivingActorEvent,
+  type LivingActorsState,
+} from './livingActorsEngine';
 import {
   WORCESTER_WAYPOINTS,
   WorcesterWalkthroughState,
@@ -454,6 +508,40 @@ export class RedstoneLabView {
   private hybrid2DDockOpenOverride: boolean = false;
   private wonderlandState: WonderlandNarrativeState = createWonderlandNarrativeState();
   private wonderlandBenches: Partial<Record<WonderlandCharacterId, WonderlandBenchState>> = {};
+  private wonderlandPassageCursor: Partial<Record<WonderlandCharacterId, number>> = {};
+  private sentryPassageCursor: number = 0;
+  private underworldVoiceEnabled: boolean = true;
+  private conversationFloor: ConversationFloorState = createConversationFloorState();
+  private conversationTickTimer: number | null = null;
+  private underworldBannerRenderKey: string = '';
+  private underworldBannerExpanded: boolean = false;
+  private underworldPlayerDraft: string = '';
+  private underworldMicActive: boolean = false;
+  private underworldSpeechRecognition: { stop: () => void } | null = null;
+  private locationSpeechGate: LocationSpeechGateState = createLocationSpeechGate('overworld', 'Overworld Meadow', [
+    { key: 'char:white_rabbit', name: 'The White Rabbit' },
+  ]);
+  private locationGateActivated: boolean = false;
+  private activeSpeechElapsedSec: number = 0;
+  private activeSpeechTotalSec: number = 0;
+  private activeSpeechChunks: string[] = [];
+  private activeSpeechChunkIdx: number = 0;
+  private activeSpeechChunkText: string = '';
+  private activeSpeechTtsDriving: boolean = false;
+  private activeSpeechLastTtsAdvanceMs: number = 0;
+  private activeNeuralVoiceMeta: NeuralSpeechStatus | null = null;
+  private underworldActiveSpeech: {
+    speaker: string;
+    line: string;
+    mood: string;
+    tag: string;
+    isSentry: boolean;
+  } | null = null;
+  private livingActorsState: LivingActorsState = createInitialLivingActorsState(-12);
+  private livingAutoCombat: boolean = true;
+  private livingAutoTalk: boolean = false;
+  private livingAllowCrossRealm: boolean = true;
+  private livingActorsTimer: number | null = null;
 
   // 3. Roblox Studio & Player State
   private robloxPlace: RobloxPlaceState = createRobloxPlace('obby_tower_classic');
@@ -477,6 +565,7 @@ export class RedstoneLabView {
     slot: ClassicGearSlot,
     overlay: RelicRoadsOverlay
   ) => void;
+  private onExportSceneToWorkspace?: (target: string, title?: string) => void;
 
   // 7b. The Relic Roads v56 (Full 150-Level Road Time Offline — Side-by-Side Northeast District)
   public relicRoadsV56Overlay: RelicRoadsV56Overlay | null = null;
@@ -528,6 +617,7 @@ export class RedstoneLabView {
   private statusText: string = 'Unified Redstone Lab · Minecraft · Robot Odyssey · Roblox · Worcester · Blender XR';
 
   private shellMounted: boolean = false;
+  private blenderSimDrawerUI: BlenderSimSuiteUI | null = null;
   private audioCtx: AudioContext | null = null;
   private boundKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   private lastPlayedEventCount: number = 0;
@@ -581,6 +671,12 @@ export class RedstoneLabView {
     this.onOpenRelicClassicWorkshopInBlenderXR = cb;
   }
 
+  public setOnExportSceneToWorkspace(
+    cb: (target: string, title?: string) => void
+  ): void {
+    this.onExportSceneToWorkspace = cb;
+  }
+
   public setReturnSourceTab(sourceLabel: string | null, onReturn?: () => void): void {
     this.returnSourceLabel = sourceLabel;
     this.onReturnToSourceTab = onReturn;
@@ -631,6 +727,30 @@ export class RedstoneLabView {
     }
   }
 
+  public importSceneBlueprintJson(jsonText: string): { ok: boolean; blockCount: number; message: string } {
+    try {
+      this.stopTimers();
+      const imported = importBlueprintJson(jsonText);
+      this.world = imported;
+      this.initialWorldSnapshot = cloneWorld(imported);
+      this.blueprintText = jsonText;
+      this.blueprintError = '';
+      const blockCount = imported.blocks.filter((b) => b && b.type !== 'air').length;
+      this.setStatus(`Imported AI scene blueprint: ${imported.presetName} (${blockCount} voxels)`);
+      if (this.shellMounted) {
+        this.refreshCurrentEngine(true);
+      }
+      return {
+        ok: true,
+        blockCount,
+        message: `Loaded "${imported.presetName}" (${blockCount} voxels) into Redstone Lab`,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Invalid blueprint JSON';
+      return { ok: false, blockCount: 0, message: msg };
+    }
+  }
+
   public pushInitialSyncTo3D(): void {
     if (!this.liveSync3D || this.root.classList.contains('hidden')) return;
     this.onLiveSync3DMatrix?.(this.getActiveColorMatrix(), { createIfMissing: true });
@@ -653,6 +773,15 @@ export class RedstoneLabView {
       window.clearInterval(this.playTimer);
       this.playTimer = null;
     }
+    if (this.conversationTickTimer !== null) {
+      window.clearInterval(this.conversationTickTimer);
+      this.conversationTickTimer = null;
+    }
+    if (this.livingActorsTimer !== null) {
+      window.clearInterval(this.livingActorsTimer);
+      this.livingActorsTimer = null;
+    }
+    this.stopPlayerMicRecognition();
     this.playing = false;
     this.updateTransportUi();
   }
@@ -1385,7 +1514,7 @@ export class RedstoneLabView {
     }
     if (this.engineMode === 'hybrid_endless') {
       if (this.hybridEndless.player.sliceViewMode === 'underworld') {
-        this.setStatus(stepEndlessUnderworld(this.hybridEndless, dc, dr));
+        this.setStatus(this.stepEndlessUnderworldGated(dc, dr));
       } else {
         this.setStatus(stepHybridEndlessWorld(this.hybridEndless, -dr, dc, false));
       }
@@ -1686,7 +1815,7 @@ export class RedstoneLabView {
         }
         if (key === 'b') {
           e.preventDefault();
-          this.setStatus(transportEndlessUnderworld(this.hybridEndless));
+          this.setStatus(this.transportEndlessUnderworldGated());
           this.updateArchitectureUi();
           this.refreshCurrentEngine(true);
           return;
@@ -1705,7 +1834,7 @@ export class RedstoneLabView {
           if (this.hybridEndless.player.sliceViewMode === 'underworld') {
             const dx = key === 'd' || key === 'arrowright' ? 1 : key === 'a' || key === 'arrowleft' ? -1 : 0;
             const dy = key === 's' || key === 'arrowdown' ? 1 : key === 'w' || key === 'arrowup' ? -1 : 0;
-            this.setStatus(stepEndlessUnderworld(this.hybridEndless, dx, dy));
+            this.setStatus(this.stepEndlessUnderworldGated(dx, dy));
           } else {
             const fwd = key === 'w' || key === 'arrowup' ? 1 : key === 's' || key === 'arrowdown' ? -1 : 0;
             const str = key === 'd' || key === 'arrowright' ? 1 : key === 'a' || key === 'arrowleft' ? -1 : 0;
@@ -2205,6 +2334,12 @@ export class RedstoneLabView {
       districtGates,
       underworldCollectedKeys: this.hybridEndless.underworld?.collectedKeys ?? [],
       wonderlandState: this.wonderlandState,
+      showSignals: this.showSignals,
+      showChargeXRay: this.showChargeXRay,
+      showGrid: this.showGrid,
+      toolMode: this.toolMode,
+      selectedFacing: this.selectedFacing,
+      selectedBlock: this.selectedBlock,
     };
   }
 
@@ -2429,6 +2564,18 @@ export class RedstoneLabView {
             <button type="button" id="rs-sim-blueprint-btn" class="rs-sim-btn" title="Export or Import JSON">JSON</button>
             <button type="button" id="rs-sim-sync-btn" class="rs-sim-btn toggle active" title="Live 3D sync with Blender XR Viewport">XR Synced</button>
             <button type="button" id="btn-rs-return-source-tab" class="rs-sim-btn return-source hidden" title="Return to originating Studio tab without altering its state"></button>
+            <button type="button" id="rs-sim-blender-btn" class="rs-sim-btn" title="Open Latest Blender 13-System Simulation Suite coupled to Redstone">Blender Sim</button>
+            <select id="rs-sim-export-target" class="rs-sim-btn" aria-label="Export Scene Target Workspace" style="font-size:10px;">
+              <option value="blender" selected>Blender XR</option>
+              <option value="all">All Workspaces</option>
+              <option value="mainframe">Mainframe &amp; CRT</option>
+              <option value="comfy">ComfyUI Graph</option>
+              <option value="raytracer">Raytracer &amp; Scripts</option>
+              <option value="scripting">Scripting Editor</option>
+              <option value="worcester">Worcester Exascale</option>
+              <option value="physics">Physics Playground</option>
+            </select>
+            <button type="button" id="rs-sim-export-scene" class="rs-sim-btn primary" title="Export active scene to Blender XR or selected workspace">Export Scene</button>
             <button type="button" id="rs-sim-focus-main" class="rs-sim-btn" title="Jump to Blender XR Layout 3D Viewport">Focus XR</button>
           </div>
         </header>
@@ -2490,16 +2637,31 @@ export class RedstoneLabView {
 
             <div id="rs-sim-hotbar" class="rs-sim-hotbar"></div>
 
+            <div id="rs-sim-blender-drawer" class="hidden" style="position:absolute; top:42px; right:12px; width:316px; max-height:calc(100% - 62px); overflow-y:auto; z-index:45; background:#0f172a; border:1px solid #334155; border-radius:6px; padding:10px; box-shadow:0 12px 28px rgba(0,0,0,0.55);">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <span style="font-size:11px; font-weight:600; color:#e2e8f0; letter-spacing:0.03em;">BLENDER SIMULATION SUITE (13)</span>
+                <button type="button" id="rs-sim-blender-close" class="rs-sim-icon-btn" title="Close">&times;</button>
+              </div>
+              <div id="rs-sim-blender-host"></div>
+            </div>
+
             <div id="rs-sim-blueprint-modal" class="rs-sim-modal hidden" role="dialog" aria-label="Blueprint JSON Import and Export">
               <div class="rs-sim-modal-card">
                 <div class="rs-sim-modal-head">
                   <span>3D Blueprint JSON</span>
                   <button type="button" id="rs-sim-bp-close" class="rs-sim-icon-btn">&times;</button>
                 </div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px; align-items:center;">
+                  <input type="text" id="rs-sim-bp-ai-prompt" style="flex:1; min-width:170px; padding:4px 8px; font-size:11px; background:#0f172a; color:#e2e8f0; border:1px solid #334155; border-radius:4px;" placeholder="AI circuit / redstone blueprint prompt..." autocomplete="off" />
+                  <button type="button" id="rs-sim-bp-ai-gen" class="rs-sim-btn">AI Generate</button>
+                  <button type="button" id="rs-sim-bp-ai-edit" class="rs-sim-btn">AI Edit</button>
+                  <button type="button" id="rs-sim-bp-ai-merge" class="rs-sim-btn" title="Merge AI edits with current live Redstone world JSON">AI Merge</button>
+                </div>
                 <textarea id="rs-sim-bp-text" class="rs-sim-bp-textarea" spellcheck="false"></textarea>
                 <div id="rs-sim-bp-error" class="rs-sim-bp-error"></div>
-                <div class="rs-sim-modal-actions">
+                <div class="rs-sim-modal-actions" style="flex-wrap:wrap; gap:6px;">
                   <button type="button" id="rs-sim-bp-copy" class="rs-sim-btn">Copy JSON</button>
+                  <button type="button" id="rs-sim-bp-download" class="rs-sim-btn">Download JSON</button>
                   <button type="button" id="rs-sim-bp-import" class="rs-sim-btn primary">Load Blueprint</button>
                 </div>
               </div>
@@ -2555,12 +2717,35 @@ export class RedstoneLabView {
           this.refreshCurrentEngine(true);
         },
         onEndlessUnderworldStep: (dx, dy) => {
-          this.setStatus(stepEndlessUnderworld(this.hybridEndless, dx, dy));
+          const msg = this.stepEndlessUnderworldGated(dx, dy);
+          this.setStatus(msg);
+          const sp = this.hybridEndless.underworld?.activeSpeech;
+          if (sp && sp.expiresAtTick >= this.hybridEndless.tick) {
+            if (sp.isSentry) {
+              this.emitUnderworldSpeech({
+                entityKind: 'sentry',
+                speakerName: sp.speaker,
+                line: sp.line,
+                mood: 'Sub-grid patrol sentry scanning circuit logic',
+                reason: 'bump',
+                voice: UNDERWORLD_SENTRY_PROFILE.voice,
+              });
+            } else if (sp.charId) {
+              const cId = sp.charId as WonderlandCharacterId;
+              const spec = getWonderlandCharacterById(cId);
+              this.wonderlandState.activeCharId = cId;
+              if (!this.wonderlandState.metCharIds.includes(cId)) {
+                this.wonderlandState.metCharIds.push(cId);
+              }
+              this.wonderlandState.lastSpeakerLine = sp.line;
+              this.emitUnderworldSpeech(buildCharacterSpeechEvent(cId, sp.line, spec.personalitySummary, 'bump'));
+            }
+          }
           this.playClickTone(380, 0.03);
           this.refreshCurrentEngine(true);
         },
         onEndlessUnderworldTransport: () => {
-          this.setStatus(transportEndlessUnderworld(this.hybridEndless));
+          this.setStatus(this.transportEndlessUnderworldGated());
           this.playClickTone(620, 0.06);
           this.updateArchitectureUi();
           this.refreshCurrentEngine(true);
@@ -2866,6 +3051,127 @@ export class RedstoneLabView {
       onCrouchChange: () => {
         this.renderHoverHud();
       },
+      onClimbStateChange: (state) => {
+        const mount = this.root.querySelector('#rs-mc-real-mount') as HTMLElement | null;
+        if (!mount) return;
+        let hud = mount.querySelector('#rs-climb-hud') as HTMLElement | null;
+        const activeKind = state.surfaceKind ?? state.nearSurfaceKind;
+        if (!activeKind) {
+          this.mcViewport?.setClimbInput(0);
+          hud?.remove();
+          return;
+        }
+        if (!hud) {
+          hud = document.createElement('div');
+          hud.id = 'rs-climb-hud';
+          hud.style.position = 'absolute';
+          hud.style.right = '14px';
+          hud.style.bottom = '86px';
+          hud.style.zIndex = '55';
+          hud.style.display = 'flex';
+          hud.style.alignItems = 'center';
+          hud.style.gap = '6px';
+          hud.style.padding = '6px 10px';
+          hud.style.borderRadius = '8px';
+          hud.style.background = 'rgba(10, 14, 28, 0.9)';
+          hud.style.border = '1px solid rgba(52, 211, 153, 0.55)';
+          hud.style.color = '#f8fafc';
+          hud.style.fontSize = '11px';
+          hud.style.fontFamily = 'ui-sans-serif, system-ui, sans-serif';
+          hud.style.pointerEvents = 'auto';
+          mount.appendChild(hud);
+        }
+        const label = state.surfaceLabel || state.nearSurfaceLabel || activeKind.replace('_', ' ');
+        const statusWord = state.isClimbing
+          ? state.climbDir < 0
+            ? 'AUTO-CLIMBING ▼ DOWN'
+            : 'AUTO-CLIMBING ▲ UP'
+          : 'AUTO-CLIMB READY';
+        hud.innerHTML = '';
+        const badge = document.createElement('span');
+        badge.style.fontWeight = '700';
+        badge.style.color = '#34d399';
+        badge.textContent = `${statusWord} · ${label}`;
+        const hint = document.createElement('span');
+        hint.style.color = '#cbd5e1';
+        hint.style.marginLeft = '2px';
+        hint.textContent = state.isClimbing ? 'Hands-free' : 'Walk in to climb';
+        hud.append(badge, hint);
+        if (state.isClimbing) {
+          const mkBtn = (text: string, onClick: () => void) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.textContent = text;
+            b.style.padding = '3px 7px';
+            b.style.borderRadius = '5px';
+            b.style.border = '1px solid rgba(148, 163, 184, 0.45)';
+            b.style.background = 'rgba(30, 41, 59, 0.95)';
+            b.style.color = '#f8fafc';
+            b.style.cursor = 'pointer';
+            b.style.fontSize = '11px';
+            b.addEventListener('click', (ev) => {
+              ev.preventDefault();
+              onClick();
+            });
+            return b;
+          };
+          const flipDir: -1 | 1 = state.climbDir < 0 ? 1 : -1;
+          hud.append(
+            mkBtn(flipDir > 0 ? '▲ Go Up' : '▼ Go Down', () => {
+              this.mcViewport?.setClimbInput(flipDir);
+              window.setTimeout(() => this.mcViewport?.setClimbInput(0), 120);
+            }),
+            mkBtn('Let Go', () => {
+              this.mcViewport?.releaseClimb();
+            })
+          );
+        }
+      },
+      onWorldStationPromptChange: (info) => {
+        const mount = this.root.querySelector('#rs-mc-real-mount') as HTMLElement | null;
+        if (!mount) return;
+        mount.querySelector('#rs-world-stations-hud')?.remove();
+
+        let promptEl = mount.querySelector('#rs-station-prompt') as HTMLElement | null;
+        if (!info) {
+          promptEl?.remove();
+          return;
+        }
+        if (!promptEl) {
+          promptEl = document.createElement('div');
+          promptEl.id = 'rs-station-prompt';
+          promptEl.style.cssText =
+            'position:absolute;left:50%;bottom:136px;transform:translateX(-50%);z-index:56;padding:5px 12px;border-radius:6px;background:rgba(10,14,28,0.9);border:1px solid rgba(251,191,36,0.65);color:#fef08a;font-size:11.5px;font-weight:700;font-family:ui-sans-serif,system-ui,sans-serif;pointer-events:auto;cursor:pointer;';
+          promptEl.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            this.mcViewport?.interactNearestWorldStation();
+          });
+          mount.appendChild(promptEl);
+        }
+        promptEl.textContent = `[E] ${info.prompt}`;
+      },
+      onWorldStationEvent: (ev) => {
+        this.setStatus(`${ev.headline} — ${ev.summary}`);
+        this.updateArchitectureUi();
+        this.refreshCurrentEngine(true);
+
+        const mount = this.root.querySelector('#rs-mc-real-mount') as HTMLElement | null;
+        if (!mount) return;
+        let toast = mount.querySelector('#rs-station-toast') as HTMLElement | null;
+        if (!toast) {
+          toast = document.createElement('div');
+          toast.id = 'rs-station-toast';
+          toast.style.cssText =
+            'position:absolute;left:50%;top:54px;transform:translateX(-50%);z-index:58;padding:7px 14px;border-radius:8px;background:rgba(10,14,28,0.94);color:#f8fafc;font-size:11.5px;font-family:ui-sans-serif,system-ui,sans-serif;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,0.45);';
+          mount.appendChild(toast);
+        }
+        toast.style.border = `1px solid ${ev.colorHex}`;
+        toast.innerHTML = `<div style="font-weight:700;color:${ev.colorHex};">${escapeHtml(ev.headline)}</div><div style="color:#cbd5e1;font-size:10.5px;">${escapeHtml(ev.summary)}</div>`;
+        window.clearTimeout((toast as unknown as { _t?: number })._t);
+        (toast as unknown as { _t?: number })._t = window.setTimeout(() => {
+          toast?.remove();
+        }, 3800);
+      },
       onToggleCrafting: () => {
         const sec = this.root.querySelector('#rs-sec-mc-craft') as HTMLDetailsElement | null;
         if (sec) {
@@ -2889,6 +3195,7 @@ export class RedstoneLabView {
         enterHybridUnderworldViaBedFall(this.hybridEndless);
         this.odysseyShowCrtOverlay = true;
         this.setStatus(msg1);
+        this.activateUnderworldRoomGate(0, 0, true);
         this.updateArchitectureUi();
         this.refreshCurrentEngine(true);
       },
@@ -2897,6 +3204,7 @@ export class RedstoneLabView {
         enterHybridUnderworldViaRabbitHole(this.hybridEndless);
         this.odysseyShowCrtOverlay = true;
         this.setStatus(msg);
+        this.activateUnderworldRoomGate(0, 0, true);
         this.updateArchitectureUi();
         this.refreshCurrentEngine(true);
       },
@@ -2906,9 +3214,26 @@ export class RedstoneLabView {
         if (this.hybridEndless.player.sliceViewMode === 'underworld') {
           this.hybridEndless.player.sliceViewMode = 'top_down';
         }
+        this.locationSpeechGate = createLocationSpeechGate('overworld', 'Overworld Meadow', [
+          { key: 'char:white_rabbit', name: 'The White Rabbit' },
+        ]);
+        this.locationGateActivated = false;
+        this.syncViewportLocationGate();
         this.setStatus(msg);
         this.updateArchitectureUi();
         this.refreshCurrentEngine(true);
+      },
+      onLocationGateBlocked: (message) => {
+        this.setStatus(message);
+        this.renderUnderworldSpeechBanner();
+      },
+      onUnderworldRoomEntered: (rx, rz) => {
+        this.activateUnderworldRoomGate(rx, rz, true);
+        this.ensureLivingActorsLoopRunning();
+        this.updateArchitectureUi();
+      },
+      onLivingActorInteract: (actorId, action) => {
+        this.handleLivingActorInteract(actorId, action);
       },
       onAliceConsumablePicked: (kind) => {
         const msg = toggleAliceConsumable(this.odysseyWorld, kind);
@@ -2922,10 +3247,32 @@ export class RedstoneLabView {
         this.refreshCurrentEngine(true);
       },
       onWonderlandInteract: (charId) => {
+        this.ensureLivingActorsLoopRunning();
         const res = interactWithWonderlandCharacter(this.wonderlandState, charId);
-        this.setStatus(res.logSummary);
+        if (charId === 'white_rabbit' && (!this.odysseyWorld.aliceMode || this.hybridEndless.player.y >= -0.5)) {
+          this.locationSpeechGate = createLocationSpeechGate('overworld', 'Overworld Meadow', [
+            { key: 'char:white_rabbit', name: 'The White Rabbit' },
+          ]);
+          this.locationGateActivated = true;
+          this.syncViewportLocationGate();
+        }
+        const passages = getCanonPassagesForCharacter(charId);
+        const cursor = this.wonderlandPassageCursor[charId] ?? 0;
+        const ev = passages.length > 0
+          ? buildCharacterCanonPassageEvent(charId, cursor, 'manual_talk')
+          : buildCharacterSpeechEvent(charId, res.line, res.mood, 'manual_talk');
+        if (passages.length > 0) {
+          this.wonderlandPassageCursor[charId] = (cursor + 1) % passages.length;
+          this.wonderlandState.lastSpeakerLine = ev.line;
+          this.wonderlandState.currentMood = ev.mood;
+        }
+        this.setStatus(ev.passageTitle ? `${ev.speakerName}: ${ev.passageTitle}` : res.logSummary);
+        this.emitUnderworldSpeech(ev, { priority: 'reply' });
         this.updateArchitectureUi();
         this.refreshCurrentEngine(true);
+      },
+      onUnderworldSpeechEvent: (ev) => {
+        this.emitUnderworldSpeech(ev);
       },
       onTaskGateBlocked: (districtId, requirementText) => {
         this.setStatus(`Corridor Sealed [${districtId}]: ${requirementText}`);
@@ -3317,7 +3664,7 @@ export class RedstoneLabView {
       this.refreshCurrentEngine(false);
     });
     this.root.querySelector('#rs-endless-transport-btn')?.addEventListener('click', () => {
-      this.setStatus(transportEndlessUnderworld(this.hybridEndless));
+      this.setStatus(this.transportEndlessUnderworldGated());
       this.updateArchitectureUi();
       this.refreshCurrentEngine(true);
     });
@@ -3442,6 +3789,7 @@ export class RedstoneLabView {
     this.root.querySelector('#rs-sim-audio')?.addEventListener('click', () => {
       this.audioEnabled = !this.audioEnabled;
       if (this.audioEnabled) this.ensureAudio();
+      setAmbientMacroSynthEnabled(this.audioEnabled);
       this.updateTransportUi();
     });
 
@@ -3457,10 +3805,35 @@ export class RedstoneLabView {
       this.onReturnToSourceTab?.();
     });
 
+    this.root.querySelector('#rs-sim-export-scene')?.addEventListener('click', () => {
+      const sel = this.root.querySelector('#rs-sim-export-target') as HTMLSelectElement | null;
+      const target = sel?.value || 'blender';
+      const title = `Redstone Lab (${this.engineMode})`;
+      this.onExportSceneToWorkspace?.(target, title);
+    });
+
     this.root.querySelector('#rs-sim-focus-main')?.addEventListener('click', () => {
       this.liveSync3D = true;
       this.onLiveSync3DMatrix?.(this.getActiveColorMatrix(), { createIfMissing: true, focusViewport: true });
       this.updateTransportUi();
+    });
+
+    const bDrawer = this.root.querySelector('#rs-sim-blender-drawer') as HTMLElement | null;
+    const bHost = this.root.querySelector('#rs-sim-blender-host') as HTMLElement | null;
+    this.root.querySelector('#rs-sim-blender-btn')?.addEventListener('click', () => {
+      if (!bDrawer) return;
+      const willOpen = bDrawer.classList.contains('hidden');
+      bDrawer.classList.toggle('hidden', !willOpen);
+      if (willOpen && bHost && !this.blenderSimDrawerUI) {
+        this.blenderSimDrawerUI = new BlenderSimSuiteUI(bHost, {
+          idPrefix: 'rs-bsim',
+          showRedstoneSlider: true,
+        });
+        this.blenderSimDrawerUI.startLoop();
+      }
+    });
+    this.root.querySelector('#rs-sim-blender-close')?.addEventListener('click', () => {
+      bDrawer?.classList.add('hidden');
     });
 
     this.root.querySelector('#rs-sim-blueprint-btn')?.addEventListener('click', () => {
@@ -3481,6 +3854,110 @@ export class RedstoneLabView {
         navigator.clipboard.writeText(ta.value).catch(() => {});
         this.setStatus('Blueprint JSON copied to clipboard.');
       }
+    });
+
+    this.root.querySelector('#rs-sim-bp-download')?.addEventListener('click', () => {
+      const ta = this.root.querySelector('#rs-sim-bp-text') as HTMLTextAreaElement | null;
+      const content = ta?.value || this.blueprintText || exportBlueprintJson(this.world);
+      const fname = `redstone_blueprint_${(this.world.presetName || 'world').replace(/[^a-z0-9]+/gi, '_').toLowerCase()}.json`;
+      downloadTextFile(fname, content, 'application/json');
+      this.setStatus(`Downloaded ${fname}`);
+    });
+
+    const setBpAiBusy = (busy: boolean) => {
+      ['#rs-sim-bp-ai-gen', '#rs-sim-bp-ai-edit', '#rs-sim-bp-ai-merge'].forEach((sel) => {
+        const b = this.root.querySelector(sel) as HTMLButtonElement | null;
+        if (b) b.disabled = busy;
+      });
+    };
+
+    this.root.querySelector('#rs-sim-bp-ai-gen')?.addEventListener('click', () => {
+      const promptEl = this.root.querySelector('#rs-sim-bp-ai-prompt') as HTMLInputElement | null;
+      const ta = this.root.querySelector('#rs-sim-bp-text') as HTMLTextAreaElement | null;
+      const userPrompt = promptEl?.value.trim() || 'Build a compact redstone clock connected to 2 lamps';
+      const schemaSample = exportBlueprintJson(this.world).slice(0, 2200);
+      setBpAiBusy(true);
+      this.blueprintError = 'Generating blueprint JSON via Gemini...';
+      this.renderBlueprintModal();
+      void requestAiCreate(
+        `Create a valid Redstone Lab 3D Blueprint JSON matching this exact schema example:\n${schemaSample}\n\nRequest: ${userPrompt}\nReturn ONLY valid JSON with matching keys.`,
+        'json'
+      )
+        .then((rec) => {
+          this.blueprintText = rec.content;
+          if (ta) ta.value = rec.content;
+          this.blueprintError = `Generated via ${rec.model}. Click Load Blueprint to apply.`;
+          if (promptEl) promptEl.value = '';
+          this.renderBlueprintModal();
+        })
+        .catch((err) => {
+          this.blueprintError = err instanceof Error ? err.message : 'AI generation failed.';
+          this.renderBlueprintModal();
+        })
+        .finally(() => setBpAiBusy(false));
+    });
+
+    this.root.querySelector('#rs-sim-bp-ai-edit')?.addEventListener('click', () => {
+      const promptEl = this.root.querySelector('#rs-sim-bp-ai-prompt') as HTMLInputElement | null;
+      const ta = this.root.querySelector('#rs-sim-bp-text') as HTMLTextAreaElement | null;
+      const instruction = promptEl?.value.trim() || '';
+      const current = ta?.value || this.blueprintText;
+      if (!instruction || !current.trim()) {
+        this.blueprintError = 'Enter an edit instruction and ensure blueprint JSON is present.';
+        this.renderBlueprintModal();
+        return;
+      }
+      setBpAiBusy(true);
+      this.blueprintError = 'Editing blueprint JSON via Gemini...';
+      this.renderBlueprintModal();
+      void requestAiEdit(current, instruction, 'json', 'Redstone Blueprint JSON')
+        .then((res) => {
+          this.blueprintText = res.content;
+          if (ta) ta.value = res.content;
+          this.blueprintError = `Edited via ${res.model}. Click Load Blueprint to apply.`;
+          if (promptEl) promptEl.value = '';
+          this.renderBlueprintModal();
+        })
+        .catch((err) => {
+          this.blueprintError = err instanceof Error ? err.message : 'AI edit failed.';
+          this.renderBlueprintModal();
+        })
+        .finally(() => setBpAiBusy(false));
+    });
+
+    this.root.querySelector('#rs-sim-bp-ai-merge')?.addEventListener('click', () => {
+      const promptEl = this.root.querySelector('#rs-sim-bp-ai-prompt') as HTMLInputElement | null;
+      const ta = this.root.querySelector('#rs-sim-bp-text') as HTMLTextAreaElement | null;
+      const editorJson = ta?.value || this.blueprintText;
+      const liveJson = exportBlueprintJson(this.world);
+      if (!editorJson.trim()) {
+        this.blueprintError = 'No blueprint JSON in editor to merge.';
+        this.renderBlueprintModal();
+        return;
+      }
+      setBpAiBusy(true);
+      this.blueprintError = 'Merging editor blueprint with live world via Gemini...';
+      this.renderBlueprintModal();
+      void requestAiMerge(
+        [
+          { title: 'Editor Blueprint JSON', format: 'json', content: editorJson.slice(0, 8000) },
+          { title: 'Live Redstone World JSON', format: 'json', content: liveJson.slice(0, 8000) },
+        ],
+        'json',
+        promptEl?.value.trim() || 'Merge blocks cleanly preserving valid blueprint schema.'
+      )
+        .then((merged) => {
+          this.blueprintText = merged.content;
+          if (ta) ta.value = merged.content;
+          this.blueprintError = `Merged via ${merged.model}. Click Load Blueprint to apply.`;
+          if (promptEl) promptEl.value = '';
+          this.renderBlueprintModal();
+        })
+        .catch((err) => {
+          this.blueprintError = err instanceof Error ? err.message : 'AI merge failed.';
+          this.renderBlueprintModal();
+        })
+        .finally(() => setBpAiBusy(false));
     });
 
     this.root.querySelector('#rs-sim-bp-import')?.addEventListener('click', () => {
@@ -4178,7 +4655,9 @@ export class RedstoneLabView {
   }
 
   private syncViewportOptions(): void {
-    // Unified physical Overworld viewport syncs via buildCompoundsPayload + setCameraMode.
+    if (!this.mcViewport) return;
+    this.mcViewport.syncUnifiedCompounds(this.buildCompoundsPayload());
+    this.renderHoverHud();
   }
 
   private setStatus(msg: string): void {
@@ -4187,8 +4666,11 @@ export class RedstoneLabView {
   }
 
   private renderStatusLine(): void {
-    const el = this.root.querySelector('#rs-sim-status-hud');
-    if (el) el.textContent = this.statusText;
+    const el = this.root.querySelector('#rs-sim-status-hud') as HTMLElement | null;
+    if (el) {
+      el.textContent = this.statusText;
+      el.style.display = this.statusText.trim().length > 0 ? '' : 'none';
+    }
   }
 
   private updateTransportUi(): void {
@@ -4925,7 +5407,7 @@ export class RedstoneLabView {
         if (this.engineMode !== 'hybrid_endless') this.setEngineMode('hybrid_endless');
         const [fwd, str] = ((btn as HTMLElement).dataset.endMove || '0,0').split(',').map(Number);
         if (this.hybridEndless.player.sliceViewMode === 'underworld') {
-          this.setStatus(stepEndlessUnderworld(this.hybridEndless, str, -fwd));
+          this.setStatus(this.stepEndlessUnderworldGated(str, -fwd));
         } else {
           this.setStatus(stepHybridEndlessWorld(this.hybridEndless, fwd, str, false));
         }
@@ -7702,7 +8184,7 @@ export class RedstoneLabView {
         });
       });
       const doTransport = () => {
-        this.setStatus(transportEndlessUnderworld(this.hybridEndless));
+        this.setStatus(this.transportEndlessUnderworldGated());
         this.updateArchitectureUi();
         this.refreshCurrentEngine(true);
       };
@@ -7711,7 +8193,7 @@ export class RedstoneLabView {
       host.querySelectorAll('[data-end-uw-step]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const [dx, dy] = ((btn as HTMLElement).dataset.endUwStep || '0,0').split(',').map(Number);
-          this.setStatus(stepEndlessUnderworld(this.hybridEndless, dx, dy));
+          this.setStatus(this.stepEndlessUnderworldGated(dx, dy));
           this.updateArchitectureUi();
           this.refreshCurrentEngine(true);
         });
@@ -8534,7 +9016,10 @@ export class RedstoneLabView {
       <section class="rs-sim-card" style="flex-shrink:0;overflow:hidden;box-sizing:border-box;min-width:0;">
         <div class="rs-sim-card-title" style="flex-wrap:wrap;gap:4px;">
           <span>Wonderland (1865) &amp; Looking-Glass (1871)</span>
-          <span class="rs-sim-coord-tag" style="white-space:normal;word-break:break-word;max-width:100%;">${inUw ? 'Y=-12' : 'Y=1'} · ${this.wonderlandState.metCharIds.length}/${WONDERLAND_CHARACTERS.length} MET · ${this.wonderlandState.masteredLessonIds.length}/${WONDERLAND_CHARACTERS.length} LAB</span>
+          <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+            <button type="button" id="rs-uw-voice-toggle" class="rs-sim-btn ${this.underworldVoiceEnabled ? 'primary' : ''}" style="padding:2px 6px;font-size:10px;height:auto;" aria-pressed="${this.underworldVoiceEnabled ? 'true' : 'false'}">${this.underworldVoiceEnabled ? 'Voice ON' : 'Voice Muted'}</button>
+            <span class="rs-sim-coord-tag" style="white-space:normal;word-break:break-word;max-width:100%;">${inUw ? 'Y=-12' : 'Y=1'} · ${this.wonderlandState.metCharIds.length}/${WONDERLAND_CHARACTERS.length} MET · ${this.wonderlandState.masteredLessonIds.length}/${WONDERLAND_CHARACTERS.length} LAB</span>
+          </div>
         </div>
         <div class="rs-sim-kv-grid">
           <div><span>Entry Path</span><strong>${escapeHtml((this.odysseyWorld.aliceEntryPath ?? 'surface').replace('_', ' ').toUpperCase())}</strong></div>
@@ -8543,6 +9028,111 @@ export class RedstoneLabView {
           <div><span>Impossible</span><strong>${this.wonderlandState.impossibleThingsCount}/6</strong></div>
         </div>
         <div class="rs-sim-muted" style="margin-top:4px;">Follow the White Rabbit down the Rabbit Hole (7,-2) or tumble down the SW Bedroom Chute (-7,-4) into Y=-12. Every character teaches the story, gameplay, and real digital/analog electronics:</div>
+
+        ${(() => {
+          const gate = this.locationSpeechGate;
+          const gateActive = this.locationGateActivated && gate.requiredSpeakerKeys.length > 0;
+          const gateClear = !gateActive || isLocationSpeechGateClear(gate);
+          if (!gateActive) return '';
+          const done = gate.completedSpeakerKeys.length;
+          const total = gate.requiredSpeakerKeys.length;
+          const accent = gateClear ? '#22c55e' : '#f59e0b';
+          return `
+            <div id="rs-uw-location-gate" style="margin-top:6px;padding:6px 8px;border-radius:6px;border:1px solid ${accent}88;background:${gateClear ? 'rgba(20,83,45,0.28)' : 'rgba(120,53,15,0.28)'};">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;font-size:10px;font-weight:700;color:${gateClear ? '#86efac' : '#fde68a'};text-transform:uppercase;letter-spacing:0.03em;">
+                <span>${gateClear ? '✓ Ready to Advance' : '🔒 Listen to Advance'}</span>
+                <span>${done}/${total} Heard</span>
+              </div>
+              <div style="font-size:9.8px;color:#e2e8f0;margin-top:2px;">${escapeHtml(gate.locationLabel)}</div>
+              <div style="display:flex;flex-wrap:wrap;gap:3px;margin-top:4px;">
+                ${gate.requiredSpeakerKeys
+                  .map((k) => {
+                    const nm = gate.requiredSpeakerNames[k] ?? k;
+                    const finished = gate.completedSpeakerKeys.includes(k);
+                    const speaking = this.conversationFloor.activeSpeakerKey === k && this.conversationFloor.phase === 'npc_speaking';
+                    const mark = finished ? '✓ ' : speaking ? '▶ ' : '… ';
+                    return `<span style="font-size:9.3px;padding:1px 5px;border-radius:4px;background:${finished ? 'rgba(22,163,74,0.32)' : speaking ? 'rgba(192,132,252,0.36)' : 'rgba(15,23,42,0.55)'};color:${finished ? '#bbf7d0' : speaking ? '#f3e8ff' : '#cbd5e1'};">${mark}${escapeHtml(nm)}</span>`;
+                  })
+                  .join('')}
+              </div>
+            </div>
+          `;
+        })()}
+
+        ${(() => {
+          const allActors = this.livingActorsState.actors;
+          const aliveCount = allActors.filter((a) => a.alive).length;
+          const slainCount = allActors.length - aliveCount;
+          const femaleCount = allActors.filter((a) => a.biologicalSex === 'female').length;
+          const maleCount = allActors.filter((a) => a.biologicalSex === 'male').length;
+          const currentRealmFilter = inUw ? 'underworld' : 'overworld';
+          const visibleActors = allActors
+            .filter((a) => a.realm === currentRealmFilter || a.isBoss || a.role === 'enemy')
+            .slice()
+            .sort((a, b) => {
+              const score = (x: typeof a) =>
+                (x.isBoss && x.bossPolicy ? 30 : x.role === 'enemy' ? 25 : x.isBoss ? 20 : x.realm === currentRealmFilter ? 10 : 0) +
+                (x.alive ? 2 : 1);
+              return score(b) - score(a);
+            });
+          const feed = this.livingActorsState.eventLog.slice(0, 4);
+          return `
+            <div id="rs-living-actors-panel" style="margin-top:7px;padding:7px;border-radius:6px;border:1px solid rgba(56,189,248,0.45);background:rgba(15,23,42,0.78);min-width:0;box-sizing:border-box;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;margin-bottom:4px;flex-wrap:wrap;">
+                <strong style="font-size:10.5px;color:#7dd3fc;text-transform:uppercase;letter-spacing:0.04em;">Living Cast, Combat &amp; Bosses</strong>
+                <span style="font-size:9px;color:#cbd5e1;">♀${femaleCount} · ♂${maleCount} · ${aliveCount} Alive · ${slainCount} Slain</span>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:3px;margin-bottom:5px;">
+                <button type="button" class="rs-sim-btn" data-la-spawn="boss_female" style="font-size:9.3px;padding:2px 5px;border-color:#f472b6;">+ ♀ Warden Boss</button>
+                <button type="button" class="rs-sim-btn" data-la-spawn="boss_male" style="font-size:9.3px;padding:2px 5px;border-color:#ef4444;">+ ♂ Mech Boss</button>
+                <button type="button" class="rs-sim-btn" data-la-spawn="enemy_female" style="font-size:9.3px;padding:2px 5px;">+ ♀ Zombie</button>
+                <button type="button" class="rs-sim-btn" data-la-spawn="enemy_male" style="font-size:9.3px;padding:2px 5px;">+ ♂ Skeleton</button>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:3px;margin-bottom:5px;">
+                <button type="button" class="rs-sim-btn ${this.livingAutoCombat ? 'primary' : ''}" data-la-toggle="combat" style="font-size:9px;padding:2px 5px;">Combat: ${this.livingAutoCombat ? 'ON' : 'OFF'}</button>
+                <button type="button" class="rs-sim-btn ${this.livingAutoTalk ? 'primary' : ''}" data-la-toggle="talk" style="font-size:9px;padding:2px 5px;">NPC Talk: ${this.livingAutoTalk ? 'ON' : 'OFF'}</button>
+                <button type="button" class="rs-sim-btn ${this.livingAllowCrossRealm ? 'primary' : ''}" data-la-toggle="portal" style="font-size:9px;padding:2px 5px;">Cross-Realm: ${this.livingAllowCrossRealm ? 'ON' : 'OFF'}</button>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:3px;max-height:190px;overflow-y:auto;">
+                ${visibleActors
+                  .map((a) => {
+                    const sexGlyph = a.biologicalSex === 'female' ? '♀' : '♂';
+                    const sexColor = a.biologicalSex === 'female' ? '#f472b6' : '#38bdf8';
+                    const hpPct = Math.round((a.hp / Math.max(1, a.maxHp)) * 100);
+                    const stateColor = !a.alive ? '#94a3b8' : a.aiMode === 'fight' ? '#f87171' : a.aiMode === 'talk' ? '#c084fc' : '#86efac';
+                    return `
+                      <div data-la-row="${escapeHtml(a.id)}" style="padding:3px 5px;border-radius:4px;background:rgba(30,41,59,0.72);border:1px solid ${a.isBoss ? 'rgba(239,68,68,0.5)' : 'rgba(148,163,184,0.2)'};font-size:9.5px;">
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+                          <span style="color:#f8fafc;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                            <span style="color:${sexColor};">${sexGlyph}</span> ${escapeHtml(a.name)}
+                            ${a.isBoss ? '<span style="color:#fca5a5;font-size:8.5px;">[BOSS]</span>' : a.isEnemy ? '<span style="color:#fdba74;font-size:8.5px;">[ENEMY]</span>' : ''}
+                          </span>
+                          <span style="color:${stateColor};font-size:8.6px;font-weight:700;flex-shrink:0;">${!a.alive ? 'SLAIN' : a.aiMode.toUpperCase()} · ${a.realm === 'overworld' ? 'OW' : 'UW'}</span>
+                        </div>
+                        <div style="height:3px;background:#0f172a;border-radius:2px;margin:2px 0;overflow:hidden;">
+                          <div style="height:100%;width:${hpPct}%;background:${hpPct > 50 ? '#22c55e' : hpPct > 25 ? '#facc15' : '#ef4444'};"></div>
+                        </div>
+                        <div style="display:flex;gap:3px;flex-wrap:wrap;align-items:center;">
+                          <span style="color:#94a3b8;font-size:8.8px;margin-right:auto;">HP ${a.hp}/${a.maxHp}</span>
+                          ${a.alive
+                            ? `<button type="button" class="rs-sim-btn" data-la-talk="${escapeHtml(a.id)}" style="font-size:8.6px;padding:1px 4px;">Talk</button>
+                               <button type="button" class="rs-sim-btn" data-la-attack="${escapeHtml(a.id)}" style="font-size:8.6px;padding:1px 4px;border-color:#ef4444;">Hit</button>
+                               <button type="button" class="rs-sim-btn" data-la-warp="${escapeHtml(a.id)}" style="font-size:8.6px;padding:1px 4px;">${a.realm === 'overworld' ? '→UW' : '→OW'}</button>`
+                            : `<button type="button" class="rs-sim-btn" data-la-revive="${escapeHtml(a.id)}" style="font-size:8.6px;padding:1px 4px;border-color:#22c55e;">Revive</button>`}
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>
+              ${feed.length > 0
+                ? `<div style="margin-top:5px;padding-top:4px;border-top:1px solid rgba(148,163,184,0.2);font-size:9px;color:#cbd5e1;display:flex;flex-direction:column;gap:2px;">
+                     ${feed.map((e) => `<div><span style="color:${e.kind === 'kill' ? '#f87171' : e.kind === 'combat_start' ? '#fb923c' : '#c084fc'};">${e.kind.toUpperCase()}</span> <strong>${e.actorSex === 'female' ? '♀' : '♂'} ${escapeHtml(e.actorName)}:</strong> ${escapeHtml(e.line.slice(0, 72))}${e.line.length > 72 ? '…' : ''}</div>`).join('')}
+                   </div>`
+                : ''}
+            </div>
+          `;
+        })()}
 
         <div class="rs-sim-sublabel" style="margin-top:7px;">Alice’s Adventures in Wonderland (1865)</div>
         <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:3px;">
@@ -8586,6 +9176,27 @@ export class RedstoneLabView {
               )
               .join('')}
           </div>
+
+          ${(() => {
+            const canonList = getCanonPassagesForCharacter(activeChar.id);
+            if (canonList.length === 0) return '';
+            return `
+              <div style="margin-top:8px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.22);min-width:0;">
+                <div style="font-size:9.8px;font-weight:700;color:#d8b4fe;text-transform:uppercase;letter-spacing:0.04em;margin-bottom:4px;">Full Passages (Complete Scenes &amp; Verses)</div>
+                <div style="display:flex;flex-direction:column;gap:3px;min-width:0;">
+                  ${canonList
+                    .map(
+                      (p, pIdx) =>
+                        `<button type="button" class="rs-sim-btn" data-wl-passage="${pIdx}" style="text-align:left;font-size:10px;padding:4px 6px;white-space:normal;word-break:break-word;line-height:1.22;height:auto;max-width:100%;width:100%;box-sizing:border-box;border-color:rgba(192,132,252,0.45);background:rgba(88,28,135,0.2);">
+                          <span style="display:block;font-weight:600;color:#f3e8ff;">${p.kind === 'verse' ? '♪ ' : '📖 '}${escapeHtml(p.title)}</span>
+                          <span style="display:block;font-size:9px;color:#cbd5e1;">${escapeHtml(p.chapterRef)}</span>
+                        </button>`
+                    )
+                    .join('')}
+                </div>
+              </div>
+            `;
+          })()}
 
           <div id="rs-wl-bench" style="flex-shrink:0;margin-top:8px;padding:7px;border:1px solid ${domainColor}55;border-radius:6px;background:${domainBg};box-sizing:border-box;min-width:0;overflow:hidden;">
             <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px;margin-bottom:3px;">
@@ -8680,43 +9291,106 @@ export class RedstoneLabView {
     host.querySelectorAll('[data-wl-char]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const charId = (btn as HTMLElement).dataset.wlChar as WonderlandCharacterId;
+        const targetSpec = getWonderlandCharacterById(charId);
+        const targetLocationKey =
+          charId === 'white_rabbit' && (!this.odysseyWorld.aliceMode || this.hybridEndless.player.y >= -0.5)
+            ? 'overworld'
+            : `uw:${targetSpec.roomCoords[0]},${targetSpec.roomCoords[1]}`;
+        if (
+          this.locationGateActivated &&
+          !isLocationSpeechGateClear(this.locationSpeechGate) &&
+          targetLocationKey !== this.locationSpeechGate.locationKey
+        ) {
+          const msg = formatLocationSpeechGateBlockMessage(this.locationSpeechGate);
+          this.setStatus(msg);
+          this.renderUnderworldSpeechBanner();
+          return;
+        }
         const res = interactWithWonderlandCharacter(this.wonderlandState, charId);
-        const inUw = Boolean(this.mcViewport?.isInUnderworld());
-        if (inUw && charId !== 'white_rabbit') {
-          this.mcViewport?.focusWonderlandCharacter(charId);
+        if (charId === 'white_rabbit' && targetLocationKey === 'overworld') {
+          this.locationSpeechGate = createLocationSpeechGate('overworld', 'Overworld Meadow', [
+            { key: 'char:white_rabbit', name: 'The White Rabbit' },
+          ]);
+          this.locationGateActivated = true;
+          this.syncViewportLocationGate();
+        } else if (charId !== 'white_rabbit') {
+          this.odysseyWorld.aliceMode = true;
+          this.odysseyWorld.underworldDepthY = -12;
+          if (!this.odysseyWorld.aliceEntryPath) {
+            this.odysseyWorld.aliceEntryPath = 'rabbit_hole';
+          }
+          this.hybridEndless.player.y = -12;
+          this.hybridEndless.player.sliceViewMode = 'underworld';
           if (this.hybridEndless.underworld) {
+            this.hybridEndless.underworld.aliceMode = true;
             this.hybridEndless.underworld.rx = res.character.roomCoords[0];
             this.hybridEndless.underworld.rz = res.character.roomCoords[1];
             this.hybridEndless.underworld.px = Math.max(1, Math.min(18, Math.round(res.character.localPos[0])));
             this.hybridEndless.underworld.py = Math.max(1, Math.min(10, Math.round(res.character.localPos[1])));
           }
+          const isNewRoom = targetLocationKey !== this.locationSpeechGate.locationKey || !this.locationGateActivated;
+          const activeKey = this.conversationFloor.activeSpeakerKey;
+          const shouldFocusCamera =
+            this.conversationFloor.phase === 'idle' || activeKey === `char:${charId}`;
+          if (shouldFocusCamera) {
+            this.mcViewport?.focusWonderlandCharacter(charId);
+          }
+          if (isNewRoom) {
+            this.activateUnderworldRoomGate(res.character.roomCoords[0], res.character.roomCoords[1], false);
+          }
         }
         this.setStatus(res.logSummary);
+        const passages = getCanonPassagesForCharacter(charId);
+        const cursor = this.wonderlandPassageCursor[charId] ?? 0;
+        const ev = passages.length > 0
+          ? buildCharacterCanonPassageEvent(charId, cursor, 'manual_talk')
+          : buildCharacterSpeechEvent(charId, res.line, res.mood, 'manual_talk');
+        if (passages.length > 0) {
+          this.wonderlandPassageCursor[charId] = (cursor + 1) % passages.length;
+          this.wonderlandState.lastSpeakerLine = ev.line;
+          this.wonderlandState.currentMood = ev.mood;
+        }
+        this.emitUnderworldSpeech(ev);
         this.updateArchitectureUi();
         this.refreshCurrentEngine(true);
       });
+    });
+
+    host.querySelectorAll('[data-wl-passage]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = parseInt((btn as HTMLElement).dataset.wlPassage || '0', 10);
+        const targetId = this.wonderlandState.activeCharId ?? 'white_rabbit';
+        const passages = getCanonPassagesForCharacter(targetId);
+        const ev = buildCharacterCanonPassageEvent(targetId, idx, 'manual_talk');
+        if (passages.length > 0) {
+          this.wonderlandPassageCursor[targetId] = (idx + 1) % passages.length;
+        }
+        this.wonderlandState.lastSpeakerLine = ev.line;
+        this.wonderlandState.currentMood = ev.mood;
+        this.setStatus(`${ev.speakerName}: ${ev.passageTitle ?? 'Full Passage'}`);
+        this.emitUnderworldSpeech(ev, { priority: 'reply' });
+        this.updateArchitectureUi();
+      });
+    });
+
+    host.querySelector('#rs-uw-voice-toggle')?.addEventListener('click', () => {
+      this.underworldVoiceEnabled = !this.underworldVoiceEnabled;
+      if (!this.underworldVoiceEnabled) {
+        stopUnderworldSpeech();
+        this.activeNeuralVoiceMeta = null;
+      } else if (this.conversationFloor.activeEvent) {
+        this.startNeuralSpeechForEvent(this.conversationFloor.activeEvent, this.conversationFloor.activeSpeakerKey);
+      }
+      this.setStatus(this.underworldVoiceEnabled ? '2026 Neural Voice Acting ENABLED.' : 'Character Voices MUTED.');
+      this.renderUnderworldSpeechBanner();
+      this.updateArchitectureUi();
     });
 
     host.querySelectorAll('[data-wl-choice]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const idx = parseInt((btn as HTMLElement).dataset.wlChoice || '0', 10);
         const targetId = this.wonderlandState.activeCharId ?? 'white_rabbit';
-        const res = interactWithWonderlandCharacter(this.wonderlandState, targetId, idx);
-        if (res.sizeChanged === 'small' || res.sizeChanged === 'large') {
-          toggleAliceConsumable(this.odysseyWorld, res.sizeChanged === 'small' ? 'drink_me' : 'eat_me');
-          if (this.hybridEndless.underworld) {
-            this.hybridEndless.underworld.aliceMode = true;
-            this.hybridEndless.underworld.aliceSize = res.sizeChanged;
-          }
-        } else if (res.sizeChanged === 'normal') {
-          this.odysseyWorld.aliceSize = 'normal';
-          if (this.hybridEndless.underworld) {
-            this.hybridEndless.underworld.aliceSize = 'normal';
-          }
-        }
-        this.setStatus(res.logSummary);
-        this.updateArchitectureUi();
-        this.refreshCurrentEngine(true);
+        this.performWonderlandDialogueChoice(targetId, idx);
       });
     });
 
@@ -8732,12 +9406,18 @@ export class RedstoneLabView {
       }
       const res = interactWithWonderlandCharacter(this.wonderlandState, targetId);
       this.setStatus(res.logSummary);
+      this.emitUnderworldSpeech(buildCharacterSpeechEvent(targetId, res.line, res.mood, 'manual_talk'), { priority: 'reply' });
       this.updateArchitectureUi();
       this.refreshCurrentEngine(true);
     });
 
     host.querySelectorAll('[data-uw-fall]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (this.locationGateActivated && !isLocationSpeechGateClear(this.locationSpeechGate)) {
+          this.setStatus(formatLocationSpeechGateBlockMessage(this.locationSpeechGate));
+          this.renderUnderworldSpeechBanner();
+          return;
+        }
         const path = (btn as HTMLElement).dataset.uwFall;
         if (path === 'rabbit_hole') {
           this.mcViewport?.enterUnderworldFromRabbitHole();
@@ -8761,6 +9441,93 @@ export class RedstoneLabView {
         this.setStatus(msg);
         this.updateArchitectureUi();
         this.refreshCurrentEngine(true);
+      });
+    });
+
+    // Living Cast, Combat, Boss Spawner & Cross-Realm controls
+    host.querySelectorAll('[data-la-spawn]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const kind = (btn as HTMLElement).dataset.laSpawn;
+        const inUw = this.hybridEndless.player.y < -0.5 || this.hybridEndless.player.sliceViewMode === 'underworld';
+        const targetRealm = inUw ? 'underworld' : 'overworld';
+        const room: [number, number] = inUw
+          ? [this.hybridEndless.underworld?.rx ?? 0, this.hybridEndless.underworld?.rz ?? 0]
+          : [0, 0];
+        const baseX = inUw ? room[0] * 20 + 9 + Math.random() * 2 : 1.5 + Math.random() * 3;
+        const baseY = inUw ? -12 : 1;
+        const baseZ = inUw ? room[1] * 12 + 5 + Math.random() * 2 : -1.5 + Math.random() * 3;
+        let spawned;
+        if (kind === 'boss_female') {
+          spawned = spawnNamedBossActor(this.livingActorsState, 'trial_warden_boss', targetRealm, baseX, baseY, baseZ, room);
+        } else if (kind === 'boss_male') {
+          spawned = spawnNamedBossActor(this.livingActorsState, 'redstone_mech_boss', targetRealm, baseX, baseY, baseZ, room);
+        } else if (kind === 'enemy_female') {
+          spawned = spawnEnemyActor(this.livingActorsState, 'zombie', 'female', targetRealm, baseX, baseY, baseZ, room);
+        } else {
+          spawned = spawnEnemyActor(this.livingActorsState, 'skeleton', 'male', targetRealm, baseX, baseY, baseZ, room);
+        }
+        this.ensureLivingActorsLoopRunning();
+        this.mcViewport?.syncLivingActors(this.livingActorsState);
+        this.setStatus(`Spawned ${spawned.name} in ${targetRealm} — bump into or click to interact.`);
+        this.updateArchitectureUi();
+        this.renderInspector();
+      });
+    });
+
+    host.querySelectorAll('[data-la-toggle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = (btn as HTMLElement).dataset.laToggle;
+        if (mode === 'combat') this.livingAutoCombat = !this.livingAutoCombat;
+        else if (mode === 'talk') this.livingAutoTalk = !this.livingAutoTalk;
+        else if (mode === 'portal') this.livingAllowCrossRealm = !this.livingAllowCrossRealm;
+        this.ensureLivingActorsLoopRunning();
+        this.renderInspector();
+      });
+    });
+
+    host.querySelectorAll('[data-la-talk]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = (btn as HTMLElement).dataset.laTalk;
+        if (id) this.handleLivingActorInteract(id, 'talk');
+      });
+    });
+
+    host.querySelectorAll('[data-la-attack]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = (btn as HTMLElement).dataset.laAttack;
+        if (id) this.handleLivingActorInteract(id, 'attack');
+      });
+    });
+
+    host.querySelectorAll('[data-la-warp]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = (btn as HTMLElement).dataset.laWarp;
+        if (!id) return;
+        const a = this.livingActorsState.actors.find((x) => x.id === id);
+        if (!a) return;
+        const nextRealm = a.realm === 'overworld' ? 'underworld' : 'overworld';
+        const ev = moveActorBetweenRealms(
+          this.livingActorsState,
+          id,
+          nextRealm,
+          nextRealm === 'overworld' ? 1.5 : 10,
+          nextRealm === 'overworld' ? 1 : -12,
+          nextRealm === 'overworld' ? -1.5 : 6,
+          [0, 0]
+        );
+        if (ev) this.routeLivingActorEvent(ev, true);
+        this.mcViewport?.syncLivingActors(this.livingActorsState);
+        this.renderInspector();
+      });
+    });
+
+    host.querySelectorAll('[data-la-revive]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = (btn as HTMLElement).dataset.laRevive;
+        if (id && reviveLivingActor(this.livingActorsState, id)) {
+          this.mcViewport?.syncLivingActors(this.livingActorsState);
+          this.renderInspector();
+        }
       });
     });
     host.querySelectorAll('[data-wl-toggle]').forEach((btn) => {
@@ -8842,15 +9609,986 @@ export class RedstoneLabView {
     });
 
     host.querySelector('#rs-uw-exit-surface')?.addEventListener('click', () => {
+      if (this.locationGateActivated && !isLocationSpeechGateClear(this.locationSpeechGate)) {
+        this.setStatus(formatLocationSpeechGateBlockMessage(this.locationSpeechGate));
+        this.renderUnderworldSpeechBanner();
+        return;
+      }
       this.mcViewport?.exitUnderworldToSurface();
       const msg = exitOdysseyToOverworld(this.odysseyWorld);
       this.hybridEndless.player.y = 1;
       if (this.hybridEndless.player.sliceViewMode === 'underworld') {
         this.hybridEndless.player.sliceViewMode = 'top_down';
       }
+      this.locationSpeechGate = createLocationSpeechGate('overworld', 'Overworld Meadow', [
+        { key: 'char:white_rabbit', name: 'The White Rabbit' },
+      ]);
+      this.locationGateActivated = false;
+      this.syncViewportLocationGate();
       this.setStatus(msg);
       this.updateArchitectureUi();
       this.refreshCurrentEngine(true);
+    });
+  }
+
+  private syncViewportLocationGate(): void {
+    const locked = this.locationGateActivated && !isLocationSpeechGateClear(this.locationSpeechGate);
+    const msg = formatLocationSpeechGateBlockMessage(this.locationSpeechGate);
+    this.mcViewport?.setLocationSpeechGate(locked, msg);
+  }
+
+  private isActiveSpeechRequiredUnfinished(): boolean {
+    const cf = this.conversationFloor;
+    if (cf.phase !== 'npc_speaking' || !cf.activeSpeakerKey) return false;
+    if (!this.locationGateActivated) return false;
+    return (
+      this.locationSpeechGate.requiredSpeakerKeys.includes(cf.activeSpeakerKey) &&
+      !this.locationSpeechGate.completedSpeakerKeys.includes(cf.activeSpeakerKey)
+    );
+  }
+
+  private stepEndlessUnderworldGated(dx: number, dy: number): string {
+    const uw = this.hybridEndless.underworld;
+    const prevRx = uw?.rx ?? 0;
+    const prevRz = uw?.rz ?? 0;
+    if (uw && this.locationGateActivated && !isLocationSpeechGateClear(this.locationSpeechGate)) {
+      const nx = uw.px + dx;
+      const ny = uw.py + dy;
+      if (nx < 0 || nx >= 20 || ny < 0 || ny >= 12) {
+        return formatLocationSpeechGateBlockMessage(this.locationSpeechGate);
+      }
+    }
+    const msg = stepEndlessUnderworld(this.hybridEndless, dx, dy);
+    const uwAfter = this.hybridEndless.underworld;
+    if (uwAfter && (uwAfter.rx !== prevRx || uwAfter.rz !== prevRz)) {
+      this.activateUnderworldRoomGate(uwAfter.rx, uwAfter.rz, false);
+    }
+    return msg;
+  }
+
+  private transportEndlessUnderworldGated(): string {
+    if (this.locationGateActivated && !isLocationSpeechGateClear(this.locationSpeechGate)) {
+      return formatLocationSpeechGateBlockMessage(this.locationSpeechGate);
+    }
+    return transportEndlessUnderworld(this.hybridEndless);
+  }
+
+  private activateUnderworldRoomGate(rx: number, rz: number, autoQueue: boolean): void {
+    const locKey = `uw:${rx},${rz}`;
+    if (this.locationSpeechGate.locationKey === locKey && this.locationGateActivated) {
+      this.syncViewportLocationGate();
+      return;
+    }
+    const chars = getWonderlandCharactersInRoom(rx, rz);
+    this.locationSpeechGate = createLocationSpeechGate(
+      locKey,
+      `Underworld Rm (${rx},${rz})`,
+      chars.map((c) => ({ key: `char:${c.id}`, name: c.name }))
+    );
+    this.locationGateActivated = chars.length > 0;
+    this.syncViewportLocationGate();
+    // Preload current room's canon openers and bump reactions into decoded Web Audio RAM
+    if (this.underworldVoiceEnabled && chars.length > 0) {
+      this.preloadRoomVoices(chars);
+    }
+    if (autoQueue && chars.length > 0) {
+      this.queueRemainingRoomSpeakers(rx, rz);
+    }
+  }
+
+  private preloadRoomVoices(chars: ReturnType<typeof getWonderlandCharactersInRoom>): void {
+    for (const c of chars.slice(0, 4)) {
+      const prof = getCharacterPhysicsProfile(c.id);
+      if (prof.bumpReactionLine) {
+        preloadUnderworldSpeechLine(prof.bumpReactionLine, prof.voice);
+      }
+      const passages = getCanonPassagesForCharacter(c.id);
+      if (passages[0]?.text) {
+        preloadUnderworldSpeechLine(passages[0].text, prof.voice);
+      }
+    }
+  }
+
+  private queueRemainingRoomSpeakers(rx: number, rz: number, skipCharId?: WonderlandCharacterId): void {
+    const chars = getWonderlandCharactersInRoom(rx, rz);
+    for (const c of chars) {
+      if (skipCharId && c.id === skipCharId) continue;
+      const key = `char:${c.id}`;
+      if (this.locationSpeechGate.completedSpeakerKeys.includes(key)) continue;
+      if (this.conversationFloor.activeSpeakerKey === key) continue;
+      if (this.conversationFloor.waitingQueue.some((q) => q.speakerKey === key)) continue;
+      const passages = getCanonPassagesForCharacter(c.id);
+      const cursor = this.wonderlandPassageCursor[c.id] ?? 0;
+      const ev = passages.length > 0
+        ? buildCharacterCanonPassageEvent(c.id, cursor, 'auto_greet')
+        : buildCharacterSpeechEvent(c.id, c.openingGreeting, c.personalitySummary, 'auto_greet');
+      if (passages.length > 0) {
+        this.wonderlandPassageCursor[c.id] = (cursor + 1) % passages.length;
+      }
+      this.emitUnderworldSpeech(ev);
+    }
+  }
+
+  private markSpeakerDoneAndCheckGate(speakerKey: string | null | undefined): void {
+    if (!speakerKey) return;
+    const newlyDone = markLocationSpeakerCompleted(this.locationSpeechGate, speakerKey);
+    if (newlyDone) {
+      this.syncViewportLocationGate();
+      if (isLocationSpeechGateClear(this.locationSpeechGate)) {
+        this.setStatus(`✓ All characters in ${this.locationSpeechGate.locationLabel} have finished speaking — you may advance!`);
+      }
+      this.updateArchitectureUi();
+    }
+  }
+
+  private applyLiveChunkToDisplays(chunkIdx: number, chunkText: string, totalChunks: number): void {
+    this.activeSpeechChunkIdx = chunkIdx;
+    this.activeSpeechChunkText = chunkText;
+    const badge = totalChunks > 1 ? `${chunkIdx + 1}/${totalChunks}` : '';
+    this.mcViewport?.setActiveSpeakerChunk(this.conversationFloor.activeEvent, chunkText, badge);
+    this.renderUnderworldSpeechBanner();
+  }
+
+  private ensureLivingActorsLoopRunning(): void {
+    if (this.livingActorsTimer !== null) return;
+    this.livingActorsTimer = window.setInterval(() => {
+      const events = stepLivingActorsSimulation(this.livingActorsState, 0.2, {
+        allowInterActorCombat: this.livingAutoCombat,
+        allowInterActorTalk: this.livingAutoTalk,
+        allowPortalCrossing: this.livingAllowCrossRealm,
+      });
+      this.mcViewport?.syncLivingActors(this.livingActorsState);
+      const notable = events.some((e) => e.kind === 'kill' || e.kind === 'combat_start' || e.kind === 'realm_cross' || e.kind === 'talk');
+      if (notable && this.root.querySelector('#rs-living-actors-panel')) {
+        const now = performance.now();
+        const prev = (this as unknown as { _lastLaUiMs?: number })._lastLaUiMs ?? 0;
+        if (now - prev >= 1200) {
+          (this as unknown as { _lastLaUiMs?: number })._lastLaUiMs = now;
+          this.renderInspector();
+        }
+      }
+    }, 200);
+  }
+
+  private routeLivingActorEvent(ev: LivingActorEvent, forceSpeak: boolean): void {
+    if (!forceSpeak) {
+      return;
+    }
+    const entityKind =
+      ev.actorRole === 'boss'
+        ? 'boss'
+        : ev.actorRole === 'enemy'
+          ? 'enemy'
+          : ev.actorRole === 'sentry'
+            ? 'sentry'
+            : 'mob';
+    const actor = this.livingActorsState.actors.find((a) => a.id === ev.actorId);
+    this.emitUnderworldSpeech({
+      entityKind,
+      actorId: ev.actorId,
+      biologicalSex: ev.actorSex,
+      hp: actor?.hp,
+      maxHp: actor?.maxHp,
+      speakerName: ev.actorName,
+      line: ev.line,
+      mood: ev.mood,
+      reason: ev.kind === 'kill' ? 'defeat' : ev.kind === 'combat_start' || ev.kind === 'hit' ? 'combat' : 'banter',
+      voice: ev.voice,
+    });
+  }
+
+  private handleLivingActorInteract(actorId: string, action: 'talk' | 'attack'): void {
+    this.ensureLivingActorsLoopRunning();
+    const actor = this.livingActorsState.actors.find((a) => a.id === actorId);
+    if (!actor) return;
+    if (action === 'attack') {
+      const ev = applyPlayerAttackToActor(this.livingActorsState, actorId, 18);
+      if (ev) this.routeLivingActorEvent(ev, true);
+      this.mcViewport?.syncLivingActors(this.livingActorsState);
+      this.renderInspector();
+      return;
+    }
+    if (actor.charId) {
+      const spec = getWonderlandCharacterById(actor.charId);
+      const line = actor.alive ? spec.openingGreeting : actor.dialogues.defeatLines[0];
+      actor.lastSpokenLine = line;
+      actor.lastSpokenTimer = 5.0;
+      this.emitUnderworldSpeech(buildCharacterSpeechEvent(actor.charId, line, spec.personalitySummary, 'manual_talk'));
+      return;
+    }
+    const line = actor.alive
+      ? actor.dialogues.greetings[Math.floor(this.livingActorsState.simClock) % actor.dialogues.greetings.length]
+      : actor.dialogues.defeatLines[0];
+    actor.lastSpokenLine = line;
+    actor.lastSpokenTimer = 5.0;
+    this.routeLivingActorEvent(
+      {
+        kind: actor.alive ? 'player_talk' : 'kill',
+        actorId: actor.id,
+        actorName: actor.name,
+        actorSex: actor.biologicalSex,
+        actorRole: actor.role,
+        line,
+        mood: actor.alive ? `${actor.biologicalSex} ${actor.role}` : 'Slain',
+        voice: actor.voice,
+        realm: actor.realm,
+        roomCoords: [actor.roomCoords[0], actor.roomCoords[1]],
+      },
+      true
+    );
+  }
+
+  private ensureConversationLoopRunning(): void {
+    if (this.conversationTickTimer !== null) return;
+    this.conversationTickTimer = window.setInterval(() => {
+      const holdVoice = isUnderworldSpeechActive();
+      const finishedKeyBeforeStep = this.conversationFloor.activeSpeakerKey;
+      if (holdVoice && this.conversationFloor.activeEvent) {
+        this.mcViewport?.keepActiveSpeakerAlive(this.conversationFloor.activeEvent, 2.0);
+      }
+      if (
+        (this.conversationFloor.phase === 'npc_speaking' || this.conversationFloor.phase === 'player_speaking') &&
+        this.conversationFloor.activeEvent &&
+        this.activeSpeechChunks.length > 0
+      ) {
+        const neuralState = this.activeNeuralVoiceMeta?.state;
+        const neuralOwnsChunks =
+          this.underworldVoiceEnabled &&
+          (neuralState === 'loading' || neuralState === 'playing');
+        if (!neuralOwnsChunks) {
+          this.activeSpeechElapsedSec += 0.15;
+          const ttsFresh =
+            this.activeSpeechTtsDriving &&
+            performance.now() - this.activeSpeechLastTtsAdvanceMs < 12000;
+          if (!ttsFresh) {
+            if (this.activeSpeechTtsDriving) {
+              this.activeSpeechTtsDriving = false;
+            }
+            const progress = this.activeSpeechTotalSec > 0 ? this.activeSpeechElapsedSec / this.activeSpeechTotalSec : 0;
+            const info = computeActiveChunkForProgress(this.activeSpeechChunks, progress);
+            if (info.chunkIndex > this.activeSpeechChunkIdx) {
+              this.applyLiveChunkToDisplays(info.chunkIndex, info.chunkText, info.totalChunks);
+            }
+          }
+        }
+        const remEl = this.root.querySelector('#rs-uw-speech-remaining');
+        if (remEl) {
+          remEl.textContent = `${Math.max(1, Math.ceil(this.conversationFloor.activeRemainingSec))}s`;
+        }
+      }
+      const res = stepConversationFloor(this.conversationFloor, 0.15, holdVoice);
+      if (res.startedNpcEvent) {
+        this.activateFloorSpeaker(res.startedNpcEvent);
+        return;
+      }
+      if (res.enteredPlayerTurn) {
+        this.markSpeakerDoneAndCheckGate(finishedKeyBeforeStep);
+        this.mcViewport?.clearAllUnderworldSpeechVisuals();
+        if (this.hybridEndless.underworld) {
+          this.hybridEndless.underworld.activeSpeech = undefined;
+        }
+        this.underworldActiveSpeech = null;
+        this.underworldPlayerDraft = '';
+        this.activeSpeechChunks = [];
+        this.activeSpeechChunkIdx = 0;
+        this.activeSpeechChunkText = '';
+        const lastName = this.conversationFloor.lastNpcEvent?.speakerName ?? 'Everyone';
+        this.setStatus(
+          isLocationSpeechGateClear(this.locationSpeechGate)
+            ? `Your turn to speak — ${lastName} is listening. You may also advance.`
+            : `Your turn to speak — ${lastName} is listening. (${formatLocationSpeechGateBlockMessage(this.locationSpeechGate)})`
+        );
+        this.renderUnderworldSpeechBanner();
+        return;
+      }
+      if (res.returnedIdle) {
+        this.mcViewport?.clearAllUnderworldSpeechVisuals();
+        this.underworldActiveSpeech = null;
+        this.stopConversationLoopIfIdle();
+        this.renderUnderworldSpeechBanner();
+        return;
+      }
+      if (this.conversationFloor.phase === 'player_turn') {
+        const countdownEl = this.root.querySelector('#rs-uw-turn-countdown');
+        if (countdownEl) {
+          countdownEl.textContent = this.conversationFloor.playerTurnPaused
+            ? 'Listening…'
+            : `${Math.ceil(this.conversationFloor.playerTurnRemainingSec)}s`;
+        }
+      }
+    }, 150);
+  }
+
+  private stopConversationLoopIfIdle(): void {
+    if (
+      this.conversationFloor.phase === 'idle' &&
+      this.conversationFloor.waitingQueue.length === 0 &&
+      this.conversationTickTimer !== null
+    ) {
+      window.clearInterval(this.conversationTickTimer);
+      this.conversationTickTimer = null;
+    }
+  }
+
+  private handleSpeechUtteranceEnded(expectedSpeakerKey: string | null): void {
+    if (!expectedSpeakerKey) return;
+    if (this.conversationFloor.activeSpeakerKey !== expectedSpeakerKey) return;
+    this.activeSpeechTtsDriving = false;
+    this.activeSpeechLastTtsAdvanceMs = 0;
+    this.activeNeuralVoiceMeta = null;
+    this.markSpeakerDoneAndCheckGate(expectedSpeakerKey);
+    const outcome = finishActiveSpeech(this.conversationFloor);
+    if (outcome.enteredPlayerTurn) {
+      this.mcViewport?.clearAllUnderworldSpeechVisuals();
+      this.underworldActiveSpeech = null;
+      this.activeSpeechChunks = [];
+      this.activeSpeechChunkIdx = 0;
+      this.activeSpeechChunkText = '';
+      const lastName = this.conversationFloor.lastNpcEvent?.speakerName ?? 'Everyone';
+      this.setStatus(`Your turn to speak — ${lastName} is listening.`);
+    }
+    this.renderUnderworldSpeechBanner();
+  }
+
+  private startNeuralSpeechForEvent(ev: UnderworldInteractionEvent, expectedKey: string | null): void {
+    speakUnderworldLine(
+      ev.line,
+      ev.voice,
+      this.underworldVoiceEnabled,
+      () => {
+        this.handleSpeechUtteranceEnded(expectedKey);
+      },
+      (chunkInfo) => {
+        if (expectedKey && this.conversationFloor.activeSpeakerKey !== expectedKey) return;
+        this.activeSpeechTtsDriving = true;
+        this.activeSpeechLastTtsAdvanceMs = performance.now();
+        if (chunkInfo.chunkIndex !== this.activeSpeechChunkIdx) {
+          this.applyLiveChunkToDisplays(chunkInfo.chunkIndex, chunkInfo.chunkText, chunkInfo.totalChunks);
+        }
+      },
+      {
+        mood: ev.mood,
+        speakerName: ev.speakerName,
+        onNeuralMeta: (meta) => {
+          if (expectedKey && this.conversationFloor.activeSpeakerKey !== expectedKey) return;
+          this.activeNeuralVoiceMeta = meta;
+          this.renderUnderworldSpeechBanner();
+        },
+      }
+    );
+  }
+
+  private activateFloorSpeaker(ev: UnderworldInteractionEvent): void {
+    const dur =
+      this.conversationFloor.activeRemainingSec > 0.2
+        ? this.conversationFloor.activeRemainingSec
+        : estimateSpeechDurationSec(ev.line, ev.voice.rate);
+    const speakerKey = getEventSpeakerKey(ev);
+    const chunks = splitSpeechForFastPlayback(ev.line);
+    this.activeSpeechElapsedSec = 0;
+    this.activeSpeechTotalSec = dur;
+    this.activeSpeechChunks = chunks;
+    this.activeSpeechChunkIdx = 0;
+    this.activeSpeechChunkText = chunks[0] ?? ev.line;
+    this.activeSpeechTtsDriving = false;
+    this.activeSpeechLastTtsAdvanceMs = 0;
+
+    if (ev.entityKind === 'wonderland_character' && ev.charId) {
+      this.wonderlandState.activeCharId = ev.charId;
+      if (!this.wonderlandState.metCharIds.includes(ev.charId)) {
+        this.wonderlandState.metCharIds.push(ev.charId);
+      }
+      this.wonderlandState.lastSpeakerLine = ev.line;
+      this.wonderlandState.currentMood = ev.mood;
+      if (this.hybridEndless.underworld) {
+        const spec = getWonderlandCharacterById(ev.charId);
+        this.hybridEndless.underworld.activeSpeech = {
+          speaker: spec.name,
+          line: ev.line,
+          x: spec.localPos[0],
+          y: spec.localPos[1],
+          charId: ev.charId,
+          expiresAtTick: this.hybridEndless.tick + Math.max(16, Math.ceil(dur * 4)),
+        };
+      }
+    } else if (ev.entityKind === 'player') {
+      if (this.hybridEndless.underworld) {
+        this.hybridEndless.underworld.activeSpeech = undefined;
+      }
+    }
+
+    const tag =
+      ev.entityKind === 'player'
+        ? 'YOU'
+        : ev.reason === 'bump'
+          ? 'BUMPED'
+          : ev.reason === 'auto_greet'
+            ? 'GREETING'
+            : ev.entityKind === 'sentry'
+              ? 'SENTRY'
+              : 'SPEAKING';
+
+    this.underworldActiveSpeech = {
+      speaker: ev.speakerName,
+      line: ev.line,
+      mood: ev.mood,
+      tag,
+      isSentry: ev.entityKind === 'sentry',
+    };
+
+    this.activeNeuralVoiceMeta = null;
+    const initialBadge = chunks.length > 1 ? `1/${chunks.length}` : '';
+    this.mcViewport?.setSuppressed3DSpeakerKey(speakerKey);
+    this.mcViewport?.setActiveSpeakerChunk(ev, this.activeSpeechChunkText, initialBadge);
+    this.mcViewport?.setActiveSpeakerVisual(ev, dur);
+    this.setStatus('');
+    this.startNeuralSpeechForEvent(ev, speakerKey);
+    this.ensureConversationLoopRunning();
+    this.renderUnderworldSpeechBanner();
+    this.updateArchitectureUi();
+  }
+
+  private emitUnderworldSpeech(
+    ev: UnderworldInteractionEvent,
+    opts?: { priority?: 'normal' | 'reply' }
+  ): void {
+    const turn = requestConversationTurn(this.conversationFloor, ev, {
+      priority: opts?.priority ?? 'normal',
+    });
+    if (turn.started) {
+      this.activateFloorSpeaker(ev);
+      return;
+    }
+    if (turn.queued) {
+      const current = this.conversationFloor.activeEvent?.speakerName ?? (this.conversationFloor.phase === 'player_turn' ? 'you' : 'the current speaker');
+      this.setStatus(`${ev.speakerName} is waiting their turn behind ${current}.`);
+      this.ensureConversationLoopRunning();
+      this.renderUnderworldSpeechBanner();
+    }
+  }
+
+  private performWonderlandDialogueChoice(targetId: WonderlandCharacterId, choiceIdx: number): void {
+    const spec = getWonderlandCharacterById(targetId);
+    const option = spec.options[choiceIdx];
+    const playerUtterance = option ? option.label : `Tell me more, ${spec.name}.`;
+    const res = interactWithWonderlandCharacter(this.wonderlandState, targetId, choiceIdx);
+    if (res.sizeChanged === 'small' || res.sizeChanged === 'large') {
+      toggleAliceConsumable(this.odysseyWorld, res.sizeChanged === 'small' ? 'drink_me' : 'eat_me');
+      if (this.hybridEndless.underworld) {
+        this.hybridEndless.underworld.aliceMode = true;
+        this.hybridEndless.underworld.aliceSize = res.sizeChanged;
+      }
+    } else if (res.sizeChanged === 'normal') {
+      this.odysseyWorld.aliceSize = 'normal';
+      if (this.hybridEndless.underworld) {
+        this.hybridEndless.underworld.aliceSize = 'normal';
+      }
+    }
+    const replyEv = buildCharacterSpeechEvent(targetId, res.line, res.mood, 'choice_reply');
+    this.stopPlayerMicRecognition();
+    this.underworldPlayerDraft = '';
+    const { playerEvent } = submitPlayerTurn(this.conversationFloor, playerUtterance, replyEv);
+    this.activateFloorSpeaker(playerEvent);
+    this.refreshCurrentEngine(true);
+  }
+
+  private submitFreeformPlayerSpeech(rawText: string): void {
+    const clean = rawText.replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    this.stopPlayerMicRecognition();
+    this.underworldPlayerDraft = '';
+    const lastNpc = this.conversationFloor.lastNpcEvent;
+    let replyEv: UnderworldInteractionEvent | null = null;
+    if (lastNpc?.entityKind === 'sentry' && lastNpc.sentryIndex !== undefined) {
+      replyEv = buildSentryReplyToPlayer(lastNpc.sentryIndex, clean);
+    } else {
+      const charId =
+        lastNpc?.entityKind === 'wonderland_character' && lastNpc.charId
+          ? lastNpc.charId
+          : (this.wonderlandState.activeCharId ?? 'alice');
+      replyEv = buildCharacterReplyToPlayer(charId, clean);
+    }
+    const { playerEvent } = submitPlayerTurn(this.conversationFloor, clean, replyEv);
+    this.activateFloorSpeaker(playerEvent);
+  }
+
+  private stopPlayerMicRecognition(): void {
+    if (this.underworldSpeechRecognition) {
+      try {
+        this.underworldSpeechRecognition.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      this.underworldSpeechRecognition = null;
+    }
+    this.underworldMicActive = false;
+  }
+
+  private togglePlayerMicRecognition(): void {
+    if (this.underworldMicActive) {
+      this.stopPlayerMicRecognition();
+      this.conversationFloor.playerTurnPaused = this.underworldPlayerDraft.trim().length > 0;
+      this.renderUnderworldSpeechBanner();
+      return;
+    }
+    const w = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        maxAlternatives: number;
+        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        maxAlternatives: number;
+        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+    const Rec = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!Rec) {
+      this.setStatus('Voice microphone input is unavailable in this browser — type your reply below instead.');
+      return;
+    }
+    try {
+      stopUnderworldSpeech();
+      const rec = new Rec();
+      rec.lang = 'en-US';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onresult = (e) => {
+        const transcript = e.results?.[0]?.[0]?.transcript?.trim() ?? '';
+        this.stopPlayerMicRecognition();
+        if (transcript) {
+          this.submitFreeformPlayerSpeech(transcript);
+        } else {
+          this.renderUnderworldSpeechBanner();
+        }
+      };
+      rec.onerror = () => {
+        this.stopPlayerMicRecognition();
+        this.conversationFloor.playerTurnPaused = false;
+        this.setStatus('Could not capture voice — please type your reply below.');
+        this.renderUnderworldSpeechBanner();
+      };
+      rec.onend = () => {
+        this.underworldMicActive = false;
+        this.underworldSpeechRecognition = null;
+        this.renderUnderworldSpeechBanner();
+      };
+      this.underworldSpeechRecognition = rec;
+      this.underworldMicActive = true;
+      this.conversationFloor.playerTurnPaused = true;
+      rec.start();
+      this.setStatus('Listening to your voice… speak your reply now.');
+      this.renderUnderworldSpeechBanner();
+    } catch {
+      this.stopPlayerMicRecognition();
+      this.setStatus('Voice microphone permission denied — type your reply below.');
+      this.renderUnderworldSpeechBanner();
+    }
+  }
+
+  private renderUnderworldSpeechBanner(): void {
+    const mount = this.root.querySelector('#rs-mc-real-mount') as HTMLElement | null;
+    if (!mount) return;
+    let banner = mount.querySelector('#rs-uw-speech-banner') as HTMLElement | null;
+    const cf = this.conversationFloor;
+    if (cf.phase === 'idle') {
+      this.mcViewport?.setSuppressed3DSpeakerKey(null);
+      if (/Preparing .*voice/i.test(this.statusText)) {
+        this.setStatus('');
+      }
+      this.underworldBannerRenderKey = '';
+      banner?.remove();
+      return;
+    }
+    this.mcViewport?.setSuppressed3DSpeakerKey(cf.activeSpeakerKey ?? null);
+    const waitingNames = cf.waitingQueue.map((q) => q.event.speakerName);
+    const meta = this.activeNeuralVoiceMeta ?? getActiveNeuralSpeechStatus();
+    const awaitingInitialAudio =
+      this.underworldVoiceEnabled &&
+      cf.phase === 'npc_speaking' &&
+      this.activeSpeechChunkIdx === 0 &&
+      !this.activeSpeechTtsDriving &&
+      meta.state === 'loading';
+    if (awaitingInitialAudio) {
+      this.underworldBannerRenderKey = '';
+      banner?.remove();
+      const speakerName = cf.activeEvent?.speakerName ?? 'Character';
+      this.setStatus(`Preparing ${speakerName}'s voice…`);
+      return;
+    }
+    if (/Preparing .*voice/i.test(this.statusText)) {
+      this.setStatus('');
+    }
+    const key = [
+      cf.phase,
+      cf.activeSpeakerKey ?? '',
+      cf.activeEvent?.passageTitle ?? '',
+      cf.activeEvent?.line ?? '',
+      cf.lastNpcEvent?.speakerName ?? '',
+      waitingNames.join(','),
+      this.underworldVoiceEnabled ? 'v1' : 'v0',
+      this.underworldMicActive ? 'm1' : 'm0',
+      this.underworldBannerExpanded ? 'x1' : 'x0',
+      this.activeSpeechChunkIdx,
+      this.activeSpeechChunks.length,
+      this.isActiveSpeechRequiredUnfinished() ? 'req1' : 'req0',
+      this.locationSpeechGate.completedSpeakerKeys.length,
+      this.locationSpeechGate.requiredSpeakerKeys.length,
+      meta.state,
+      meta.voice,
+      meta.model,
+      meta.errorMessage ?? '',
+    ].join('|');
+    if (banner && key === this.underworldBannerRenderKey) {
+      return;
+    }
+    this.underworldBannerRenderKey = key;
+
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.id = 'rs-uw-speech-banner';
+      banner.setAttribute('role', 'status');
+      banner.setAttribute('aria-live', 'polite');
+      banner.style.position = 'absolute';
+      banner.style.left = '50%';
+      banner.style.bottom = '78px';
+      banner.style.transform = 'translateX(-50%)';
+      banner.style.zIndex = '60';
+      banner.style.maxWidth = 'min(660px, calc(100% - 24px))';
+      banner.style.width = 'min(600px, calc(100% - 24px))';
+      banner.style.minWidth = '280px';
+      banner.style.padding = '9px 14px';
+      banner.style.borderRadius = '10px';
+      banner.style.background = 'rgba(10, 14, 28, 0.95)';
+      banner.style.color = '#f8fafc';
+      banner.style.fontFamily = 'ui-sans-serif, system-ui, sans-serif';
+      banner.style.boxShadow = '0 10px 28px rgba(0, 0, 0, 0.52)';
+      banner.style.pointerEvents = 'auto';
+      mount.appendChild(banner);
+    }
+
+    const queueChip =
+      waitingNames.length > 0
+        ? `<span data-uw-queue-chip="1" style="font-size:9.5px;font-weight:600;padding:1px 6px;border-radius:4px;background:rgba(148,163,184,0.18);color:#cbd5e1;border:1px solid rgba(148,163,184,0.35);white-space:nowrap;">Waiting: ${escapeHtml(waitingNames[0])}${waitingNames.length > 1 ? ` +${waitingNames.length - 1}` : ''}</span>`
+        : '';
+
+    const hasMic =
+      typeof window !== 'undefined' &&
+      Boolean(
+        (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown }).SpeechRecognition ||
+          (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown }).webkitSpeechRecognition
+      );
+
+    if (cf.phase === 'player_turn') {
+      const listener = cf.lastNpcEvent?.speakerName ?? 'Everyone';
+      const listenerCharId =
+        cf.lastNpcEvent?.entityKind === 'wonderland_character' ? cf.lastNpcEvent.charId : undefined;
+      const quickReplies: Array<{ label: string; kind: 'choice' | 'text'; idx?: number; text?: string }> =
+        listenerCharId
+          ? getWonderlandCharacterById(listenerCharId).options.map((opt, idx) => ({
+              label: opt.label,
+              kind: 'choice' as const,
+              idx,
+            }))
+          : [
+              { label: 'Let me pass — circuit calibrated.', kind: 'text', text: 'Let me pass — circuit calibrated.' },
+              { label: 'Need help with the logic gate?', kind: 'text', text: 'Can you give me a hint about the logic gate?' },
+              { label: 'Sorry for bumping you!', kind: 'text', text: 'Sorry for bumping into you!' },
+            ];
+      banner.style.border = '1.5px solid #22c55e';
+      banner.dataset.phase = 'player_turn';
+      banner.dataset.speaker = 'You';
+      banner.dataset.tag = 'YOUR TURN';
+      banner.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+            <strong style="font-size:12px;color:#86efac;letter-spacing:0.03em;text-transform:uppercase;">Your Turn</strong>
+            <span style="font-size:9.5px;font-weight:700;padding:1px 5px;border-radius:4px;background:rgba(34,197,94,0.22);color:#bbf7d0;border:1px solid rgba(34,197,94,0.65);">LISTENING</span>
+            <span style="font-size:10.5px;color:#cbd5e1;">${escapeHtml(listener)} is waiting for you</span>
+            ${queueChip}
+          </div>
+          <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+            <span id="rs-uw-turn-countdown" style="font-size:10px;color:#94a3b8;font-variant-numeric:tabular-nums;">${cf.playerTurnPaused ? 'Listening…' : `${Math.ceil(cf.playerTurnRemainingSec)}s`}</span>
+            <button type="button" data-uw-pass-turn="1" class="rs-sim-btn" style="padding:1px 6px;font-size:10px;height:auto;">Pass Turn</button>
+            <button type="button" data-uw-banner-voice="1" class="rs-sim-btn" style="padding:1px 5px;font-size:9.5px;height:auto;">${this.underworldVoiceEnabled ? '🔊' : '🔇'}</button>
+            <button type="button" data-uw-banner-close="1" class="rs-sim-btn" style="padding:1px 5px;font-size:9.5px;height:auto;" aria-label="Close dialogue banner">✕</button>
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;">
+          ${quickReplies
+            .map((qr, i) =>
+              qr.kind === 'choice'
+                ? `<button type="button" data-uw-quick-choice="${qr.idx}" class="rs-sim-btn" style="font-size:10px;padding:3px 7px;height:auto;max-width:100%;white-space:normal;text-align:left;line-height:1.2;">${escapeHtml(qr.label)}</button>`
+                : `<button type="button" data-uw-quick-text="${i}" data-uw-reply-text="${escapeHtml(qr.text ?? qr.label)}" class="rs-sim-btn" style="font-size:10px;padding:3px 7px;height:auto;white-space:normal;text-align:left;line-height:1.2;">${escapeHtml(qr.label)}</button>`
+            )
+            .join('')}
+        </div>
+        <form id="rs-uw-player-form" style="display:flex;align-items:center;gap:6px;">
+          <input id="rs-uw-player-input" type="text" placeholder="Speak to ${escapeHtml(listener)}…" value="${escapeHtml(this.underworldPlayerDraft)}" style="flex:1;min-width:0;padding:5px 8px;border-radius:6px;border:1px solid rgba(34,197,94,0.55);background:#0f172a;color:#f8fafc;font-size:12px;outline:none;" />
+          ${
+            hasMic
+              ? `<button type="button" id="rs-uw-mic-btn" class="rs-sim-btn" style="padding:4px 8px;font-size:11px;height:auto;border-color:${this.underworldMicActive ? '#ef4444' : '#38bdf8'};">${this.underworldMicActive ? '⏹ Stop' : '🎤'}</button>`
+              : ''
+          }
+          <button type="submit" id="rs-uw-player-send" class="rs-sim-btn primary" style="padding:4px 10px;font-size:11px;height:auto;background:#16a34a;border-color:#22c55e;">Speak</button>
+        </form>
+      `;
+      const input = banner.querySelector('#rs-uw-player-input') as HTMLInputElement | null;
+      input?.addEventListener('focus', () => {
+        this.conversationFloor.playerTurnPaused = true;
+      });
+      input?.addEventListener('blur', () => {
+        if (!this.underworldMicActive && this.underworldPlayerDraft.trim().length === 0) {
+          this.conversationFloor.playerTurnPaused = false;
+        }
+      });
+      input?.addEventListener('input', () => {
+        this.underworldPlayerDraft = input.value;
+        this.conversationFloor.playerTurnPaused = true;
+      });
+      banner.querySelector('#rs-uw-player-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        this.submitFreeformPlayerSpeech(input?.value ?? this.underworldPlayerDraft);
+      });
+      banner.querySelector('#rs-uw-mic-btn')?.addEventListener('click', () => {
+        this.togglePlayerMicRecognition();
+      });
+      banner.querySelectorAll('[data-uw-quick-choice]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = parseInt((btn as HTMLElement).dataset.uwQuickChoice || '0', 10);
+          if (listenerCharId) {
+            this.performWonderlandDialogueChoice(listenerCharId, idx);
+          }
+        });
+      });
+      banner.querySelectorAll('[data-uw-quick-text]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const txt = (btn as HTMLElement).dataset.uwReplyText || '';
+          this.submitFreeformPlayerSpeech(txt);
+        });
+      });
+      banner.querySelector('[data-uw-pass-turn]')?.addEventListener('click', () => {
+        this.stopPlayerMicRecognition();
+        this.underworldPlayerDraft = '';
+        const { startedNpcEvent } = passPlayerTurn(this.conversationFloor);
+        if (startedNpcEvent) {
+          this.activateFloorSpeaker(startedNpcEvent);
+        } else {
+          this.mcViewport?.clearAllUnderworldSpeechVisuals();
+          this.underworldActiveSpeech = null;
+          this.setStatus('You passed your turn.');
+          this.renderUnderworldSpeechBanner();
+        }
+      });
+    } else if (cf.phase === 'pause') {
+      const nextSpeaker = cf.waitingQueue[0]?.event.speakerName;
+      banner.style.border = '1.5px solid #475569';
+      banner.dataset.phase = 'pause';
+      banner.dataset.speaker = nextSpeaker ?? '';
+      banner.dataset.tag = 'WAITING';
+      banner.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+          <span style="font-size:11.5px;color:#cbd5e1;">${nextSpeaker ? `${escapeHtml(nextSpeaker)} is about to reply…` : 'Conversation paused'}</span>
+          ${queueChip}
+        </div>
+      `;
+    } else if (cf.activeEvent) {
+      const ev = cf.activeEvent;
+      const isPlayer = ev.entityKind === 'player';
+      const isSentry = ev.entityKind === 'sentry';
+      const tag = isPlayer
+        ? 'SPEAKING'
+        : ev.reason === 'bump'
+          ? 'BUMPED'
+          : ev.reason === 'auto_greet'
+            ? 'GREETING'
+            : isSentry
+              ? 'SENTRY'
+              : 'SPEAKING';
+      const accent = isPlayer ? '#38bdf8' : isSentry ? '#ff6a00' : tag === 'BUMPED' ? '#ef4444' : '#c084fc';
+      const canNextPassage = !isPlayer && ((ev.entityKind === 'wonderland_character' && Boolean(ev.charId)) || ev.entityKind === 'sentry');
+      const passageSubtitle = ev.passageTitle
+        ? `<div data-uw-passage-meta="1" style="font-size:10.5px;color:#e9d5ff;margin-bottom:4px;line-height:1.25;"><strong>${escapeHtml(ev.passageTitle)}</strong>${ev.chapterRef ? ` <span style="color:#94a3b8;">· ${escapeHtml(ev.chapterRef)}</span>` : ''}</div>`
+        : '';
+      const isLongSpeech = ev.line.length > 260;
+      const bodyMaxH = this.underworldBannerExpanded ? 'none' : 'min(44vh, 360px)';
+      const requiredLocked = this.isActiveSpeechRequiredUnfinished();
+      const gateDone = this.locationSpeechGate.completedSpeakerKeys.length;
+      const gateTotal = this.locationSpeechGate.requiredSpeakerKeys.length;
+      const gatePill =
+        this.locationGateActivated && gateTotal > 0
+          ? `<span data-uw-gate-pill="1" style="font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:4px;background:${isLocationSpeechGateClear(this.locationSpeechGate) ? 'rgba(22,163,74,0.28)' : 'rgba(245,158,11,0.28)'};color:${isLocationSpeechGateClear(this.locationSpeechGate) ? '#86efac' : '#fde68a'};border:1px solid ${isLocationSpeechGateClear(this.locationSpeechGate) ? 'rgba(34,197,94,0.6)' : 'rgba(245,158,11,0.6)'};white-space:nowrap;">${isLocationSpeechGateClear(this.locationSpeechGate) ? `✓ ${gateDone}/${gateTotal} Heard` : `🔒 ${gateDone}/${gateTotal} Heard`}</span>`
+          : '';
+      const neuralMeta = this.activeNeuralVoiceMeta;
+      const neuralPill = !this.underworldVoiceEnabled
+        ? `<span data-uw-neural-pill="muted" style="font-size:9px;font-weight:600;padding:1px 5px;border-radius:4px;background:rgba(148,163,184,0.2);color:#cbd5e1;">🔇 Muted</span>`
+        : neuralMeta?.state === 'loading'
+          ? `<span data-uw-neural-pill="loading" style="font-size:9px;font-weight:700;padding:1px 6px;border-radius:4px;background:rgba(56,189,248,0.22);color:#bae6fd;border:1px solid rgba(56,189,248,0.55);white-space:nowrap;">🎙 Casting ${escapeHtml(neuralMeta.voice)}…</span>`
+          : neuralMeta?.state === 'playing'
+            ? `<span data-uw-neural-pill="playing" title="${escapeHtml(neuralMeta.personaLabel)} (${escapeHtml(neuralMeta.model)} · 100% Offline)" style="font-size:9px;font-weight:700;padding:1px 6px;border-radius:4px;background:rgba(16,185,129,0.24);color:#a7f3d0;border:1px solid rgba(16,185,129,0.65);white-space:nowrap;">🎙 ${escapeHtml(neuralMeta.voice)} · Local Neural</span>`
+            : neuralMeta?.state === 'error'
+              ? `<span data-uw-neural-pill="error" title="${escapeHtml(neuralMeta.errorMessage ?? 'Audio error')}" style="font-size:9px;font-weight:700;padding:1px 6px;border-radius:4px;background:rgba(239,68,68,0.24);color:#fecaca;border:1px solid rgba(239,68,68,0.6);white-space:nowrap;">⚠ ${escapeHtml((neuralMeta.errorMessage ?? 'Voice unavailable').slice(0, 42))}</span>`
+              : '';
+      const totalChunks = this.activeSpeechChunks.length;
+      const chunkProgressPill =
+        totalChunks > 1
+          ? `<span data-uw-chunk-pill="1" style="font-size:9.5px;font-weight:600;padding:1px 5px;border-radius:4px;background:rgba(192,132,252,0.22);color:#e9d5ff;white-space:nowrap;">Part ${Math.min(this.activeSpeechChunkIdx + 1, totalChunks)}/${totalChunks}</span>`
+          : '';
+      const renderedBodyHtml =
+        totalChunks > 1
+          ? this.activeSpeechChunks
+              .map((chunk, idx) => {
+                const isAct = idx === this.activeSpeechChunkIdx;
+                return `<span ${isAct ? 'data-uw-active-chunk="1"' : ''} style="display:block;padding:2px 5px;margin-bottom:3px;border-radius:4px;border-left:2px solid ${isAct ? accent : 'transparent'};background:${isAct ? `${accent}24` : 'transparent'};color:${isAct ? '#ffffff' : '#cbd5e1'};">${escapeHtml(chunk)}</span>`;
+              })
+              .join('')
+          : escapeHtml(ev.line);
+      banner.style.border = `1.5px solid ${accent}`;
+      banner.style.maxHeight = this.underworldBannerExpanded ? 'calc(100% - 108px)' : 'none';
+      banner.style.overflowY = this.underworldBannerExpanded ? 'auto' : 'visible';
+      banner.dataset.phase = cf.phase;
+      banner.dataset.speaker = ev.speakerName;
+      banner.dataset.tag = tag;
+      banner.dataset.locked = requiredLocked ? '1' : '0';
+      banner.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:3px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap;">
+            <strong style="font-size:12px;color:${isPlayer ? '#7dd3fc' : '#fef08a'};letter-spacing:0.03em;text-transform:uppercase;">${escapeHtml(isPlayer ? 'You' : ev.speakerName)}</strong>
+            ${!isPlayer && (ev.biologicalSex || ev.voice.biologicalSex)
+              ? (() => {
+                  const s = ev.biologicalSex ?? ev.voice.biologicalSex;
+                  const isF = s === 'female';
+                  return `<span data-uw-sex-badge="${s}" style="font-size:9px;font-weight:700;padding:1px 5px;border-radius:4px;background:${isF ? 'rgba(244,114,182,0.24)' : 'rgba(56,189,248,0.24)'};color:${isF ? '#fbcfe8' : '#bae6fd'};border:1px solid ${isF ? 'rgba(244,114,182,0.6)' : 'rgba(56,189,248,0.6)'};">${isF ? '♀ FEMALE' : '♂ MALE'}</span>`;
+                })()
+              : ''}
+            ${ev.entityKind === 'boss'
+              ? `<span style="font-size:9px;font-weight:700;padding:1px 5px;border-radius:4px;background:rgba(239,68,68,0.28);color:#fecaca;border:1px solid rgba(239,68,68,0.7);">BOSS</span>`
+              : ev.entityKind === 'enemy'
+                ? `<span style="font-size:9px;font-weight:700;padding:1px 5px;border-radius:4px;background:rgba(249,115,22,0.28);color:#fed7aa;border:1px solid rgba(249,115,22,0.7);">ENEMY</span>`
+                : ''}
+            ${ev.hp !== undefined && ev.maxHp !== undefined
+              ? `<span style="font-size:9px;color:#cbd5e1;font-variant-numeric:tabular-nums;">HP ${ev.hp}/${ev.maxHp}</span>`
+              : ''}
+            <span style="font-size:9.5px;font-weight:700;padding:1px 5px;border-radius:4px;background:${accent}33;color:#f8fafc;border:1px solid ${accent}88;">${escapeHtml(tag)}</span>
+            ${neuralPill}
+            ${chunkProgressPill}
+            ${gatePill}
+            ${queueChip}
+          </div>
+          <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+            <span id="rs-uw-speech-remaining" style="font-size:10px;color:#94a3b8;font-variant-numeric:tabular-nums;">${Math.max(1, Math.ceil(cf.activeRemainingSec))}s</span>
+            ${isLongSpeech ? `<button type="button" data-uw-expand-text="1" class="rs-sim-btn" style="padding:1px 6px;font-size:10px;height:auto;">${this.underworldBannerExpanded ? 'Compact' : 'Full View'}</button>` : ''}
+            ${canNextPassage ? `<button type="button" data-uw-next-passage="1" class="rs-sim-btn" ${requiredLocked ? 'disabled title="Wait for current full line to finish"' : ''} style="padding:1px 6px;font-size:10px;height:auto;border-color:rgba(192,132,252,0.6);${requiredLocked ? 'opacity:0.45;cursor:not-allowed;' : ''}">Next Passage</button>` : ''}
+            <button type="button" data-uw-finish-turn="1" class="rs-sim-btn" ${requiredLocked ? 'disabled title="Characters must finish speaking their entire line first"' : ''} style="padding:1px 6px;font-size:10px;height:auto;${requiredLocked ? 'opacity:0.45;cursor:not-allowed;' : ''}">${requiredLocked ? 'Speaking…' : isPlayer ? 'Done Speaking' : 'Your Turn →'}</button>
+            <button type="button" data-uw-replay-voice="1" class="rs-sim-btn" title="Replay neural voice acting" style="padding:1px 5px;font-size:10px;height:auto;">↺</button>
+            <button type="button" data-uw-banner-voice="1" class="rs-sim-btn" style="padding:1px 5px;font-size:9.5px;height:auto;">${this.underworldVoiceEnabled ? '🔊' : '🔇'}</button>
+            <button type="button" data-uw-banner-close="1" class="rs-sim-btn" ${requiredLocked ? 'disabled title="Wait for required speakers to finish"' : ''} style="padding:1px 5px;font-size:9.5px;height:auto;${requiredLocked ? 'opacity:0.45;cursor:not-allowed;' : ''}" aria-label="Close dialogue banner">✕</button>
+          </div>
+        </div>
+        ${passageSubtitle}
+        <div data-uw-speech-body="1" style="font-size:12.5px;line-height:1.44;color:#f1f5f9;white-space:pre-line;max-height:${bodyMaxH};overflow-y:auto;padding-right:6px;">${renderedBodyHtml}</div>
+      `;
+      const activeChunkEl = banner.querySelector('[data-uw-active-chunk]') as HTMLElement | null;
+      if (activeChunkEl && !this.underworldBannerExpanded) {
+        activeChunkEl.scrollIntoView({ block: 'nearest' });
+      }
+      banner.querySelector('[data-uw-expand-text]')?.addEventListener('click', () => {
+        this.underworldBannerExpanded = !this.underworldBannerExpanded;
+        this.renderUnderworldSpeechBanner();
+      });
+      banner.querySelector('[data-uw-next-passage]')?.addEventListener('click', () => {
+        if (this.isActiveSpeechRequiredUnfinished()) {
+          this.setStatus(formatLocationSpeechGateBlockMessage(this.locationSpeechGate));
+          return;
+        }
+        stopUnderworldSpeech();
+        if (ev.entityKind === 'wonderland_character' && ev.charId) {
+          const passages = getCanonPassagesForCharacter(ev.charId);
+          const cursor = this.wonderlandPassageCursor[ev.charId] ?? 0;
+          const nextEv = buildCharacterCanonPassageEvent(ev.charId, cursor, 'manual_talk');
+          if (passages.length > 0) {
+            this.wonderlandPassageCursor[ev.charId] = (cursor + 1) % passages.length;
+          }
+          this.wonderlandState.lastSpeakerLine = nextEv.line;
+          this.wonderlandState.currentMood = nextEv.mood;
+          this.conversationFloor.phase = 'idle';
+          this.conversationFloor.activeSpeakerKey = null;
+          this.conversationFloor.activeEvent = null;
+          this.emitUnderworldSpeech(nextEv);
+          this.updateArchitectureUi();
+        } else if (ev.entityKind === 'sentry') {
+          const sIdx = ev.sentryIndex ?? 0;
+          const nextEv = buildSentryCanonPassageEvent(sIdx, this.sentryPassageCursor, 'manual_talk');
+          this.sentryPassageCursor += 1;
+          this.conversationFloor.phase = 'idle';
+          this.conversationFloor.activeSpeakerKey = null;
+          this.conversationFloor.activeEvent = null;
+          this.emitUnderworldSpeech(nextEv);
+        }
+      });
+      banner.querySelector('[data-uw-finish-turn]')?.addEventListener('click', () => {
+        if (this.isActiveSpeechRequiredUnfinished()) {
+          this.setStatus(formatLocationSpeechGateBlockMessage(this.locationSpeechGate));
+          return;
+        }
+        stopUnderworldSpeech();
+        const outcome = finishActiveSpeech(this.conversationFloor);
+        if (outcome.enteredPlayerTurn) {
+          this.mcViewport?.clearAllUnderworldSpeechVisuals();
+          this.underworldActiveSpeech = null;
+          this.underworldPlayerDraft = '';
+          this.renderUnderworldSpeechBanner();
+          const inp = mount.querySelector('#rs-uw-player-input') as HTMLInputElement | null;
+          inp?.focus();
+        } else {
+          this.renderUnderworldSpeechBanner();
+        }
+      });
+    }
+
+    banner.querySelector('[data-uw-banner-close]')?.addEventListener('click', () => {
+      if (this.isActiveSpeechRequiredUnfinished()) {
+        this.setStatus(formatLocationSpeechGateBlockMessage(this.locationSpeechGate));
+        return;
+      }
+      stopUnderworldSpeech();
+      this.stopPlayerMicRecognition();
+      clearConversationFloor(this.conversationFloor);
+      this.underworldActiveSpeech = null;
+      this.underworldPlayerDraft = '';
+      this.mcViewport?.clearAllUnderworldSpeechVisuals();
+      this.stopConversationLoopIfIdle();
+      banner?.remove();
+    });
+    banner.querySelector('[data-uw-replay-voice]')?.addEventListener('click', () => {
+      if (this.conversationFloor.activeEvent) {
+        this.underworldVoiceEnabled = true;
+        this.activeSpeechChunkIdx = 0;
+        this.startNeuralSpeechForEvent(this.conversationFloor.activeEvent, this.conversationFloor.activeSpeakerKey);
+        this.renderUnderworldSpeechBanner();
+      }
+    });
+    banner.querySelector('[data-uw-banner-voice]')?.addEventListener('click', () => {
+      this.underworldVoiceEnabled = !this.underworldVoiceEnabled;
+      if (!this.underworldVoiceEnabled) {
+        stopUnderworldSpeech();
+        this.activeNeuralVoiceMeta = null;
+      } else if (this.conversationFloor.activeEvent) {
+        this.startNeuralSpeechForEvent(this.conversationFloor.activeEvent, this.conversationFloor.activeSpeakerKey);
+      }
+      this.renderUnderworldSpeechBanner();
+      this.updateArchitectureUi();
     });
   }
 

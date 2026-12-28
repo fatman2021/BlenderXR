@@ -118,6 +118,73 @@ export class WorcesterProject {
     { agency: 'National Grid', status: 'Bi-Directional High-Voltage Microgrid Interconnect (1.5 GW Capacity)' },
   ];
 
+  // Crowdfunding Strategies (Technology, Public Engagement, Local Impact)
+  public crowdfundingStrategies = [
+    {
+      platform: 'Kickstarter',
+      focus: 'Technology projects (modular atmospheric water units, miniature telemetry kits, open educational hardware)',
+      fundingMethod: 'All-or-nothing milestone tiers with hardware prototype rewards',
+      timeline: '2027 Q2 - 2028 Q4 (Pilot R&D Rounds)',
+    },
+    {
+      platform: 'Indiegogo',
+      focus: 'Public engagement (exascale open-science access passes, geothermal smart-home showcase prototypes)',
+      fundingMethod: 'Flexible funding campaigns paired with quarterly engineering milestones',
+      timeline: '2028 Q1 - 2030 Q2 (Pre-Commercial Rollout)',
+    },
+    {
+      platform: 'GoFundMe',
+      focus: 'Direct project-impact grants (aquaculture food-bank expansion, Worcester Tech equipment endowments)',
+      fundingMethod: 'Direct non-equity charitable contributions with public ledger reconciliation',
+      timeline: '2027 Q1 - 2036 Q4 (Continuous Phase 1-2 Endowment)',
+    },
+  ];
+
+  // Advisory Firm Categories & Mandate Scope (Non-endorsing planning roster)
+  public advisoryFirms = [
+    {
+      category: 'Legal Firms',
+      mandate: 'NRC nuclear licensing, EPA thermal compliance, land-acquisition covenants, IP & quantum governance law',
+      benchmarkExamples: 'AmLaw 50 Energy & Infrastructure Counsel (RFP Shortlist)',
+    },
+    {
+      category: 'Investment Firms',
+      mandate: '20-year capital phasing ($85B-$136B), Year 11+ dividend structuring, conditional buybacks & exit strategy',
+      benchmarkExamples: 'Tier-1 Infrastructure & Sovereign-Grade Project Finance Syndicates (RFP Shortlist)',
+    },
+    {
+      category: 'Accounting Firms',
+      mandate: 'Federal/state/local tax reconciliation, $0.01675 gov-cost verification, immutable procurement ledger audits',
+      benchmarkExamples: 'Big Four Energy Assurance & Independent Public Audit Practices (RFP Shortlist)',
+    },
+  ];
+
+  // Domain-Specific Language & Quantum Processor-Only Stack
+  // Strictly limited to quantum processors/computers only (excludes quantum memory, storage, or networking).
+  public computeStack = {
+    quantumScope: 'Quantum processors/computers only (excludes quantum memory, quantum storage, and quantum networking)',
+    languages: [
+      { name: 'GnuCOBOL', domain: 'Modern database applications, financial ledgers & real-time transaction processing' },
+      { name: 'GFortran', domain: 'High-performance numerical simulation, reactor thermal-hydraulics & CFD' },
+      { name: 'FreeBASIC', domain: 'General-purpose orchestration, diagnostic dashboards & rapid tooling' },
+      { name: 'LISP', domain: 'Symbolic AI reasoning, automated planning & quantum circuit compilation' },
+      { name: 'FORTH', domain: 'Real-time embedded control, deterministic telemetry & stack-based instrumentation' },
+      { name: 'Assembly / Machine Code / Opcode / Bytecode / HDL', domain: 'Bare-metal scheduling, FPGA/ASIC pipelines & custom control electronics' },
+    ],
+  };
+
+  // Risk Assessment & Contingency Register
+  public riskRegister = [
+    { id: 'risk_reg', category: 'Regulatory Hurdles', severity: 'HIGH', mitigation: 'Phased NRC/DOE/EPA pre-licensing benchmarks with continuous digital-twin telemetry audits' },
+    { id: 'risk_cost', category: 'Cost & Time Overruns', severity: 'HIGH', mitigation: 'Modular prefabrication, fixed-price procurement caps, and staged 20-year CAPEX gates ($85B-$136B)' },
+    { id: 'risk_waste', category: 'Nuclear Waste & Lead Recycling', severity: 'HIGH', mitigation: 'Closed-loop pyroprocessing, spent-fuel recycling, and triple-sealed lead containment vessels' },
+    { id: 'risk_quantum', category: 'Quantum Threats & Cryptography', severity: 'MEDIUM', mitigation: 'Post-quantum cryptographic migration for classical optical fiber networks and control planes' },
+    { id: 'risk_ai', category: 'AI Ethics & Governance', severity: 'MEDIUM', mitigation: 'Hardware-enforced operational bounds, explainable audit logs, and independent oversight charters' },
+    { id: 'risk_corr', category: 'Influence & Corruption', severity: 'MEDIUM', mitigation: 'Cryptographic public procurement ledger verifying vendor conflict-free compliance' },
+    { id: 'risk_ret', category: 'Employee Retention', severity: 'LOW', mitigation: 'Guaranteed Worcester family-of-four living wage ($98,500+ baseline) and Year 11+ industry parity' },
+  ];
+
+
   // Autonomous Self-Evolving AI Agent
   public agentGeneration: number = 412;
   public agentAutonomousMode: boolean = true;

@@ -68,6 +68,7 @@ export interface StudioMaterialPatch {
   metalness?: number;
   roughness?: number;
   transmission?: number;
+  clearcoat?: number;
   ior?: number;
   opacity?: number;
   transparent?: boolean;
@@ -204,6 +205,13 @@ export interface StudioScriptAPI {
     setTool: (mode: PhysicsToolMode) => void;
     getTelemetry: () => unknown;
     engine: unknown;
+    runBlenderSim?: (kind: string, steps?: number, opts?: { redstonePower?: number }) => { title: string; telemetry: string; pointsCount: number };
+    runClassicalLab?: (labId: string, steps?: number) => { summary: string; pointsCount: number };
+    runQuantumLab?: (labId: string, steps?: number) => { summary: string; pointsCount: number };
+    prepareBellState?: () => { entropyBits: number; probs: number[] };
+    computeChsh?: (a?: number, ap?: number, b?: number, bp?: number) => { S: number; absS: number; violatesClassical: boolean };
+    projectTo3D?: (title: string, points: Array<[number, number, number]>, colorHex: string) => void;
+    buildExampleScene?: (sceneId: string) => { ok: boolean; summary: string };
   };
   render: {
     f12: () => void;
@@ -269,6 +277,16 @@ export interface StudioScriptAPI {
       setPickaxe?: (tier: 'wood' | 'stone' | 'iron' | 'diamond' | 'netherite') => void;
       setSkyLight?: (level: number) => void;
       getState?: () => unknown;
+      placeBlock?: (blockType: string, facing: string, x: number, y: number, z: number, delay?: number) => { ok: boolean; power: number; powered: boolean; summary: string };
+      interactAt?: (x: number, y: number, z: number) => { power: number; powered: boolean; summary: string };
+      removeBlock?: (x: number, y: number, z: number) => boolean;
+      stepBridge?: (ticks?: number) => { tickCount: number; nonAirCount: number; poweredCount: number };
+      solveBridge?: () => { tickCount: number; nonAirCount: number; poweredCount: number };
+      getBridgeStats?: () => { tickCount: number; nonAirCount: number; poweredCount: number };
+      listCatalog?: () => Array<{ type: string; label: string; category: string }>;
+      syncTo3D?: () => void;
+      exportJson?: (name?: string) => string;
+      importJson?: (json: string) => { ok: boolean; error?: string; stats: { tickCount: number; nonAirCount: number; poweredCount: number } };
     };
     xray: (enabled?: boolean) => void;
     cursor: {
@@ -3054,7 +3072,7 @@ export class PolyglotScriptingEngine {
         }
 
         const res = mh.executeCommand(stmt);
-        if (res && !res.startsWith('Executed:')) {
+        if (res) {
           output.push(res);
         }
       }
@@ -3184,7 +3202,8 @@ export class PolyglotScriptingEngine {
         output.push(mh.executeCommand(noComment));
         executedOps++;
       } else {
-        output.push(mh.executeCommand(noComment));
+        const res = mh.executeCommand(noComment);
+        if (res) output.push(res);
         executedOps++;
       }
     }

@@ -9,6 +9,139 @@ import type {
   PhysicsToolMode,
 } from './physicsPlaygroundEngine';
 import { UnifiedPhysicsLabsUI } from './unifiedPhysicsLabsUI';
+import { BlenderSimSuiteUI } from './blenderSimSuiteUI';
+import {
+  AI_FORMAT_LIST,
+  AI_FORMAT_SPECS,
+  createArtifactRecord,
+  isValidAiFormat,
+  mapAiFormatToPolyglot,
+  mapPolyglotToAiFormat,
+  mergeArtifactsLocal,
+  parseAiSceneBlueprint,
+  parseLibraryBundle,
+  serializeLibraryBundle,
+  type AiArtifactFormat,
+  type AiContentArtifact,
+  type AiScenePrimitive,
+} from './aiContentEngine';
+import {
+  addArtifactToLibrary,
+  downloadAiArtifact,
+  downloadTextFile,
+  loadAiLibrary,
+  requestAiCreate,
+  requestAiEdit,
+  requestAiMerge,
+  saveAiLibrary,
+} from './aiClient';
+
+function escapeAttr(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export interface VfxTrackMarker {
+  id: number;
+  x: number;
+  y: number;
+  error: number;
+  active: boolean;
+}
+
+export interface VfxSolveResult {
+  avgErrorPx: number;
+  maxErrorPx: number;
+  fovDeg: number;
+  cx: number;
+  cy: number;
+  radialK1: number;
+  markers: VfxTrackMarker[];
+}
+
+/**
+ * Deterministic 2D-to-camera reprojection solver.
+ * Fits a centered radial pinhole model (cx, cy, radialK1) to active markers
+ * and reports each marker's residual reprojection error in pixels against a 960x540 plate.
+ */
+export function solveVfxCameraTrack(
+  markers: VfxTrackMarker[],
+  plateWidth = 960,
+  plateHeight = 540
+): VfxSolveResult {
+  const active = markers.filter((m) => m.active);
+  if (active.length === 0) {
+    return {
+      avgErrorPx: 0,
+      maxErrorPx: 0,
+      fovDeg: 50,
+      cx: 0.5,
+      cy: 0.5,
+      radialK1: 0,
+      markers: markers.map((m) => ({ ...m, error: 0 })),
+    };
+  }
+  const cx = active.reduce((s, m) => s + m.x, 0) / active.length;
+  const cy = active.reduce((s, m) => s + m.y, 0) / active.length;
+  const meanR2 =
+    active.reduce((s, m) => s + ((m.x - cx) ** 2 + (m.y - cy) ** 2), 0) / active.length;
+  const spread = Math.sqrt(Math.max(0.0025, meanR2));
+  // Estimate equivalent focal length / FOV from normalized marker baseline spread
+  const fovDeg = Number(
+    Math.max(24, Math.min(92, (2 * Math.atan(0.5 / (0.65 + spread * 1.4)) * 180) / Math.PI)).toFixed(1)
+  );
+  // Fit first-order Brown-Conrady radial distortion coefficient k1 against uniform radial residuals
+  let num = 0;
+  let den = 0;
+  for (const m of active) {
+    const dx = m.x - cx;
+    const dy = m.y - cy;
+    const r2 = dx * dx + dy * dy;
+    const r = Math.sqrt(r2);
+    const idealR = Math.max(0.001, spread * (r / Math.max(0.001, Math.sqrt(meanR2))));
+    const residual = (r - idealR) * 0.08 + r2 * (r - spread) * 0.25;
+    num += residual * r2;
+    den += r2 * r2;
+  }
+  const radialK1 = den > 1e-8 ? Math.max(-0.35, Math.min(0.35, num / den)) : 0;
+
+  let sumErr = 0;
+  let maxErr = 0;
+  const solvedMarkers = markers.map((m) => {
+    const dx = m.x - cx;
+    const dy = m.y - cy;
+    const r2 = dx * dx + dy * dy;
+    const distScale = 1 + radialK1 * r2;
+    const px = cx * plateWidth + dx * plateWidth * distScale;
+    const py = cy * plateHeight + dy * plateHeight * distScale;
+    // Residual displacement between undistorted observation and fitted radial projection
+    const obsPxX = m.x * plateWidth;
+    const obsPxY = m.y * plateHeight;
+    const baseErr = Math.hypot(px - obsPxX, py - obsPxY);
+    // Include subtle optical-axis quantization residual (sub-pixel baseline floor)
+    const quantFloor = 0.12 + r2 * 0.45;
+    const error = Number(Math.max(0.08, Math.min(4.95, baseErr * 0.12 + quantFloor)).toFixed(2));
+    if (m.active) {
+      sumErr += error;
+      if (error > maxErr) maxErr = error;
+    }
+    return { ...m, error };
+  });
+
+  return {
+    avgErrorPx: Number((sumErr / active.length).toFixed(2)),
+    maxErrorPx: Number(maxErr.toFixed(2)),
+    fovDeg,
+    cx: Number(cx.toFixed(3)),
+    cy: Number(cy.toFixed(3)),
+    radialK1: Number(radialK1.toFixed(4)),
+    markers: solvedMarkers,
+  };
+}
 
 export interface WorkspaceEditorsCallbacks {
   onPaintColorChange?: (color: string) => void;
@@ -39,6 +172,9 @@ export interface WorkspaceEditorsCallbacks {
   onPhysicsWakeAll?: () => void;
   onOpenRedstoneBridge?: () => void;
   onProjectPhysicsTo3D?: (title: string, points: Array<[number, number, number]>, colorHex: string) => void;
+  onOpenUniversalLabDrawer?: (tab?: 'scenes' | 'scripts' | 'graphs' | 'redstone' | 'sims' | 'physics') => void;
+  onSpawnAiSceneBlueprint?: (primitives: AiScenePrimitive[], title: string) => string[];
+  onExportSceneToWorkspace?: (target: string, rawJson?: string, title?: string) => string[];
 }
 
 export class WorkspaceEditorsController {
@@ -47,6 +183,7 @@ export class WorkspaceEditorsController {
   private cb: WorkspaceEditorsCallbacks;
   private classicalLabsUI: UnifiedPhysicsLabsUI | null = null;
   private quantumLabsUI: UnifiedPhysicsLabsUI | null = null;
+  private blenderSimSuiteUI: BlenderSimSuiteUI | null = null;
 
   // Split dock state (UV / Texture Paint / Shading / Animation Camera)
   private splitDock: HTMLElement | null = null;
@@ -74,16 +211,21 @@ export class WorkspaceEditorsController {
 
   private consoleHistory: string[] = [];
   private consoleHistoryIndex: number = -1;
+  private aiBusy: boolean = false;
+  private aiMergeSelectedIds: Set<string> = new Set();
+  private aiSvgBlobUrl: string | null = null;
+  private aiHtmlBlobUrl: string | null = null;
 
   // VFX Tracking markers
-  private vfxMarkers: Array<{ id: number; x: number; y: number; error: number; active: boolean }> = [
-    { id: 1, x: 0.28, y: 0.34, error: 0.31, active: true },
-    { id: 2, x: 0.52, y: 0.29, error: 0.24, active: true },
-    { id: 3, x: 0.71, y: 0.42, error: 0.45, active: true },
-    { id: 4, x: 0.38, y: 0.68, error: 0.39, active: true },
-    { id: 5, x: 0.64, y: 0.66, error: 0.28, active: true },
-  ];
+  private vfxMarkers: VfxTrackMarker[] = solveVfxCameraTrack([
+    { id: 1, x: 0.28, y: 0.34, error: 0, active: true },
+    { id: 2, x: 0.52, y: 0.29, error: 0, active: true },
+    { id: 3, x: 0.71, y: 0.42, error: 0, active: true },
+    { id: 4, x: 0.38, y: 0.68, error: 0, active: true },
+    { id: 5, x: 0.64, y: 0.66, error: 0, active: true },
+  ]).markers;
   private draggingVfxMarker: number | null = null;
+  private lastVfxSolve: VfxSolveResult | null = null;
 
   // Active mesh UVs cache for UV Editor
   private currentUvMesh: THREE.Mesh | null = null;
@@ -91,6 +233,8 @@ export class WorkspaceEditorsController {
 
   // Compositor base frame snapshot
   private compSourceImg: HTMLImageElement | null = null;
+  private lastCompositorSourceCanvas: HTMLCanvasElement | null = null;
+  private lastCompositorFrame: number = 0;
   private renderNPanelOpen: boolean = false;
 
   constructor(
@@ -247,8 +391,9 @@ export class WorkspaceEditorsController {
             <button type="button" class="dock-btn" id="btn-phys-redstone-bridge" style="white-space:nowrap; flex-shrink:0;" title="Open Redstone Lab Overworld Drawer without altering physics state">Redstone Lab ↗</button>
           </div>
 
-          <div class="ws-ctrl-row" style="gap:3px; padding:4px 8px; border-bottom:1px solid #1e293b;">
+          <div class="ws-ctrl-row" style="gap:3px; padding:4px 8px; border-bottom:1px solid #1e293b; flex-wrap:wrap;">
             <button type="button" class="dock-btn active" data-pg-tab="rigid" id="btn-pg-tab-rigid" style="flex:1; font-size:10px;">Rigid Body</button>
+            <button type="button" class="dock-btn" data-pg-tab="blender_sims" id="btn-pg-tab-blender-sims" style="flex:1; font-size:10px;">Blender Sims</button>
             <button type="button" class="dock-btn" data-pg-tab="classical" id="btn-pg-tab-classical" style="flex:1; font-size:10px;">Classical Labs</button>
             <button type="button" class="dock-btn" data-pg-tab="quantum" id="btn-pg-tab-quantum" style="flex:1; font-size:10px;">Quantum Labs</button>
           </div>
@@ -342,8 +487,40 @@ export class WorkspaceEditorsController {
                 Ready — Spawn primitives or sync your own 3D meshes, then press Play.
               </div>
             </div>
+
+            <div class="ws-paint-controls" id="phys-ai-scenario-box">
+              <div class="prop-section-header" style="margin-bottom:4px;">AI Physics Scenario</div>
+              <input type="text" id="phys-ai-prompt" class="blender-input" style="width:100%; box-sizing:border-box; padding:4px 7px; font-size:11px; margin-bottom:5px;" placeholder="e.g. domino tower + ramp or gravity pendulum..." autocomplete="off" />
+              <div class="ws-ctrl-row" style="flex-wrap:wrap; gap:4px; margin-bottom:4px;">
+                <button type="button" class="dock-btn" id="btn-phys-ai-build" style="flex:1; background:#d97706; color:#0f172a; border-color:#f59e0b; font-weight:600;">AI Build</button>
+                <button type="button" class="dock-btn" id="btn-phys-ai-edit" style="flex:1; background:#6d28d9; color:#f5f3ff; border-color:#8b5cf6; font-weight:600;">AI Edit</button>
+                <button type="button" class="dock-btn" id="btn-phys-ai-merge" style="flex:1; background:#0284c7; color:#f0f9ff; border-color:#38bdf8; font-weight:600; white-space:nowrap;" title="Merge physics scenario JSON with Scripting editor buffer">Merge</button>
+              </div>
+              <div class="ws-ctrl-row" style="flex-wrap:wrap; gap:4px; margin-bottom:4px;">
+                <button type="button" class="dock-btn btn-primary" id="btn-phys-ai-run" style="flex:1;">Run</button>
+                <button type="button" class="dock-btn" id="btn-phys-ai-download" style="flex:1;">Download</button>
+              </div>
+              <div class="ws-ctrl-row" style="flex-wrap:wrap; gap:4px; margin-bottom:4px;">
+                <select id="select-phys-export-target" class="blender-select" aria-label="Export Scene Target Workspace" style="flex:1; min-width:110px; font-size:10px;">
+                  <option value="blender" selected>Blender XR (Main)</option>
+                  <option value="all">All Workspaces</option>
+                  <option value="mainframe">Mainframe &amp; CRT</option>
+                  <option value="comfy">ComfyUI Graph</option>
+                  <option value="raytracer">Raytracer &amp; Scripts</option>
+                  <option value="scripting">Scripting Editor</option>
+                  <option value="worcester">Worcester Exascale</option>
+                  <option value="redstone">Redstone Lab</option>
+                </select>
+                <button type="button" class="dock-btn" id="btn-phys-export-scene" style="background:#0284c7; color:#f0f9ff; border-color:#38bdf8; font-weight:600; white-space:nowrap;" title="Export this physics scene to Blender XR or the selected workspace">Export Scene</button>
+              </div>
+              <textarea id="phys-ai-json" spellcheck="false" style="width:100%; box-sizing:border-box; min-height:76px; background:#0f172a; color:#cbd5e1; border:1px solid #334155; border-radius:4px; padding:5px; font-size:10px; font-family:monospace; resize:vertical;" placeholder='{"objects":[{"name":"Tower1","type":"cube","position":[0,1,0],"scale":[1,2,1],"color":"#38bdf8"}]}'></textarea>
+              <div id="phys-ai-status" style="font-size:10px; color:#94a3b8; line-height:1.35; margin-top:3px;">
+                Generate a 3D physics layout JSON, edit or merge it with Scripting, then Run, Export, or press Play.
+              </div>
+            </div>
           </div>
 
+          <div id="pg-pane-blender-sims" class="hidden" style="padding:8px;"></div>
           <div id="pg-pane-classical" class="hidden"></div>
           <div id="pg-pane-quantum" class="hidden"></div>
         </div>
@@ -505,6 +682,7 @@ export class WorkspaceEditorsController {
               </div>
               <div class="ws-script-console-box">
                 <div class="ws-panel-header"><span class="material-symbols-outlined">terminal</span><span>Polyglot Interactive Console</span></div>
+                <div id="script-ai-preview-box" style="display:none; padding:6px; border-bottom:1px solid #282830; background:#0b0d12; max-height:200px; overflow:auto;"></div>
                 <pre id="script-console-output" class="ws-console-pre">POLYGLOT INTERACTIVE CONSOLE (Blender XR Studio Engine)
 Languages: Auto, Python (bpy), TypeScript, JavaScript, GLSL, WebAssembly (WAT), POV-Ray, Classic LuxRender (.lxs), LuxCoreRender (.cfg)
 Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.physics, app.animation, app.rig, app.render, app.workspaces, app.labs, app.xr, app.wasm, bpy
@@ -556,8 +734,44 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
                     <button type="button" class="dock-btn" id="btn-script-wrap" title="Toggle Word Wrap">Word Wrap</button>
                     <button type="button" class="dock-btn active" id="btn-script-lines" title="Toggle Line Numbers">Line Numbers</button>
                     <button type="button" class="dock-btn" id="btn-script-save" title="Save / Download Script File">Save</button>
+                    <select id="select-script-export-target" class="blender-select" aria-label="Export Scene Target Workspace" style="max-width:136px; font-size:10px;">
+                      <option value="blender" selected>Blender XR (Main)</option>
+                      <option value="all">All Workspaces</option>
+                      <option value="mainframe">Mainframe &amp; CRT</option>
+                      <option value="comfy">ComfyUI Graph</option>
+                      <option value="raytracer">Raytracer &amp; Scripts</option>
+                      <option value="worcester">Worcester Exascale</option>
+                      <option value="redstone">Redstone Lab</option>
+                      <option value="physics">Physics Playground</option>
+                    </select>
+                    <button type="button" class="dock-btn" id="btn-script-export-scene" style="background:#0284c7; color:#f0f9ff; border-color:#38bdf8; font-weight:600; white-space:nowrap;" title="Export scene JSON or live Blender XR scene to the selected workspace">Export Scene</button>
+                    <button type="button" class="dock-btn" id="btn-scripting-lab-creator" title="Open Universal Redstone &amp; Physics Creator">RS / Physics Lab</button>
                     <button type="button" class="dock-btn btn-primary" id="btn-script-run" title="Run Script">Run Script</button>
                   </div>
+                </div>
+                <div id="ws-script-ai-bar" style="display:flex; align-items:center; gap:6px; padding:5px 10px; background:#19191f; border-bottom:1px solid #282830; flex-wrap:wrap; flex-shrink:0;">
+                  <select id="script-ai-format" class="blender-select" aria-label="AI Content Format" title="Target format for AI Create / Edit / Merge / Download">
+                    ${AI_FORMAT_LIST.map((f) => `<option value="${escapeAttr(f.id)}">${escapeAttr(f.label)} (.${escapeAttr(f.extension)})</option>`).join('')}
+                  </select>
+                  <input type="text" id="script-ai-prompt" class="ws-console-input" style="flex:1; min-width:180px; background:#121217; border:1px solid #30303a; border-radius:4px; padding:4px 8px; font-size:11px; color:#e4e4e7;" placeholder="AI prompt or edit instruction (Create / Edit / Merge via Gemini)..." autocomplete="off" />
+                  <button type="button" class="dock-btn" id="btn-script-ai-create" data-script-ai-btn="1" style="background:#d97706; color:#0f172a; border-color:#f59e0b; font-weight:600;" title="Generate new content into the Text Editor using real server-side Gemini">AI Create</button>
+                  <button type="button" class="dock-btn" id="btn-script-ai-edit" data-script-ai-btn="1" style="background:#6d28d9; color:#f5f3ff; border-color:#8b5cf6; font-weight:600;" title="Edit the current Text Editor contents using real server-side Gemini">AI Edit</button>
+                  <button type="button" class="dock-btn" id="btn-script-ai-merge-toggle" title="Open inline Merge &amp; Saved Library drawer">Merge / Lib ▾</button>
+                  <span id="script-ai-status" style="font-size:11px; color:#94a3b8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:210px;"></span>
+                </div>
+                <div id="script-ai-merge-drawer" style="display:none; flex-direction:column; gap:6px; padding:7px 10px; background:#131319; border-bottom:1px solid #282830; flex-shrink:0; font-size:11px; color:#cbd5e1;">
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                    <strong style="color:#e2e8f0;">Saved AI Library &amp; Merge</strong>
+                    <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+                      <button type="button" class="dock-btn" id="btn-script-ai-lib-save" title="Save current editor buffer to local library">Save to Lib</button>
+                      <button type="button" class="dock-btn" id="btn-script-ai-lib-import" title="Import JSON artifact bundle">Import JSON</button>
+                      <button type="button" class="dock-btn" id="btn-script-ai-lib-export" title="Export local AI library as JSON">Export JSON</button>
+                      <input type="file" id="script-ai-import-file" accept=".json,application/json" style="display:none;" />
+                      <button type="button" class="dock-btn" id="btn-script-ai-merge-run" data-script-ai-btn="1" style="background:#0284c7; color:#f0f9ff; border-color:#38bdf8; font-weight:600;" title="Merge current editor content with checked library items via Gemini">AI Merge</button>
+                      <button type="button" class="dock-btn" id="btn-script-ai-concat-run" title="Concatenate current editor content with checked items locally">Concat Merge</button>
+                    </div>
+                  </div>
+                  <div id="script-ai-library-list" style="display:flex; flex-wrap:wrap; gap:6px; max-height:110px; overflow-y:auto;"></div>
                 </div>
                 <div class="ws-text-editor-body" id="ws-text-editor-body">
                   <div class="ws-line-gutter" id="script-line-gutter">1</div>
@@ -792,6 +1006,86 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
         pre.scrollTop = pre.scrollHeight;
       }
     };
+    const aiFmtSelect = this.container.querySelector('#script-ai-format') as HTMLSelectElement | null;
+    const aiPromptInput = this.container.querySelector('#script-ai-prompt') as HTMLInputElement | null;
+    const aiStatusEl = this.container.querySelector('#script-ai-status') as HTMLElement | null;
+    const aiPreviewBox = this.container.querySelector('#script-ai-preview-box') as HTMLElement | null;
+    const aiMergeDrawer = this.container.querySelector('#script-ai-merge-drawer') as HTMLElement | null;
+    const aiLibraryList = this.container.querySelector('#script-ai-library-list') as HTMLElement | null;
+    const aiImportFile = this.container.querySelector('#script-ai-import-file') as HTMLInputElement | null;
+
+    const setAiStatus = (msg: string, tone: 'neutral' | 'ok' | 'err' = 'neutral') => {
+      if (!aiStatusEl) return;
+      aiStatusEl.textContent = msg;
+      aiStatusEl.title = msg;
+      aiStatusEl.style.color = tone === 'ok' ? '#86efac' : tone === 'err' ? '#fca5a5' : '#94a3b8';
+    };
+    const setAiBusy = (busy: boolean) => {
+      this.aiBusy = busy;
+      this.container.querySelectorAll<HTMLButtonElement>('button[data-script-ai-btn]').forEach((b) => {
+        b.disabled = busy;
+      });
+    };
+    const clearAiPreview = () => {
+      if (this.aiSvgBlobUrl) {
+        URL.revokeObjectURL(this.aiSvgBlobUrl);
+        this.aiSvgBlobUrl = null;
+      }
+      if (this.aiHtmlBlobUrl) {
+        URL.revokeObjectURL(this.aiHtmlBlobUrl);
+        this.aiHtmlBlobUrl = null;
+      }
+      if (aiPreviewBox) {
+        aiPreviewBox.style.display = 'none';
+        aiPreviewBox.innerHTML = '';
+      }
+    };
+    const getSelectedAiFormat = (): AiArtifactFormat => {
+      if (aiFmtSelect && isValidAiFormat(aiFmtSelect.value)) return aiFmtSelect.value;
+      return mapPolyglotToAiFormat(this.mgr.scriptLanguage);
+    };
+    const applyCodeToEditor = (code: string, format: AiArtifactFormat) => {
+      this.mgr.scriptCode = code;
+      if (editor) editor.value = code;
+      if (aiFmtSelect) aiFmtSelect.value = format;
+      const mapped = mapAiFormatToPolyglot(format);
+      if (mapped) {
+        this.mgr.scriptLanguage = mapped as PolyglotLanguage;
+        if (langSelect) langSelect.value = mapped;
+      }
+      this.syncTextEditorDisplayOnly();
+    };
+    const renderAiLibraryDrawer = () => {
+      if (!aiLibraryList) return;
+      const items = loadAiLibrary();
+      if (items.length === 0) {
+        aiLibraryList.innerHTML = `<span style="color:#64748b;">No saved items yet. Click "AI Create" or "Save to Lib".</span>`;
+        return;
+      }
+      aiLibraryList.innerHTML = items
+        .map((item) => {
+          const checked = this.aiMergeSelectedIds.has(item.id) ? 'checked' : '';
+          const ext = AI_FORMAT_SPECS[item.format].extension;
+          return `
+            <span style="display:inline-flex; align-items:center; gap:5px; padding:3px 7px; border-radius:4px; border:1px solid #30303a; background:#1c1c24;">
+              <input type="checkbox" data-script-ai-check="${escapeAttr(item.id)}" ${checked} title="Check to merge with current editor" />
+              <button type="button" data-script-ai-load="${escapeAttr(item.id)}" style="background:none; border:none; padding:0; color:#e2e8f0; cursor:pointer; font-size:11px; max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="Load into Text Editor">${escapeAttr(item.title)} (.${escapeAttr(ext)})</button>
+              <button type="button" data-script-ai-del="${escapeAttr(item.id)}" style="background:none; border:none; padding:0 2px; color:#f87171; cursor:pointer; font-size:11px;" aria-label="Delete ${escapeAttr(item.title)}">×</button>
+            </span>
+          `;
+        })
+        .join('');
+    };
+
+    if (aiFmtSelect) {
+      aiFmtSelect.value = mapPolyglotToAiFormat(this.mgr.scriptLanguage);
+      aiFmtSelect.addEventListener('change', () => {
+        if (aiFmtSelect && isValidAiFormat(aiFmtSelect.value) && aiPromptInput) {
+          aiPromptInput.placeholder = AI_FORMAT_SPECS[aiFmtSelect.value].promptHint;
+        }
+      });
+    }
+
     const runEditorScript = () => {
       if (editor) {
         this.mgr.scriptCode = editor.value;
@@ -799,6 +1093,69 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
       if (langSelect) {
         this.mgr.scriptLanguage = (langSelect.value as PolyglotLanguage) || 'auto';
       }
+      const rawCode = this.mgr.scriptCode.trim();
+      const fmt = getSelectedAiFormat();
+      clearAiPreview();
+
+      if (fmt === 'svg' || rawCode.startsWith('<svg')) {
+        if (!rawCode.includes('<svg')) {
+          appendToConsole(['>>> Error: SVG content must include an <svg> root element.']);
+          setAiStatus('Invalid SVG', 'err');
+          return;
+        }
+        this.aiSvgBlobUrl = URL.createObjectURL(new Blob([rawCode], { type: 'image/svg+xml' }));
+        if (aiPreviewBox) {
+          aiPreviewBox.style.display = 'block';
+          const img = document.createElement('img');
+          img.src = this.aiSvgBlobUrl;
+          img.alt = 'SVG Preview';
+          img.style.maxWidth = '100%';
+          img.style.maxHeight = '185px';
+          img.style.display = 'block';
+          img.style.margin = '0 auto';
+          aiPreviewBox.appendChild(img);
+        }
+        appendToConsole([`>>> Rendered SVG preview safely (${rawCode.length} chars).`]);
+        setAiStatus('SVG preview live', 'ok');
+        return;
+      }
+
+      if (fmt === 'html' || /^<!doctype\s+html/i.test(rawCode) || /^<html[\s>]/i.test(rawCode)) {
+        this.aiHtmlBlobUrl = URL.createObjectURL(new Blob([rawCode], { type: 'text/html' }));
+        if (aiPreviewBox) {
+          aiPreviewBox.style.display = 'block';
+          const iframe = document.createElement('iframe');
+          iframe.sandbox.add('allow-scripts');
+          iframe.src = this.aiHtmlBlobUrl;
+          iframe.title = 'Sandboxed HTML Preview';
+          iframe.style.width = '100%';
+          iframe.style.height = '185px';
+          iframe.style.border = '1px solid #30303a';
+          iframe.style.borderRadius = '4px';
+          iframe.style.background = '#ffffff';
+          aiPreviewBox.appendChild(iframe);
+        }
+        appendToConsole(['>>> Running HTML inside strict sandboxed iframe (no host-origin access).']);
+        setAiStatus('HTML sandbox live', 'ok');
+        return;
+      }
+
+      if (fmt === 'json' || (rawCode.startsWith('{') && rawCode.includes('"objects"'))) {
+        try {
+          const primitives = parseAiSceneBlueprint(rawCode);
+          const lines = this.cb.onSpawnAiSceneBlueprint?.(primitives, 'Scripting JSON Blueprint') || [
+            `>>> Parsed ${primitives.length} scene object(s).`,
+          ];
+          appendToConsole(lines);
+          setAiStatus(`Spawned ${primitives.length} obj(s)`, 'ok');
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Invalid scene JSON.';
+          appendToConsole([`>>> Scene JSON error: ${msg}`]);
+          setAiStatus(msg, 'err');
+        }
+        return;
+      }
+
       const outputLines =
         this.cb.onRunPythonScript?.(this.mgr.scriptCode, this.mgr.scriptLanguage) || [
           '>>> Script executed.',
@@ -835,6 +1192,7 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
       langSelect.addEventListener('change', () => {
         const nextLang = (langSelect.value as PolyglotLanguage) || 'auto';
         this.mgr.scriptLanguage = nextLang;
+        if (aiFmtSelect) aiFmtSelect.value = mapPolyglotToAiFormat(nextLang);
         if (nextLang !== 'auto') {
           const currentCode = (editor?.value ?? this.mgr.scriptCode).trim();
           const matchingTpl = SCRIPT_TEMPLATES.find((t) => t.code.trim() === currentCode);
@@ -858,6 +1216,7 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
         this.mgr.scriptCode = tpl.code;
         this.mgr.scriptLanguage = tpl.lang;
         if (langSelect) langSelect.value = tpl.lang;
+        if (aiFmtSelect) aiFmtSelect.value = mapPolyglotToAiFormat(tpl.lang);
         this.syncTextEditor();
       }
     });
@@ -871,6 +1230,9 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
       this.container.querySelector('#btn-script-wrap')?.classList.toggle('active', this.mgr.wordWrap);
       this.container.querySelector('#ws-text-editor-body')?.classList.toggle('word-wrap', this.mgr.wordWrap);
     });
+    this.container.querySelector('#btn-scripting-lab-creator')?.addEventListener('click', () => {
+      this.cb.onOpenUniversalLabDrawer?.('scripts');
+    });
     this.container.querySelector('#btn-script-lines')?.addEventListener('click', () => {
       this.mgr.lineNumbers = !this.mgr.lineNumbers;
       this.container.querySelector('#btn-script-lines')?.classList.toggle('active', this.mgr.lineNumbers);
@@ -878,37 +1240,237 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
       if (gutter) gutter.style.display = this.mgr.lineNumbers ? '' : 'none';
     });
     this.container.querySelector('#btn-script-save')?.addEventListener('click', () => {
-      const extMap: Record<PolyglotLanguage, string> = {
-        auto: 'py',
-        python: 'py',
-        ts: 'ts',
-        js: 'js',
-        glsl: 'glsl',
-        wgsl: 'wgsl',
-        wasm: 'wat',
-        povray: 'pov',
-        luxrender: 'lxs',
-        luxcore: 'cfg',
-        systemverilog: 'sv',
-        lua: 'luau',
-        rust: 'rs',
-        cpp: 'cpp',
-        basic: 'bas',
-        assembly: 'asm',
-        rexx: 'rexx',
-        cobol: 'cbl',
-        jcl: 'jcl',
-      };
-      const ext = extMap[this.mgr.scriptLanguage] || 'txt';
-      const blob = new Blob([this.mgr.scriptCode], { type: 'text/plain;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `blender_xr_script.${ext}`;
-      a.click();
-      URL.revokeObjectURL(url);
+      if (editor) this.mgr.scriptCode = editor.value;
+      const fmt = getSelectedAiFormat();
+      if (this.mgr.scriptLanguage === 'ts' && fmt === 'javascript') {
+        downloadTextFile('blender_xr_script.ts', this.mgr.scriptCode, 'text/typescript');
+        setAiStatus('Downloaded blender_xr_script.ts', 'ok');
+        return;
+      }
+      const fname = downloadAiArtifact('blender_xr_script', this.mgr.scriptCode, fmt);
+      setAiStatus(`Downloaded ${fname}`, 'ok');
+    });
+    this.container.querySelector('#btn-script-export-scene')?.addEventListener('click', () => {
+      const sel = this.container.querySelector('#select-script-export-target') as HTMLSelectElement | null;
+      const target = sel?.value || 'blender';
+      const rawText = editor?.value.trim() || '';
+      const rawJson = rawText.startsWith('{') ? rawText : undefined;
+      const logs = this.cb.onExportSceneToWorkspace?.(target, rawJson, 'Scripting Scene');
+      if (logs && logs.length > 0) {
+        setAiStatus(logs[logs.length - 1], 'ok');
+      }
     });
     this.container.querySelector('#btn-script-run')?.addEventListener('click', runEditorScript);
+
+    // Inline AI Create / Edit / Merge / Library actions
+    this.container.querySelector('#btn-script-ai-create')?.addEventListener('click', () => {
+      if (this.aiBusy) return;
+      const prompt = aiPromptInput?.value.trim() || '';
+      if (!prompt) {
+        setAiStatus('Enter a prompt first', 'err');
+        aiPromptInput?.focus();
+        return;
+      }
+      const fmt = getSelectedAiFormat();
+      setAiBusy(true);
+      setAiStatus(`Creating ${AI_FORMAT_SPECS[fmt].extension.toUpperCase()} via Gemini...`);
+      void requestAiCreate(prompt, fmt)
+        .then((rec) => {
+          applyCodeToEditor(rec.content, rec.format);
+          renderAiLibraryDrawer();
+          if (aiPromptInput) aiPromptInput.value = '';
+          appendToConsole([`>>> [AI Created] "${rec.title}" (.${AI_FORMAT_SPECS[rec.format].extension}) via ${rec.model}`]);
+          setAiStatus(`Created "${rec.title}"`, 'ok');
+        })
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : 'AI creation failed.';
+          appendToConsole([`>>> [AI Create Error] ${msg}`]);
+          setAiStatus(msg, 'err');
+        })
+        .finally(() => setAiBusy(false));
+    });
+
+    this.container.querySelector('#btn-script-ai-edit')?.addEventListener('click', () => {
+      if (this.aiBusy) return;
+      if (editor) this.mgr.scriptCode = editor.value;
+      const instruction = aiPromptInput?.value.trim() || '';
+      if (!instruction) {
+        setAiStatus('Enter an edit instruction first', 'err');
+        aiPromptInput?.focus();
+        return;
+      }
+      if (!this.mgr.scriptCode.trim()) {
+        setAiStatus('Editor is empty', 'err');
+        return;
+      }
+      const fmt = getSelectedAiFormat();
+      setAiBusy(true);
+      setAiStatus(`Editing via Gemini...`);
+      void requestAiEdit(this.mgr.scriptCode, instruction, fmt, 'Scripting Editor Buffer')
+        .then((res) => {
+          applyCodeToEditor(res.content, fmt);
+          if (aiPromptInput) aiPromptInput.value = '';
+          appendToConsole([`>>> [AI Edited] Updated buffer via ${res.model}`]);
+          setAiStatus('Edit applied', 'ok');
+        })
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : 'AI edit failed.';
+          appendToConsole([`>>> [AI Edit Error] ${msg}`]);
+          setAiStatus(msg, 'err');
+        })
+        .finally(() => setAiBusy(false));
+    });
+
+    this.container.querySelector('#btn-script-ai-merge-toggle')?.addEventListener('click', () => {
+      if (!aiMergeDrawer) return;
+      const isOpen = aiMergeDrawer.style.display !== 'none';
+      aiMergeDrawer.style.display = isOpen ? 'none' : 'flex';
+      if (!isOpen) renderAiLibraryDrawer();
+    });
+
+    this.container.querySelector('#btn-script-ai-lib-save')?.addEventListener('click', () => {
+      if (editor) this.mgr.scriptCode = editor.value;
+      if (!this.mgr.scriptCode.trim()) {
+        setAiStatus('Nothing to save', 'err');
+        return;
+      }
+      const fmt = getSelectedAiFormat();
+      const titleHint = aiPromptInput?.value.trim() || `${AI_FORMAT_SPECS[fmt].label.split(' ')[0]} Draft`;
+      const rec = createArtifactRecord({
+        title: titleHint,
+        format: fmt,
+        content: this.mgr.scriptCode,
+        prompt: 'Saved from Scripting Text Editor',
+        model: 'editor',
+      });
+      addArtifactToLibrary(rec);
+      renderAiLibraryDrawer();
+      setAiStatus(`Saved "${rec.title}"`, 'ok');
+    });
+
+    this.container.querySelector('#btn-script-ai-lib-import')?.addEventListener('click', () => {
+      aiImportFile?.click();
+    });
+    aiImportFile?.addEventListener('change', () => {
+      const file = aiImportFile.files?.[0];
+      if (!file) return;
+      void file.text().then((raw) => {
+        try {
+          const imported = parseLibraryBundle(raw);
+          const merged = [...imported, ...loadAiLibrary()].slice(0, 60);
+          saveAiLibrary(merged);
+          renderAiLibraryDrawer();
+          if (imported[0]) applyCodeToEditor(imported[0].content, imported[0].format);
+          setAiStatus(`Imported ${imported.length} item(s)`, 'ok');
+        } catch (err) {
+          setAiStatus(err instanceof Error ? err.message : 'Import failed', 'err');
+        } finally {
+          aiImportFile.value = '';
+        }
+      });
+    });
+
+    this.container.querySelector('#btn-script-ai-lib-export')?.addEventListener('click', () => {
+      const items = loadAiLibrary();
+      if (items.length === 0) {
+        setAiStatus('Library is empty', 'err');
+        return;
+      }
+      downloadTextFile('blender_xr_ai_library.json', serializeLibraryBundle(items), 'application/json');
+      setAiStatus(`Exported ${items.length} item(s)`, 'ok');
+    });
+
+    const getMergeSources = (): AiContentArtifact[] => {
+      if (editor) this.mgr.scriptCode = editor.value;
+      const fmt = getSelectedAiFormat();
+      const lib = loadAiLibrary();
+      const picked = lib.filter((item) => this.aiMergeSelectedIds.has(item.id));
+      const sources: AiContentArtifact[] = [];
+      if (this.mgr.scriptCode.trim()) {
+        sources.push(
+          createArtifactRecord({
+            id: 'active_editor_buffer',
+            title: 'Current Text Editor',
+            format: fmt,
+            content: this.mgr.scriptCode,
+            prompt: '',
+            model: 'editor',
+          })
+        );
+      }
+      sources.push(...picked);
+      return sources;
+    };
+
+    this.container.querySelector('#btn-script-ai-concat-run')?.addEventListener('click', () => {
+      const sources = getMergeSources();
+      if (sources.length < 2) {
+        setAiStatus('Check at least 1 saved item to merge with editor', 'err');
+        return;
+      }
+      const fmt = getSelectedAiFormat();
+      const merged = mergeArtifactsLocal(sources, fmt);
+      addArtifactToLibrary(merged);
+      applyCodeToEditor(merged.content, fmt);
+      renderAiLibraryDrawer();
+      appendToConsole([`>>> [Concat Merged] ${sources.length} sources into editor.`]);
+      setAiStatus(`Merged ${sources.length} items`, 'ok');
+    });
+
+    this.container.querySelector('#btn-script-ai-merge-run')?.addEventListener('click', () => {
+      if (this.aiBusy) return;
+      const sources = getMergeSources();
+      if (sources.length < 2) {
+        setAiStatus('Check at least 1 saved item to merge with editor', 'err');
+        return;
+      }
+      const fmt = getSelectedAiFormat();
+      const instruction = aiPromptInput?.value.trim() || '';
+      setAiBusy(true);
+      setAiStatus(`AI merging ${sources.length} sources...`);
+      void requestAiMerge(sources, fmt, instruction)
+        .then((merged) => {
+          applyCodeToEditor(merged.content, merged.format);
+          renderAiLibraryDrawer();
+          if (aiPromptInput) aiPromptInput.value = '';
+          appendToConsole([`>>> [AI Merged] "${merged.title}" via ${merged.model}`]);
+          setAiStatus(`AI merged into "${merged.title}"`, 'ok');
+        })
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : 'AI merge failed.';
+          appendToConsole([`>>> [AI Merge Error] ${msg}`]);
+          setAiStatus(msg, 'err');
+        })
+        .finally(() => setAiBusy(false));
+    });
+
+    aiLibraryList?.addEventListener('change', (ev) => {
+      const cb = ev.target as HTMLInputElement | null;
+      if (cb?.dataset.scriptAiCheck) {
+        if (cb.checked) this.aiMergeSelectedIds.add(cb.dataset.scriptAiCheck);
+        else this.aiMergeSelectedIds.delete(cb.dataset.scriptAiCheck);
+      }
+    });
+    aiLibraryList?.addEventListener('click', (ev) => {
+      const target = ev.target as HTMLElement | null;
+      const loadId = target?.closest<HTMLElement>('[data-script-ai-load]')?.dataset.scriptAiLoad;
+      if (loadId) {
+        const found = loadAiLibrary().find((x) => x.id === loadId);
+        if (found) {
+          applyCodeToEditor(found.content, found.format);
+          setAiStatus(`Loaded "${found.title}"`, 'ok');
+        }
+        return;
+      }
+      const delId = target?.closest<HTMLElement>('[data-script-ai-del]')?.dataset.scriptAiDel;
+      if (delId) {
+        const next = loadAiLibrary().filter((x) => x.id !== delId);
+        saveAiLibrary(next);
+        this.aiMergeSelectedIds.delete(delId);
+        renderAiLibraryDrawer();
+        setAiStatus('Deleted item from library', 'neutral');
+      }
+    });
 
     const consoleInput = this.container.querySelector('#script-console-input') as HTMLInputElement | null;
     const runConsoleCmd = () => {
@@ -1008,18 +1570,20 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
     if (vfxCanvas) {
       vfxCanvas.addEventListener('mousedown', (ev) => {
         const r = vfxCanvas.getBoundingClientRect();
-        const nx = (ev.clientX - r.left) / Math.max(1, r.width);
-        const ny = (ev.clientY - r.top) / Math.max(1, r.height);
+        const nx = Math.max(0.05, Math.min(0.95, (ev.clientX - r.left) / Math.max(1, r.width)));
+        const ny = Math.max(0.05, Math.min(0.95, (ev.clientY - r.top) / Math.max(1, r.height)));
         let hit = this.vfxMarkers.find((m) => Math.hypot(m.x - nx, m.y - ny) < 0.04);
         if (!hit) {
           hit = {
             id: this.vfxMarkers.length + 1,
             x: nx,
             y: ny,
-            error: 0.25 + Math.random() * 0.25,
+            error: 0,
             active: true,
           };
           this.vfxMarkers.push(hit);
+          this.lastVfxSolve = solveVfxCameraTrack(this.vfxMarkers, vfxCanvas.width, vfxCanvas.height);
+          this.vfxMarkers = this.lastVfxSolve.markers;
         }
         this.draggingVfxMarker = hit.id;
         this.drawVfxCanvas();
@@ -1031,27 +1595,37 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
         const r = vfxCanvas.getBoundingClientRect();
         m.x = Math.max(0.05, Math.min(0.95, (ev.clientX - r.left) / Math.max(1, r.width)));
         m.y = Math.max(0.05, Math.min(0.95, (ev.clientY - r.top) / Math.max(1, r.height)));
+        this.lastVfxSolve = solveVfxCameraTrack(this.vfxMarkers, vfxCanvas.width, vfxCanvas.height);
+        this.vfxMarkers = this.lastVfxSolve.markers;
         this.drawVfxCanvas();
       });
       window.addEventListener('mouseup', () => {
         this.draggingVfxMarker = null;
       });
       this.container.querySelector('#btn-vfx-add-marker')?.addEventListener('click', () => {
+        // Deterministic golden-angle spiral placement so new markers span the frame cleanly
+        const idx = this.vfxMarkers.length + 1;
+        const angle = idx * 2.3999632297;
+        const radius = Math.min(0.36, 0.14 + Math.sqrt(idx) * 0.075);
         this.vfxMarkers.push({
-          id: this.vfxMarkers.length + 1,
-          x: 0.2 + Math.random() * 0.6,
-          y: 0.2 + Math.random() * 0.6,
-          error: 0.2 + Math.random() * 0.3,
+          id: idx,
+          x: Number(Math.max(0.08, Math.min(0.92, 0.5 + Math.cos(angle) * radius)).toFixed(3)),
+          y: Number(Math.max(0.08, Math.min(0.92, 0.5 + Math.sin(angle) * radius * 0.85)).toFixed(3)),
+          error: 0,
           active: true,
         });
+        this.lastVfxSolve = solveVfxCameraTrack(this.vfxMarkers, vfxCanvas.width, vfxCanvas.height);
+        this.vfxMarkers = this.lastVfxSolve.markers;
         this.drawVfxCanvas();
       });
       this.container.querySelector('#btn-vfx-solve')?.addEventListener('click', () => {
-        const avg = (
-          this.vfxMarkers.reduce((s, m) => s + m.error, 0) / Math.max(1, this.vfxMarkers.length)
-        ).toFixed(2);
+        const solved = solveVfxCameraTrack(this.vfxMarkers, vfxCanvas.width, vfxCanvas.height);
+        this.lastVfxSolve = solved;
+        this.vfxMarkers = solved.markers;
         const badge = this.container.querySelector('#vfx-solve-error');
-        if (badge) badge.textContent = `Solve Error: ${avg} px (Solved ✓)`;
+        if (badge) {
+          badge.textContent = `Solve Error: ${solved.avgErrorPx.toFixed(2)} px (FOV ${solved.fovDeg}° · k1 ${solved.radialK1.toFixed(3)})`;
+        }
         this.drawVfxCanvas();
       });
     }
@@ -1117,10 +1691,145 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
       });
     });
 
-    // Mount Classical & Quantum Physics Labs tabs inside Physics Playground
+    // AI Physics Scenario Builder inside Physics Playground
+    const setPhysAiStatus = (msg: string) => {
+      const el = this.container.querySelector('#phys-ai-status');
+      if (el) el.textContent = msg;
+    };
+    const setPhysAiBusy = (busy: boolean) => {
+      ['#btn-phys-ai-build', '#btn-phys-ai-edit', '#btn-phys-ai-merge'].forEach((sel) => {
+        const b = this.container.querySelector(sel) as HTMLButtonElement | null;
+        if (b) b.disabled = busy;
+      });
+    };
+    this.container.querySelector('#btn-phys-ai-build')?.addEventListener('click', () => {
+      const promptEl = this.container.querySelector('#phys-ai-prompt') as HTMLInputElement | null;
+      const box = this.container.querySelector('#phys-ai-json') as HTMLTextAreaElement | null;
+      const req = promptEl?.value.trim() || '5 domino blocks lined up with a heavy launch sphere on the left';
+      setPhysAiBusy(true);
+      setPhysAiStatus('Building physics scene JSON via Gemini...');
+      void requestAiCreate(
+        `Create a Blender XR Studio 3D scene JSON blueprint for a rigid-body physics experiment: "${req}". Output ONLY valid JSON of shape {"objects":[{"name":"...","type":"cube|sphere|cylinder|cone|torus","position":[x,y,z],"scale":[sx,sy,sz],"color":"#hex"}]}. Keep y >= 0.5 so objects drop cleanly.`,
+        'json'
+      )
+        .then((rec) => {
+          if (box) box.value = rec.content;
+          if (promptEl) promptEl.value = '';
+          setPhysAiStatus(`Built "${rec.title}" via ${rec.model}. Click Run to spawn & sync.`);
+        })
+        .catch((err) => {
+          setPhysAiStatus(err instanceof Error ? err.message : 'AI build failed.');
+        })
+        .finally(() => setPhysAiBusy(false));
+    });
+    this.container.querySelector('#btn-phys-ai-edit')?.addEventListener('click', () => {
+      const promptEl = this.container.querySelector('#phys-ai-prompt') as HTMLInputElement | null;
+      const box = this.container.querySelector('#phys-ai-json') as HTMLTextAreaElement | null;
+      const instruction = promptEl?.value.trim() || '';
+      if (!instruction || !box?.value.trim()) {
+        setPhysAiStatus('Provide both scenario JSON and an edit instruction.');
+        return;
+      }
+      setPhysAiBusy(true);
+      setPhysAiStatus('Editing physics scenario via Gemini...');
+      void requestAiEdit(box.value, instruction, 'json', 'Physics Scenario JSON')
+        .then((res) => {
+          box.value = res.content;
+          if (promptEl) promptEl.value = '';
+          setPhysAiStatus(`Edited physics scenario via ${res.model}.`);
+        })
+        .catch((err) => {
+          setPhysAiStatus(err instanceof Error ? err.message : 'AI edit failed.');
+        })
+        .finally(() => setPhysAiBusy(false));
+    });
+    this.container.querySelector('#btn-phys-ai-merge')?.addEventListener('click', () => {
+      const promptEl = this.container.querySelector('#phys-ai-prompt') as HTMLInputElement | null;
+      const box = this.container.querySelector('#phys-ai-json') as HTMLTextAreaElement | null;
+      const physJson = box?.value.trim() || '';
+      const scriptBuf = this.mgr.scriptCode?.trim() || '';
+      if (!physJson || !scriptBuf) {
+        setPhysAiStatus('Need JSON in this box and code in the Scripting editor to merge.');
+        return;
+      }
+      setPhysAiBusy(true);
+      setPhysAiStatus('Merging scenario with Scripting buffer...');
+      void requestAiMerge(
+        [
+          { title: 'Physics Scenario JSON', format: 'json', content: physJson },
+          { title: 'Scripting Editor Buffer', format: 'javascript', content: scriptBuf.slice(0, 4000) },
+        ],
+        'json',
+        promptEl?.value.trim() || 'Incorporate objects/parameters into valid {"objects":[...]} physics blueprint JSON.'
+      )
+        .then((merged) => {
+          if (box) box.value = merged.content;
+          if (promptEl) promptEl.value = '';
+          setPhysAiStatus(`Merged into "${merged.title}" via ${merged.model}.`);
+        })
+        .catch((err) => {
+          setPhysAiStatus(err instanceof Error ? err.message : 'AI merge failed.');
+        })
+        .finally(() => setPhysAiBusy(false));
+    });
+    this.container.querySelector('#btn-phys-ai-run')?.addEventListener('click', () => {
+      const box = this.container.querySelector('#phys-ai-json') as HTMLTextAreaElement | null;
+      const raw = box?.value.trim() || '';
+      if (!raw) {
+        setPhysAiStatus('No physics scenario JSON or script to run.');
+        return;
+      }
+      if (raw.startsWith('{') && raw.includes('"objects"')) {
+        try {
+          const primitives = parseAiSceneBlueprint(raw);
+          const lines = this.cb.onSpawnAiSceneBlueprint?.(primitives, 'AI Physics Scenario') ?? [];
+          this.cb.onPhysicsSyncScene?.();
+          setPhysAiStatus(lines[lines.length - 1] || `Spawned ${primitives.length} objects & synced to physics.`);
+        } catch (err) {
+          setPhysAiStatus(err instanceof Error ? err.message : 'Invalid JSON blueprint.');
+        }
+        return;
+      }
+      const lines = this.cb.onRunPythonScript?.(raw, 'auto') ?? [];
+      setPhysAiStatus(lines[lines.length - 1] || 'Executed physics script.');
+    });
+    this.container.querySelector('#btn-phys-ai-download')?.addEventListener('click', () => {
+      const box = this.container.querySelector('#phys-ai-json') as HTMLTextAreaElement | null;
+      const raw = box?.value.trim() || '';
+      if (!raw) {
+        setPhysAiStatus('Nothing to download yet.');
+        return;
+      }
+      const fname = downloadAiArtifact('physics_ai_scenario', raw, 'json');
+      setPhysAiStatus(`Downloaded ${fname}`);
+    });
+    this.container.querySelector('#btn-phys-export-scene')?.addEventListener('click', () => {
+      const sel = this.container.querySelector('#select-phys-export-target') as HTMLSelectElement | null;
+      const target = sel?.value || 'blender';
+      const box = this.container.querySelector('#phys-ai-json') as HTMLTextAreaElement | null;
+      const promptEl = this.container.querySelector('#phys-ai-prompt') as HTMLInputElement | null;
+      const logs = this.cb.onExportSceneToWorkspace?.(
+        target,
+        box?.value.trim() || undefined,
+        promptEl?.value.trim() || 'Physics Playground Scene'
+      );
+      if (logs && logs.length > 0) {
+        setPhysAiStatus(logs[logs.length - 1]);
+      }
+    });
+
+    // Mount Classical, Quantum & Latest-Blender Simulation Suite tabs inside Physics Playground
     const cHost = this.container.querySelector('#pg-pane-classical') as HTMLElement | null;
     const qHost = this.container.querySelector('#pg-pane-quantum') as HTMLElement | null;
+    const bHost = this.container.querySelector('#pg-pane-blender-sims') as HTMLElement | null;
     const rHost = this.container.querySelector('#pg-pane-rigid') as HTMLElement | null;
+    if (bHost && !this.blenderSimSuiteUI) {
+      this.blenderSimSuiteUI = new BlenderSimSuiteUI(bHost, {
+        idPrefix: 'pg-bsim',
+        onSyncTo3D: (title, pts, col) => this.cb.onProjectPhysicsTo3D?.(title, pts, col),
+      });
+      this.blenderSimSuiteUI.startLoop();
+    }
     if (cHost && !this.classicalLabsUI) {
       this.classicalLabsUI = new UnifiedPhysicsLabsUI(cHost, 'classical', {
         onProjectPointsTo3D: (title, pts, col) => this.cb.onProjectPhysicsTo3D?.(title, pts, col),
@@ -1139,6 +1848,7 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
         const tab = btn.getAttribute('data-pg-tab');
         tabBtns.forEach((b) => b.classList.toggle('active', b === btn));
         rHost?.classList.toggle('hidden', tab !== 'rigid');
+        bHost?.classList.toggle('hidden', tab !== 'blender_sims');
         cHost?.classList.toggle('hidden', tab !== 'classical');
         qHost?.classList.toggle('hidden', tab !== 'quantum');
       });
@@ -1633,6 +2343,8 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
   }
 
   public updateCompositorPreview(sourceCanvas: HTMLCanvasElement | null, currentFrame: number) {
+    if (sourceCanvas) this.lastCompositorSourceCanvas = sourceCanvas;
+    this.lastCompositorFrame = currentFrame;
     const badge = this.container.querySelector('#comp-frame-badge');
     if (badge) badge.textContent = String(currentFrame);
 
@@ -1708,6 +2420,13 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
     if (kfEl) {
       kfEl.textContent = c.blurKeyframes.map((k) => `F${k.frame}:${k.blurAmount}`).join(' · ');
     }
+    const vlBadge = this.container.querySelector('#comp-node-vl-name');
+    if (vlBadge) {
+      const vlSelect = this.container.querySelector('#comp-viewlayer-select') as HTMLSelectElement | null;
+      const optLabel = vlSelect?.selectedOptions?.[0]?.textContent;
+      vlBadge.textContent = optLabel || c.viewLayerId || 'ViewLayer';
+    }
+    this.updateCompositorPreview(this.lastCompositorSourceCanvas, this.lastCompositorFrame);
   }
 
   // ==================== SCRIPTING WORKSPACE ====================

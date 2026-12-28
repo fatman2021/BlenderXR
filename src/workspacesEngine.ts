@@ -1,4 +1,5 @@
 import { PolyglotLanguage, WorkspacePresetKind, WorkspaceTabItem } from './types';
+import { UNIFIED_EXAMPLE_SCRIPTS } from './studioUnifiedParity';
 
 export interface WorkspacePresetMeta {
   kind: WorkspacePresetKind;
@@ -465,6 +466,12 @@ COMPUTE WS-TOT = WS-BASE + WS-TAX.
 DISPLAY "XR LEDGER TOTAL:" WS-TOT.
 STOP RUN.`,
   },
+  ...UNIFIED_EXAMPLE_SCRIPTS.map((s) => ({
+    id: s.id,
+    name: s.name,
+    lang: s.lang,
+    code: s.code,
+  })),
 ];
 
 export class WorkspacesManager {
@@ -652,12 +659,14 @@ export class WorkspacesManager {
       if (!raw) return false;
       const parsed = JSON.parse(raw);
       if (!parsed || !Array.isArray(parsed.tabs) || parsed.tabs.length === 0) return false;
+      const validKinds = new Set(WORKSPACE_PRESET_CATALOG.map((m) => m.kind));
       const validTabs: WorkspaceTabItem[] = parsed.tabs.filter(
         (t: any) =>
           t &&
           typeof t.id === 'string' &&
           typeof t.label === 'string' &&
-          typeof t.kind === 'string'
+          typeof t.kind === 'string' &&
+          validKinds.has(t.kind)
       );
       if (validTabs.length === 0) return false;
       this.tabs = validTabs;

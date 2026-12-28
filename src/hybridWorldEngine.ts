@@ -21,6 +21,13 @@ import { APPLE2_PALETTE, RobotId, type RobotOdysseyWorld } from './robotOdysseyE
 import type { MinecraftWorldState } from './minecraftSimulator';
 import { addXpToSurvival } from './minecraftSurvivalGuide';
 import type { RobloxPlaceState } from './robloxEngine';
+import { getWonderlandCharactersInRoom } from './wonderlandCharacters';
+import { UNDERWORLD_CHARACTER_PHYSICS, UNDERWORLD_SENTRY_PROFILE, estimateSpeechDurationSec } from './underworldInteraction';
+import {
+  type BiologicalSex,
+  assignBiologicalSexForId,
+  getDialogueBankForMobOrEnemy,
+} from './livingActorsEngine';
 
 // ---------------------------------------------------------------------------
 // 1. LIMITLESS 3D-2D HYBRID ENDLESS WORLD
@@ -95,6 +102,15 @@ export interface HybridUnderworldState {
   eatMeCount?: number;
   riddleGatesSolved?: number;
   croquetCleared?: number;
+  activeSpeech?: {
+    speaker: string;
+    line: string;
+    x: number;
+    y: number;
+    charId?: string;
+    isSentry?: boolean;
+    expiresAtTick: number;
+  };
 }
 
 export interface HybridEndlessWorldState {
@@ -974,8 +990,9 @@ export function getEndlessUnderworldRoom(
 
   // Alice in Wonderland Underworld Extension landmarks (Drink Me, Eat Me, Keyhole Door, Cheshire Gate, Crown Plate)
   if (aliceMode) {
-    tiles[4][3] = 'floor';
-    tiles[4][4] = 'drink_me';
+    tiles[4][2] = 'floor';
+    tiles[4][3] = 'drink_me';
+    tiles[4][4] = 'floor';
     tiles[7][3] = 'floor';
     tiles[7][4] = 'eat_me';
     tiles[2][13] = 'keyhole_door';
@@ -1089,12 +1106,54 @@ export function stepEndlessUnderworld(world: HybridEndlessWorldState, dx: number
     return 'Keyhole Door too narrow! Drink a DRINK ME flask first to shrink!';
   }
 
+  // Physical bump collision against Wonderland / Looking-Glass characters in this room
+  const roomChars = getWonderlandCharactersInRoom(uw.rx, uw.rz);
+  for (const ch of roomChars) {
+    const cx = Math.round(ch.localPos[0]);
+    const cy = Math.round(ch.localPos[1]);
+    if (nx === cx && ny === cy) {
+      const prof = UNDERWORLD_CHARACTER_PHYSICS[ch.id];
+      const msg = `${ch.name}: ${prof.bumpReactionLine}`;
+      uw.activeSpeech = {
+        speaker: ch.name,
+        line: prof.bumpReactionLine,
+        x: ch.localPos[0],
+        y: ch.localPos[1],
+        charId: ch.id,
+        expiresAtTick: world.tick + Math.max(12, Math.ceil(estimateSpeechDurationSec(prof.bumpReactionLine, prof.voice.rate) * 4)),
+      };
+      world.eventLog.unshift(`[t=${world.tick}] ${msg}`);
+      if (world.eventLog.length > 8) world.eventLog.length = 8;
+      return msg;
+    }
+  }
+
   uw.px = nx;
   uw.py = ny;
   world.player.battery = Math.max(0, world.player.battery - 2);
 
-  // Move sentries deterministically
-  for (const s of uw.sentries) {
+  // Proximity auto-greeting when walking adjacent to a Wonderland character
+  let nearbyTalkMsg: string | null = null;
+  for (const ch of roomChars) {
+    const d = Math.hypot(ch.localPos[0] - uw.px, ch.localPos[1] - uw.py);
+    if (d <= 2.3) {
+      const greetLine = ch.openingGreeting;
+      uw.activeSpeech = {
+        speaker: ch.name,
+        line: greetLine,
+        x: ch.localPos[0],
+        y: ch.localPos[1],
+        charId: ch.id,
+        expiresAtTick: world.tick + Math.max(10, Math.ceil(estimateSpeechDurationSec(greetLine, UNDERWORLD_CHARACTER_PHYSICS[ch.id].voice.rate) * 4)),
+      };
+      nearbyTalkMsg = `${ch.name}: ${greetLine}`;
+      break;
+    }
+  }
+
+  // Move sentries deterministically & speak aloud on contact/proximity
+  for (let si = 0; si < uw.sentries.length; si++) {
+    const s = uw.sentries[si];
     const sx = s.x + s.dx;
     const sy = s.y + s.dy;
     const st = room.tiles[sy]?.[sx] ?? 'wall';
@@ -1106,9 +1165,31 @@ export function stepEndlessUnderworld(world: HybridEndlessWorldState, dx: number
       s.y = sy;
     }
     if (s.x === uw.px && s.y === uw.py) {
+      s.dx = -s.dx;
+      s.dy = -s.dy;
+      const line = UNDERWORLD_SENTRY_PROFILE.bumpLines[world.tick % UNDERWORLD_SENTRY_PROFILE.bumpLines.length];
       world.player.battery = Math.max(0, world.player.battery - 40);
       world.player.hp = Math.max(1, world.player.hp - 2);
-      world.eventLog.unshift(`[t=${world.tick}] Underworld Sentry zapped battery (-40)!`);
+      uw.activeSpeech = {
+        speaker: `SENTRY-${si + 1}`,
+        line,
+        x: s.x + 0.5,
+        y: s.y + 0.5,
+        isSentry: true,
+        expiresAtTick: world.tick + Math.max(10, Math.ceil(estimateSpeechDurationSec(line, UNDERWORLD_SENTRY_PROFILE.voice.rate) * 4)),
+      };
+      world.eventLog.unshift(`[t=${world.tick}] SENTRY-${si + 1}: ${line} (-40 battery)`);
+      nearbyTalkMsg = `SENTRY-${si + 1}: ${line}`;
+    } else if (!nearbyTalkMsg && Math.hypot(s.x - uw.px, s.y - uw.py) <= 2.4) {
+      const line = UNDERWORLD_SENTRY_PROFILE.alertLines[world.tick % UNDERWORLD_SENTRY_PROFILE.alertLines.length];
+      uw.activeSpeech = {
+        speaker: `SENTRY-${si + 1}`,
+        line,
+        x: s.x + 0.5,
+        y: s.y + 0.5,
+        isSentry: true,
+        expiresAtTick: world.tick + Math.max(6, Math.ceil(estimateSpeechDurationSec(line, UNDERWORLD_SENTRY_PROFILE.voice.rate) * 4)),
+      };
     }
   }
 
@@ -1152,7 +1233,7 @@ export function stepEndlessUnderworld(world: HybridEndlessWorldState, dx: number
   }
 
   if (world.eventLog.length > 8) world.eventLog.length = 8;
-  return `Underworld ${room.sectorName} @ (${uw.px},${uw.py})`;
+  return nearbyTalkMsg ?? `Underworld ${room.sectorName} @ (${uw.px},${uw.py})`;
 }
 
 export function enterHybridUnderworldViaBedFall(world: HybridEndlessWorldState): string {
@@ -1244,6 +1325,8 @@ export interface HybridGameEnemy {
   bossAoeRadius?: number;
   colorHex: string;
   orbitAngle: number;
+  biologicalSex?: BiologicalSex;
+  lastSpokenLine?: string;
 }
 
 export interface HybridGameProjectile {
@@ -1405,15 +1488,21 @@ export function spawnHybridWave(game: HybridGameState, wave: number): void {
     const rad = 10.5;
     const policy = policies[i % policies.length];
     const maxHp = (policy === 'odyssey_sentry' ? 8 : policy === 'breeze_kiter' ? 6 : 7) + Math.floor(wave * 1.2);
+    const eId = `w${wave}_e${i}`;
+    const eSex: BiologicalSex = i % 2 === 0 ? 'female' : 'male';
+    const eLabel =
+      policy === 'zombie_chaser'
+        ? eSex === 'female' ? 'Matron Zombie Chaser' : 'Raider Zombie Chaser'
+        : policy === 'breeze_kiter'
+          ? eSex === 'female' ? 'Gale 1.21 Breeze' : 'Tempest 1.21 Breeze'
+          : eSex === 'female' ? 'Valkyrie II Sentry' : 'Titan II Sentry';
+    const eLine = getDialogueBankForMobOrEnemy(policy, eSex, eLabel).greetings[0];
     game.enemies.push({
-      id: `w${wave}_e${i}`,
+      id: eId,
       policy,
-      label:
-        policy === 'zombie_chaser'
-          ? 'Zombie Chaser'
-          : policy === 'breeze_kiter'
-            ? '1.21 Breeze'
-            : 'II Sentry',
+      label: eLabel,
+      biologicalSex: eSex,
+      lastSpokenLine: eLine,
       x: Math.cos(ang) * rad,
       z: Math.sin(ang) * rad,
       vx: 0,
@@ -1437,10 +1526,17 @@ export function spawnHybridWave(game: HybridGameState, wave: number): void {
   if (wave === 4 || wave === 8) {
     const isFinalBoss = wave === 8;
     const bossHp = isFinalBoss ? 64 : 38;
+    const bossId = `boss_w${wave}`;
+    const bossSex: BiologicalSex = isFinalBoss ? 'male' : 'female';
+    const bossLabel = isFinalBoss ? 'REDSTONE MECH MK-VIII' : 'TRIAL WARDEN PRIME';
+    const bossPolicy = isFinalBoss ? 'redstone_mech_boss' : 'trial_warden_boss';
+    const bossLine = getDialogueBankForMobOrEnemy(bossPolicy, bossSex, bossLabel).greetings[0];
     game.enemies.push({
-      id: `boss_w${wave}`,
-      policy: isFinalBoss ? 'redstone_mech_boss' : 'trial_warden_boss',
-      label: isFinalBoss ? 'REDSTONE MECH MK-VIII' : 'TRIAL WARDEN PRIME',
+      id: bossId,
+      policy: bossPolicy,
+      label: bossLabel,
+      biologicalSex: bossSex,
+      lastSpokenLine: bossLine,
       x: 0,
       z: -10.5,
       vx: 0,
@@ -1458,8 +1554,9 @@ export function spawnHybridWave(game: HybridGameState, wave: number): void {
       colorHex: isFinalBoss ? '#ef4444' : '#0ea5e9',
       orbitAngle: 0,
     });
-    game.eventLog.unshift(`BOSS ALERT: ${isFinalBoss ? 'REDSTONE MECH MK-VIII' : 'TRIAL WARDEN PRIME'} entered the Arena!`);
+    game.eventLog.unshift(`BOSS ALERT (${bossSex === 'female' ? '♀' : '♂'}): ${bossLabel} — "${bossLine}"`);
   }
+  void assignBiologicalSexForId;
 
   game.pickups = [
     { id: `pk_c_${wave}`, kind: 'crystal', x: -4.5, z: 0, colorHex: APPLE2_PALETTE.purple, collected: false },

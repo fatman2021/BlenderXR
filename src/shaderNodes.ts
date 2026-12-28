@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ShaderNodeData, NodeConnection, ShaderGraphState } from './types';
+import { UNIFIED_SHADER_GRAPHS } from './studioUnifiedParity';
 
 export class ShaderNodeGraph {
   public state: ShaderGraphState;
@@ -108,6 +109,27 @@ export class ShaderNodeGraph {
   public setCanvas(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
+  }
+
+  public loadExampleShaderGraph(presetId: string): boolean {
+    const preset = UNIFIED_SHADER_GRAPHS.find((p) => p.id === presetId);
+    if (!preset) return false;
+    this.state = {
+      nodes: preset.state.nodes.map((n) => ({
+        ...n,
+        inputs: n.inputs.map((i) => ({ ...i })),
+        outputs: n.outputs.map((o) => ({ ...o })),
+        customValues: { ...(n.customValues || {}) },
+      })),
+      connections: preset.state.connections.map((c) => ({ ...c })),
+    };
+    this.selectedNodeId = this.state.nodes[0]?.id ?? null;
+    this.panX = 60;
+    this.panY = 45;
+    this.zoom = 1;
+    this.compileToMaterial();
+    this.draw();
+    return true;
   }
 
   public addNode(type: ShaderNodeData['type'], x: number = 100, y: number = 100) {

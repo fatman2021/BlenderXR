@@ -21,6 +21,14 @@ import {
   evaluateRlcCircuit,
   summarize6502Program,
 } from './systemDiagnosticsEngine';
+import { ManhattanCore } from './manhattanCore';
+import {
+  encodePcmToWavBase64,
+  planVideoSegments,
+  resolveFallbackHierarchy,
+  validateFrameAlignment,
+} from './videoPipeline';
+import { WorcesterProject } from './worcesterProject';
 
 function createMockStudioApi(): { api: StudioScriptAPI; spawned: string[]; spools: string[] } {
   const spawned: string[] = [];
@@ -244,4 +252,124 @@ test('SystemDiagnosticsEngine computes RLC, Nyquist, 6502 summary, and unified s
   assert.equal(snap.wonderlandMasteredCount, 8);
   assert.equal(snap.wonderlandMasteryPct, 50);
   assert.equal(snap.readyCount, snap.totalSubsystems);
+
+  const ids = new Set(snap.subsystems.map((s) => s.id));
+  for (const required of [
+    'world_loot_economy',
+    'aaa_systems_engine',
+    'ai_content_studio',
+    'video_pipeline_apollo',
+    'retro_compositor',
+    'worcester_exascale',
+    'comfy_graph_bridge',
+  ]) {
+    assert.ok(ids.has(required), `snapshot should include ${required}`);
+  }
+  const lootEntry = snap.subsystems.find((s) => s.id === 'world_loot_economy');
+  assert.ok(lootEntry && lootEntry.summary.includes('110 organic'), 'world_loot_economy should report 110 organic loot kinds');
+});
+
+test('ManhattanCore supports COBOL SET/CALL with zero byte, nested FreeBASIC function-pointer calls, and DEBUG E / Apple II Monitor hooks', () => {
+  const vm = new ManhattanCore();
+  const selected: number[] = [];
+  vm.onSelectObject = (id) => selected.push(id);
+
+  // COBOL custom address stored accurately (no hardcoded 0xC100)
+  const setCustom = vm.executeCommand('SET MY-FUNC-POINTER ENTRY 0xC200');
+  assert.ok(setCustom.includes('0xC200'));
+  vm.executeCommand('MOVE 5 TO WS-UNSIGNED-BYTE.');
+  const callCustom = vm.executeCommand('CALL MY-FUNC-POINTER USING WS-UNSIGNED-BYTE.');
+  assert.ok(callCustom.includes('0xC200'));
+  assert.equal(vm.memory[0xc200], 5);
+  assert.equal(selected.length, 0, 'non-0xC100 COBOL call should not trigger object selector');
+
+  // COBOL 0xC100 with stored 0 must respect 0 instead of defaulting to 2
+  vm.executeCommand('SET MY-FUNC-POINTER ENTRY 0xC100');
+  vm.executeCommand('MOVE 0 TO WS-UNSIGNED-BYTE.');
+  vm.executeCommand('CALL MY-FUNC-POINTER USING WS-UNSIGNED-BYTE.');
+  assert.equal(vm.memory[0xc100], 0);
+  assert.deepEqual(selected, [0]);
+
+  // FreeBASIC / C-style nested function pointer call variants
+  selected.length = 0;
+  vm.executeCommand('DIM SelectObject As Function(ID As UByte) = ProcPtr(0xC100)');
+  const variants = [
+    '(@SelectObject)(2)',
+    '((@SelectObject)(2))',
+    '(@SelectObject(2))',
+    '@SelectObject(2)',
+    'SelectObject(2)',
+    '(@0xC100)(0x02)',
+  ];
+  for (const cmd of variants) {
+    const out = vm.executeCommand(cmd);
+    assert.ok(out.includes('Object 2 selected'), `${cmd} failed: ${out}`);
+  }
+  assert.equal(selected.length, variants.length);
+  assert.ok(selected.every((v) => v === 2));
+
+  // DEBUG.EXE and Apple II Monitor write hooks
+  selected.length = 0;
+  vm.executeCommand('E C100 02');
+  vm.executeCommand('E C100: 03');
+  vm.executeCommand('C100: 04');
+  assert.deepEqual(selected, [2, 3, 4]);
+});
+
+test('VideoPipelineEngine pure helpers enforce Apollo-1985 hierarchy, 10s segmentation, alignment checks, and WAV encoding', () => {
+  assert.deepEqual(resolveFallbackHierarchy('auto'), ['imagen', 'veo', 'threejs', 'webgl', 'canvas']);
+  assert.deepEqual(resolveFallbackHierarchy('threejs'), ['threejs', 'webgl', 'canvas']);
+
+  const segClamped = planVideoSegments(4, 12345);
+  assert.equal(segClamped.length, 3, 'requests < 15s must be clamped up to 15s (3 x 5s unique acts)');
+  assert.equal(segClamped.reduce((s, x) => s + x.durationSec, 0), 15);
+  assert.equal(segClamped[0].backgroundTask, false);
+  assert.equal(new Set(segClamped.map((s) => s.seed)).size, 3, 'each 5s act must have a unique seed');
+  assert.equal(segClamped.reduce((s, x) => s + x.frameCount, 0), 180);
+
+  const seg90 = planVideoSegments(90, 42);
+  assert.equal(seg90.length, 18);
+  assert.ok(seg90.every((s) => s.backgroundTask === true));
+  assert.equal(new Set(seg90.map((s) => s.seed)).size, 18, 'each 5s segment must have a unique seed');
+
+  assert.equal(validateFrameAlignment('Apollo monolith', 0.45, 0.12), true);
+  assert.equal(validateFrameAlignment('   ', 0.45, 0.12), false);
+  assert.equal(validateFrameAlignment('blank black', 0.0, 0.0), false);
+  assert.equal(validateFrameAlignment('flat grey', 0.5, 0.001), false);
+
+  const left = new Float32Array([0, 0.25, -0.25, 0.5]);
+  const right = new Float32Array([0, -0.25, 0.25, -0.5]);
+  const b64 = encodePcmToWavBase64(left, right, 22050);
+  const bytes = Buffer.from(b64, 'base64');
+  assert.equal(bytes.subarray(0, 4).toString('ascii'), 'RIFF');
+  assert.equal(bytes.subarray(8, 12).toString('ascii'), 'WAVE');
+  assert.equal(bytes.length, 44 + 4 * 4);
+});
+
+test('WorcesterProject exposes crowdfunding, advisory firms, quantum-processor-only stack, and risk register with clean governance copy', () => {
+  const proj = new WorcesterProject();
+  assert.deepEqual(
+    proj.crowdfundingStrategies.map((c) => c.platform),
+    ['Kickstarter', 'Indiegogo', 'GoFundMe']
+  );
+  assert.equal(proj.advisoryFirms.length, 3);
+  assert.ok(proj.computeStack.quantumScope.toLowerCase().includes('processors/computers only'));
+  assert.ok(proj.computeStack.quantumScope.toLowerCase().includes('excludes quantum memory'));
+  const langNames = proj.computeStack.languages.map((l) => l.name);
+  for (const req of ['GnuCOBOL', 'GFortran', 'FreeBASIC', 'LISP', 'FORTH']) {
+    assert.ok(langNames.includes(req), `computeStack should include ${req}`);
+  }
+  assert.ok(proj.riskRegister.length >= 7);
+
+  // Guardrail: exclude community-support survey / town-hall / grassroots outreach wording
+  const serialized = JSON.stringify({
+    crowdfundingStrategies: proj.crowdfundingStrategies,
+    advisoryFirms: proj.advisoryFirms,
+    computeStack: proj.computeStack,
+    riskRegister: proj.riskRegister,
+    regulatoryPartners: proj.regulatoryPartners,
+  }).toLowerCase();
+  for (const forbidden of ['community support', 'informal survey', 'town hall', 'grassroots outreach']) {
+    assert.equal(serialized.includes(forbidden), false, `WorcesterProject must not include "${forbidden}"`);
+  }
 });

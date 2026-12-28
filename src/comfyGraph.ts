@@ -1,5 +1,6 @@
 import { ComfyNode, ComfyConnection } from './types';
 import type { ViewportSceneSnapshot } from './viewportTabSync';
+import { UNIFIED_COMFY_GRAPHS } from './studioUnifiedParity';
 
 export class ComfyGraph {
   public nodes: ComfyNode[] = [];
@@ -7,6 +8,7 @@ export class ComfyGraph {
   private canvas: HTMLCanvasElement | null = null;
   private ctx: CanvasRenderingContext2D | null = null;
   private syncedSnapshot: ViewportSceneSnapshot | null = null;
+  private previewImageCache = new Map<string, HTMLImageElement>();
 
   public panX: number = 40;
   public panY: number = 40;
@@ -112,7 +114,7 @@ export class ComfyGraph {
       let hitNode: ComfyNode | null = null;
       for (let i = this.nodes.length - 1; i >= 0; i--) {
         const node = this.nodes[i];
-        const nodeH = 52 + Math.max(node.inputs.length, node.outputs.length) * 24 + 32;
+        const nodeH = this.getNodeHeight(node);
         if (
           world.x >= node.x &&
           world.x <= node.x + node.width &&
@@ -366,16 +368,85 @@ export class ComfyGraph {
     ];
   }
 
+  public loadExampleGraph(presetId: string): boolean {
+    const preset = UNIFIED_COMFY_GRAPHS.find((g) => g.id === presetId);
+    if (!preset) return false;
+    this.nodes = preset.nodes.map((n) => ({
+      ...n,
+      inputs: n.inputs.map((i) => ({ ...i })),
+      outputs: n.outputs.map((o) => ({ ...o })),
+      properties: { ...(n.properties || {}) },
+    }));
+    this.connections = preset.connections.map((c) => ({ ...c }));
+    this.selectedNodeId = this.nodes[0]?.id ?? null;
+    this.panX = 40;
+    this.panY = 40;
+    this.zoom = 1.0;
+    this.draw();
+    return true;
+  }
+
+  private getNodeHeight(node: ComfyNode): number {
+    const base = 52 + Math.max(node.inputs.length, node.outputs.length) * 24 + 32;
+    const hasPreview = typeof node.properties?.previewDataUrl === 'string' && node.properties.previewDataUrl.startsWith('data:image/');
+    return hasPreview ? base + 114 : base;
+  }
+
   public addNode(category: ComfyNode['category'], title: string) {
-    const id = `node_${Date.now()}`;
+    const id = `node_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const width = 220;
+    const estH = 128;
     const worldCenter = this.screenToWorld((this.canvas?.width || 800) / 2, (this.canvas?.height || 500) / 2);
+    let x = Math.round(worldCenter.x - width / 2);
+    let y = Math.round(worldCenter.y - estH / 2);
+
+    const overlaps = (tx: number, ty: number) =>
+      this.nodes.some((n) => {
+        const nh = this.getNodeHeight(n);
+        return tx < n.x + n.width + 24 && tx + width + 24 > n.x && ty < n.y + nh + 24 && ty + estH + 24 > n.y;
+      });
+
+    if (overlaps(x, y)) {
+      const candidates: Array<[number, number]> = [];
+      // Prefer open visible slots inside the current canvas viewport first
+      const canvasWorldW = Math.max(820, (this.canvas?.width || 900) / Math.max(0.5, this.zoom));
+      for (const [cx, cy] of [
+        [40, 300],
+        [40, 40],
+        [296, 300],
+        [552, 300],
+      ]) {
+        if (cx + width <= canvasWorldW + 80) candidates.push([cx, cy]);
+      }
+      for (let row = 0; row < 6; row++) {
+        for (let col = 0; col < 3; col++) {
+          candidates.push([40 + col * 256, 40 + row * 240]);
+        }
+      }
+      let maxRight = 40;
+      let topRowY = 40;
+      for (const n of this.nodes) {
+        if (n.x + n.width > maxRight) maxRight = n.x + n.width;
+        if (n.y < topRowY) topRowY = n.y;
+      }
+      candidates.push([Math.round(maxRight + 36), Math.round(topRowY)]);
+      const open = candidates.find(([cx, cy]) => !overlaps(cx, cy));
+      if (open) {
+        x = open[0];
+        y = open[1];
+      } else {
+        x = Math.round(maxRight + 36);
+        y = Math.round(topRowY + (this.nodes.length % 4) * 32);
+      }
+    }
+
     const node: ComfyNode = {
       id,
       title,
       category,
-      x: Math.round(worldCenter.x - 110),
-      y: Math.round(worldCenter.y - 60),
-      width: 220,
+      x,
+      y,
+      width,
       inputs: [{ id: `in_${id}_1`, name: 'Data / Signal In', type: 'signal' }],
       outputs: [{ id: `out_${id}_1`, name: 'Processed Out', type: 'data' }],
       properties: { status: 'ONLINE', created: new Date().toLocaleTimeString() },
@@ -449,23 +520,95 @@ export class ComfyGraph {
 
   public buildLiveExecutionCommands(): string[] {
     const cmds: string[] = [];
-    const vgpuNode = this.nodes.find((n) => n.id === 'node_vgpu');
-    if (vgpuNode) {
+    const seen = new Set<string>();
+    const pushUnique = (cmd: string) => {
+      if (!seen.has(cmd)) {
+        seen.add(cmd);
+        cmds.push(cmd);
+      }
+    };
+
+    const vgpuNodes = this.nodes.filter(
+      (n) =>
+        n.id === 'node_vgpu' ||
+        (n.category === 'HARDWARE' && /vgpu|gpu|raster|crt|display/i.test(n.title))
+    );
+    for (const vgpuNode of vgpuNodes) {
       const shading = String(vgpuNode.properties?.shading || 'rendered').toLowerCase();
       const modeNum = shading === 'wireframe' ? 0 : shading === 'solid' ? 1 : shading === 'material' ? 2 : 3;
-      cmds.push(`OUT 56000, ${modeNum}`);
+      pushUnique(`OUT 56000, ${modeNum}`);
     }
-    const armNode = this.nodes.find((n) => n.id === 'node_arm');
-    if (armNode) {
-      cmds.push('SYS 49408, 0');
+
+    const armNodes = this.nodes.filter(
+      (n) =>
+        n.id === 'node_arm' ||
+        (n.category === '3D_SCENE' && /arm|rig|scene|mesh|object|robot/i.test(n.title))
+    );
+    if (armNodes.length > 0) {
+      pushUnique('SYS 49408, 0');
       if (this.syncedSnapshot?.armRigPresent) {
-        cmds.push('POKE 49232, 160');
+        pushUnique('POKE 49232, 160');
       }
     }
-    const rayNode = this.nodes.find((n) => n.id === 'node_raytracer');
-    if (rayNode) {
-      cmds.push('BLENDER GEN CYCLES "Live 3D Scene ComfyGraph"');
+
+    const rayNodes = this.nodes.filter(
+      (n) =>
+        n.id === 'node_raytracer' ||
+        (n.category === 'SHADING' && /ray|cycle|lux|pov|trace|path|render/i.test(n.title))
+    );
+    if (rayNodes.length > 0) {
+      pushUnique(`BLENDER GEN CYCLES "${(rayNodes[0].title || 'Live 3D Scene ComfyGraph').replace(/"/g, '')}"`);
     }
+
+    // Redstone Lab nodes
+    const rsNodes = this.nodes.filter(
+      (n) =>
+        n.properties?.mode === 'RS_SYNC' ||
+        n.properties?.mode === 'RS_SOLVE' ||
+        (n.category === 'LOGIC' && /redstone|circuit|gate|bulb|logic/i.test(n.title))
+    );
+    for (const rsSyncNode of rsNodes) {
+      pushUnique(`SCENE BUILD ${String(rsSyncNode.properties?.preset || rsSyncNode.properties?.circuit || 'rs_logic_lamp')}`);
+    }
+
+    // Blender 13-Sim nodes
+    const simNodes = this.nodes.filter(
+      (n) =>
+        n.properties?.mode === 'BLENDER_SIM' ||
+        n.properties?.mode === 'SIM_PROJECT' ||
+        /ocean|cloth|fluid|smoke|soft|hair|particle|physics|sim/i.test(n.title)
+    );
+    for (const simNode of simNodes) {
+      const simKind = String(simNode.properties?.sim || 'ocean');
+      const steps = Number(simNode.properties?.steps || 24);
+      const power = Number(this.nodes.find((n) => n.properties?.mode === 'SIM_FIELD')?.properties?.power ?? 10);
+      pushUnique(`PHYS SIM ${simKind} ${steps} ${power}`);
+    }
+
+    // Quantum & Classical Lab nodes
+    const qNode = this.nodes.find(
+      (n) => n.properties?.mode === 'QUANTUM_BELL' || /quantum|qubit|bell/i.test(n.title)
+    );
+    if (qNode) {
+      pushUnique('QUANTUM BELL');
+      pushUnique(`SCENE BUILD ${String(qNode.properties?.lab || 'quantum_bell_tunnel')}`);
+    }
+    const cNode = this.nodes.find(
+      (n) => n.properties?.mode === 'CLASSICAL_NBODY' || /n-body|nbody|orrery|orbital|pendulum/i.test(n.title)
+    );
+    if (cNode) {
+      pushUnique(`SCENE BUILD ${String(cNode.properties?.lab || 'classical_nbody_orrery')}`);
+    }
+
+    // AI Media nodes added dynamically
+    const aiNodes = this.nodes.filter((n) => n.category === 'AI_MEDIA');
+    for (const aiNode of aiNodes) {
+      const prompt = String(aiNode.properties?.prompt || aiNode.title || 'Live ComfyUI Render').replace(/"/g, '');
+      if (aiNode.id !== 'node_exascale') {
+        pushUnique(`PRINT "AI_MEDIA NODE: ${prompt.slice(0, 48)}"`);
+      }
+    }
+
     return cmds;
   }
 
@@ -484,8 +627,8 @@ export class ComfyGraph {
 
     let lineNum = 50;
 
-    // Check if VGPU node is present
-    const hasVgpu = this.nodes.some((n) => n.id === 'node_vgpu');
+    // Check if VGPU / HARDWARE node is present
+    const hasVgpu = this.nodes.some((n) => n.id === 'node_vgpu' || n.category === 'HARDWARE');
     if (hasVgpu) {
       const modeNum =
         snap?.shading === 'wireframe' ? 0 : snap?.shading === 'solid' ? 1 : snap?.shading === 'material' ? 2 : 3;
@@ -498,7 +641,7 @@ export class ComfyGraph {
     }
 
     // Check if 3D Scene / Robotic Arm node is connected
-    const hasArm = this.nodes.some((n) => n.id === 'node_arm');
+    const hasArm = this.nodes.some((n) => n.id === 'node_arm' || n.category === '3D_SCENE');
     if (hasArm) {
       lines.push(`${lineNum} REM --- 3D SCENE OBJECTS (${snap?.activeObjectName || 'Cube'}) ---`);
       lineNum += 10;
@@ -512,8 +655,8 @@ export class ComfyGraph {
       lineNum += 10;
     }
 
-    // Check if Raytracer is connected
-    const hasRaytracer = this.nodes.some((n) => n.id === 'node_raytracer');
+    // Check if Raytracer / SHADING node is connected
+    const hasRaytracer = this.nodes.some((n) => n.id === 'node_raytracer' || n.category === 'SHADING');
     if (hasRaytracer) {
       lines.push(`${lineNum} REM --- TRIGGER RAYTRACER COPROCESSOR ---`);
       lineNum += 10;
@@ -523,10 +666,10 @@ export class ComfyGraph {
       lineNum += 10;
     }
 
-    // Check if Exascale Data Center is connected
-    const hasExascale = this.nodes.some((n) => n.id === 'node_exascale');
+    // Check if Exascale Data Center / AI_MEDIA node is connected
+    const hasExascale = this.nodes.some((n) => n.id === 'node_exascale' || n.category === 'AI_MEDIA');
     if (hasExascale) {
-      lines.push(`${lineNum} REM --- WORCESTER EXASCALE JCL TELEMETRY ---`);
+      lines.push(`${lineNum} REM --- WORCESTER EXASCALE & AI MEDIA TELEMETRY ---`);
       lineNum += 10;
       lines.push(`${lineNum} PRINT "WORCESTER EXASCALE SYNC ACTIVE"`);
       lineNum += 10;
@@ -557,6 +700,14 @@ export class ComfyGraph {
       lineNum += 10;
       lines.push(`${lineNum} PRINT "WATCHDOG AGENT: ZERO-CORRUPTION VERIFIED"`);
       lineNum += 10;
+    }
+
+    // Check if Redstone / Blender Sim / Quantum / Classical nodes are connected
+    for (const cmd of this.buildLiveExecutionCommands()) {
+      if (cmd.startsWith('RS ') || cmd.startsWith('PHYS ') || cmd.startsWith('QUANTUM ') || cmd.startsWith('SCENE ')) {
+        lines.push(`${lineNum} ${cmd}`);
+        lineNum += 10;
+      }
     }
 
     lines.push(`${lineNum} LIST SCENE`);
@@ -675,7 +826,12 @@ export class ComfyGraph {
 
   private drawNode(ctx: CanvasRenderingContext2D, node: ComfyNode) {
     const isSelected = this.selectedNodeId === node.id;
-    const nodeHeight = 52 + Math.max(node.inputs.length, node.outputs.length) * 24 + 32;
+    const previewUrl =
+      typeof node.properties?.previewDataUrl === 'string' &&
+      node.properties.previewDataUrl.startsWith('data:image/')
+        ? node.properties.previewDataUrl
+        : null;
+    const nodeHeight = this.getNodeHeight(node);
 
     // Shadow
     ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
@@ -708,7 +864,7 @@ export class ComfyGraph {
     // Title
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 12px sans-serif';
-    ctx.fillText(node.title, node.x + 10, node.y + 18);
+    ctx.fillText(node.title.slice(0, 28), node.x + 10, node.y + 18);
 
     // Inputs
     ctx.font = '11px sans-serif';
@@ -748,6 +904,41 @@ export class ComfyGraph {
       ctx.fillText(out.name, node.x + node.width - textWidth - 12, y + 4);
     }
 
+    // Optional rendered 3D scene preview thumbnail inside node body
+    if (previewUrl) {
+      const thumbX = node.x + 10;
+      const thumbY = node.y + 52 + Math.max(node.inputs.length, node.outputs.length) * 24 + 4;
+      const thumbW = node.width - 20;
+      const thumbH = 104;
+      ctx.fillStyle = '#0f172a';
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(thumbX, thumbY, thumbW, thumbH, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      let img = this.previewImageCache.get(previewUrl);
+      if (!img) {
+        img = new Image();
+        img.onload = () => this.draw();
+        img.src = previewUrl;
+        this.previewImageCache.set(previewUrl, img);
+      }
+      if (img.complete && img.naturalWidth > 0) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(thumbX + 1, thumbY + 1, thumbW - 2, thumbH - 2, 4);
+        ctx.clip();
+        ctx.drawImage(img, thumbX + 1, thumbY + 1, thumbW - 2, thumbH - 2);
+        ctx.restore();
+      } else {
+        ctx.fillStyle = '#64748b';
+        ctx.font = '10px sans-serif';
+        ctx.fillText('Loading 3D preview…', thumbX + 12, thumbY + 56);
+      }
+    }
+
     // Properties summary tag at bottom
     ctx.fillStyle = '#0f172a';
     ctx.beginPath();
@@ -756,9 +947,10 @@ export class ComfyGraph {
     ctx.fillStyle = '#94a3b8';
     ctx.font = '9px monospace';
     const propStr = Object.entries(node.properties || {})
+      .filter(([k]) => k !== 'previewDataUrl')
       .map(([k, v]) => `${k}:${v}`)
       .slice(0, 2)
       .join(' | ');
-    ctx.fillText(propStr, node.x + 12, node.y + nodeHeight - 12);
+    ctx.fillText(propStr.slice(0, 34), node.x + 12, node.y + nodeHeight - 12);
   }
 }

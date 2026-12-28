@@ -243,12 +243,14 @@ export class Hybrid2DViewport {
         const cx = ch.localPos[0] * tileW;
         const cy = ch.localPos[1] * tileH;
         const isLookingGlass = ch.book === 'looking_glass_1871';
+        const isNear = Math.hypot(ch.localPos[0] - uw.px, ch.localPos[1] - uw.py) <= 2.6;
+        const isSpeaking = uw.activeSpeech && uw.activeSpeech.charId === ch.id && uw.activeSpeech.expiresAtTick >= world.tick;
         ctx.fillStyle = isLookingGlass ? '#0284c7' : '#9333ea';
         ctx.beginPath();
-        ctx.arc(cx, cy, Math.min(tileW, tileH) * 0.44, 0, Math.PI * 2);
+        ctx.arc(cx, cy, Math.min(tileW, tileH) * (isSpeaking ? 0.5 : 0.44), 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = '#fef08a';
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = isSpeaking ? '#fef08a' : isNear ? '#14f53c' : '#fef08a';
+        ctx.lineWidth = isSpeaking || isNear ? 2.2 : 1.2;
         ctx.stroke();
         ctx.fillStyle = '#ffffff';
         ctx.font = 'bold 7.5px monospace';
@@ -265,6 +267,36 @@ export class Hybrid2DViewport {
       ctx.strokeRect(curX - tileW * 0.38, curY - tileH * 0.38, tileW * 0.76, tileH * 0.76);
       ctx.fillStyle = APPLE2_PALETTE.green;
       ctx.fillRect(curX - 2, curY - 2, 4, 4);
+
+      // Draw floating 2D Speech Bubble for whichever character or sentry is talking
+      if (uw.activeSpeech && uw.activeSpeech.expiresAtTick >= world.tick) {
+        const sp = uw.activeSpeech;
+        const anchorX = sp.x * tileW;
+        const anchorY = sp.y * tileH;
+        const bw = 196;
+        const bh = 42;
+        const bx = Math.max(6, Math.min(this.w - bw - 6, anchorX - bw * 0.5));
+        const by = anchorY > bh + 18 ? anchorY - bh - 12 : Math.min(this.h - bh - 26, anchorY + 14);
+        const borderCol = sp.isSentry ? '#ff6a00' : '#fef08a';
+
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.96)';
+        ctx.strokeStyle = borderCol;
+        ctx.lineWidth = 2;
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.strokeRect(bx, by, bw, bh);
+
+        ctx.fillStyle = sp.isSentry ? '#9a3412' : '#4c1d95';
+        ctx.font = 'bold 8.5px monospace';
+        ctx.fillText(sp.speaker.toUpperCase(), bx + 6, by + 11);
+
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 8.5px sans-serif';
+        const clean = sp.line.replace(/\([^)]*\)/g, '').replace(/\*[^*]*\*/g, '').replace(/["“”]/g, '').trim();
+        const l1 = clean.slice(0, 32);
+        const l2 = clean.length > 32 ? clean.slice(32, 61) + (clean.length > 61 ? '…' : '') : '';
+        ctx.fillText(l1, bx + 6, by + 24);
+        if (l2) ctx.fillText(l2, bx + 6, by + 35);
+      }
 
       ctx.fillStyle = 'rgba(0, 0, 0, 0.92)';
       ctx.fillRect(0, this.h - 22, this.w, 22);

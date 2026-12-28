@@ -13,6 +13,40 @@ import {
   WonderlandPoseOutput,
   computeCharacterPose,
 } from './wonderlandCharacters';
+import {
+  UnderworldEntityRuntimeState,
+  applyInteractionPoseOverlay,
+  createEntityRuntimeState,
+  getCharacterPhysicsProfile,
+  stripStageDirectionsForSpeech,
+} from './underworldInteraction';
+import {
+  type BiologicalSex,
+  type LivingActorRecord,
+  WONDERLAND_BIOLOGICAL_SEX,
+} from './livingActorsEngine';
+
+export interface SpeechBubbleVisual3D {
+  sprite: THREE.Sprite;
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D | null;
+  texture: THREE.CanvasTexture;
+  subtitleSprite?: THREE.Sprite;
+  subtitleCanvas?: HTMLCanvasElement;
+  subtitleCtx?: CanvasRenderingContext2D | null;
+  subtitleTexture?: THREE.CanvasTexture;
+  lastKey: string;
+  lastSubKey: string;
+  baseY: number;
+  baseScaleX: number;
+  baseScaleY: number;
+  openProgress: number;
+  openedAtSec: number;
+  lastFrameSec: number;
+  shownAtSec: number;
+  lastActiveText: string;
+  wasVisible: boolean;
+}
 
 export interface WonderlandCharacterRig3D {
   spec: WonderlandCharacterSpec;
@@ -23,15 +57,388 @@ export interface WonderlandCharacterRig3D {
   armR?: THREE.Group;
   legL?: THREE.Group;
   legR?: THREE.Group;
+  mouthMesh?: THREE.Mesh;
+  proximityRing: THREE.Mesh;
+  nameSprite?: THREE.Sprite;
+  speechBubble?: SpeechBubbleVisual3D;
   fadeMaterials: THREE.MeshStandardMaterial[];
   grinMesh?: THREE.Mesh;
   hitMesh: THREE.Mesh;
   baseX: number;
   baseY: number;
   baseZ: number;
+  runtime: UnderworldEntityRuntimeState;
+  biologicalSex: BiologicalSex;
+  hpBarBg?: THREE.Mesh;
+  hpBarFill?: THREE.Mesh;
+}
+
+export interface UnderworldSentryRig3D {
+  id: string;
+  index: number;
+  biologicalSex: BiologicalSex;
+  displayName: string;
+  root: THREE.Group;
+  bodyPivot: THREE.Group;
+  eyeMesh: THREE.Mesh;
+  proximityRing: THREE.Mesh;
+  nameSprite?: THREE.Sprite;
+  speechBubble?: SpeechBubbleVisual3D;
+  hpBarBg?: THREE.Mesh;
+  hpBarFill?: THREE.Mesh;
+  hitMesh: THREE.Mesh;
+  runtime: UnderworldEntityRuntimeState;
+  patrolX: number;
+  patrolZ: number;
+  patrolDirX: number;
+  patrolDirZ: number;
+  roomBaseX: number;
+  roomBaseZ: number;
+  floorY: number;
+}
+
+export interface LivingActorRig3D {
+  actorId: string;
+  root: THREE.Group;
+  bodyPivot: THREE.Group;
+  headPivot: THREE.Group;
+  armL: THREE.Group;
+  armR: THREE.Group;
+  legL: THREE.Group;
+  legR: THREE.Group;
+  eyeMesh: THREE.Mesh;
+  nameSprite?: THREE.Sprite;
+  speechBubble?: SpeechBubbleVisual3D;
+  hpBarBg: THREE.Mesh;
+  hpBarFill: THREE.Mesh;
+  bodyMats: THREE.MeshStandardMaterial[];
+  hitMesh: THREE.Mesh;
+  biologicalSex: BiologicalSex;
+}
+
+function createHpBarPair3D(width: number, y: number): { bg: THREE.Mesh; fill: THREE.Mesh } {
+  const bg = new THREE.Mesh(
+    new THREE.PlaneGeometry(width, 0.1),
+    new THREE.MeshBasicMaterial({ color: 0x0f172a, side: THREE.DoubleSide })
+  );
+  bg.position.set(0, y, 0);
+  bg.visible = false;
+  const fill = new THREE.Mesh(
+    new THREE.PlaneGeometry(width - 0.04, 0.06),
+    new THREE.MeshBasicMaterial({ color: 0x22c55e, side: THREE.DoubleSide })
+  );
+  fill.position.set(0, 0, 0.005);
+  bg.add(fill);
+  return { bg, fill };
 }
 
 const SHARED_HIT_MAT = new THREE.MeshBasicMaterial({ visible: false });
+
+export function createSpeechBubble3D(baseY: number, accentHex: number): SpeechBubbleVisual3D | undefined {
+  if (typeof document === 'undefined') return undefined;
+  const baseScaleX = 2.32;
+  const baseScaleY = 0.78;
+  const canvas = document.createElement('canvas');
+  canvas.width = 560;
+  canvas.height = 188;
+  const ctx = canvas.getContext('2d');
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  const mat = new THREE.SpriteMaterial({
+    map: texture,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    opacity: 0,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.position.set(0, baseY + 0.34, 0);
+  sprite.scale.set(baseScaleX, baseScaleY, 1);
+  sprite.renderOrder = 30;
+  sprite.visible = false;
+
+  void accentHex;
+  return {
+    sprite,
+    canvas,
+    ctx,
+    texture,
+    lastKey: '',
+    lastSubKey: '',
+    baseY,
+    baseScaleX,
+    baseScaleY,
+    openProgress: 0,
+    openedAtSec: -1,
+    lastFrameSec: -1,
+    shownAtSec: -1,
+    lastActiveText: '',
+    wasVisible: false,
+  };
+}
+
+function createNameplateSprite3D(label: string, colorHex: string, baseY: number): THREE.Sprite | undefined {
+  if (typeof document === 'undefined') return undefined;
+  const canvas = document.createElement('canvas');
+  canvas.width = 320;
+  canvas.height = 56;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = 'rgba(10, 14, 28, 0.86)';
+    ctx.strokeStyle = colorHex;
+    ctx.lineWidth = 3;
+    roundRectPath(ctx, 14, 8, canvas.width - 28, canvas.height - 16, 12);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 21px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const short = label.length > 22 ? label.slice(0, 20) + '…' : label;
+    ctx.fillText(short, canvas.width / 2, canvas.height / 2 + 1);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.minFilter = THREE.LinearFilter;
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.position.set(0, baseY, 0);
+  sprite.scale.set(1.5, 0.27, 1);
+  sprite.renderOrder = 14;
+  return sprite;
+}
+
+function roundRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const rad = Math.min(r, w * 0.5, h * 0.5);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
+}
+
+export function updateSpeechBubbleVisual3D(
+  bubble: SpeechBubbleVisual3D | undefined,
+  speaker: string,
+  line: string,
+  borderHex: string,
+  visible: boolean,
+  elapsedSec: number,
+  forcedDisplayText?: string,
+  chunkBadge?: string
+): void {
+  if (!bubble) return;
+  const shouldShow = visible && Boolean(line || forcedDisplayText);
+  const bubbleMat = bubble.sprite.material as THREE.SpriteMaterial;
+
+  const animSec = typeof performance !== 'undefined' ? performance.now() * 0.001 : elapsedSec;
+  const frameDt =
+    bubble.lastFrameSec >= 0
+      ? Math.max(0.001, Math.min(0.25, animSec - bubble.lastFrameSec))
+      : 0.016;
+  bubble.lastFrameSec = animSec;
+
+  if (!shouldShow) {
+    bubble.wasVisible = false;
+    bubble.openedAtSec = -1;
+    bubble.openProgress = Math.max(0, bubble.openProgress - frameDt / 0.22);
+    if (bubble.openProgress <= 0.02) {
+      bubble.sprite.visible = false;
+      bubble.shownAtSec = -1;
+      bubble.lastActiveText = '';
+      bubbleMat.opacity = 0;
+      return;
+    }
+    const sOut = 0.72 + 0.28 * bubble.openProgress;
+    bubble.sprite.scale.set(bubble.baseScaleX * sOut, bubble.baseScaleY * sOut, 1);
+    bubble.sprite.position.y = bubble.baseY + 0.24 + (1 - bubble.openProgress) * 0.14;
+    bubbleMat.opacity = bubble.openProgress;
+    return;
+  }
+
+  const raw = forcedDisplayText && forcedDisplayText.trim().length > 0 ? forcedDisplayText : line;
+  const clean = stripStageDirectionsForSpeech(raw);
+  const display = clean.length > 0 ? clean : raw;
+
+  if (!bubble.wasVisible || bubble.openedAtSec < 0) {
+    bubble.openedAtSec = animSec;
+  }
+  if (!bubble.wasVisible || bubble.shownAtSec < 0 || bubble.lastActiveText !== display) {
+    bubble.wasVisible = true;
+    bubble.shownAtSec = animSec;
+    bubble.lastActiveText = display;
+  }
+
+  // Real-time spring pop-in animation + gentle floating WebXR bob and tilt
+  const openElapsed = Math.max(0, animSec - bubble.openedAtSec);
+  bubble.openProgress = Math.min(1, openElapsed / 0.22);
+  const p = bubble.openProgress;
+  const springScale = p < 1
+    ? 0.72 + 0.28 * p + Math.sin(p * Math.PI) * 0.09
+    : 1.0 + Math.sin(animSec * 2.9) * 0.014;
+  bubble.sprite.visible = true;
+  bubble.sprite.scale.set(bubble.baseScaleX * springScale, bubble.baseScaleY * springScale, 1);
+  bubble.sprite.position.y =
+    bubble.baseY + 0.34 - (1 - p) * 0.12 + Math.sin(animSec * 3.6) * 0.055;
+  bubbleMat.rotation = Math.sin(animSec * 2.1) * 0.016;
+  bubbleMat.opacity = Math.min(1, 0.55 + p * 0.55);
+
+  const ctx = bubble.ctx;
+  if (!ctx) return;
+  const W_draw = bubble.canvas.width;
+  const H_draw = bubble.canvas.height;
+
+  // Word-wrap the ENTIRE spoken dialogue with zero truncation, paginating 3 lines at a time
+  ctx.font = '600 20px ui-sans-serif, system-ui, sans-serif';
+  const words = display.split(/\s+/).filter(Boolean);
+  const maxWidth = W_draw - 76;
+  const allLines: string[] = [];
+  let cur = '';
+  for (const w of words) {
+    const test = cur ? `${cur} ${w}` : w;
+    if (ctx.measureText(test).width > maxWidth && cur) {
+      allLines.push(cur);
+      cur = w;
+    } else {
+      cur = test;
+    }
+  }
+  if (cur) allLines.push(cur);
+
+  const linesPerPage = 3;
+  const totalPages = Math.max(1, Math.ceil(allLines.length / linesPerPage));
+  const secondsPerPage = 4.2;
+  const lineElapsed = Math.max(0, animSec - bubble.shownAtSec);
+  const pageIdx = totalPages > 1 ? Math.floor(lineElapsed / secondsPerPage) % totalPages : 0;
+  const badgeText = chunkBadge
+    ? totalPages > 1
+      ? `${chunkBadge}·${pageIdx + 1}/${totalPages}`
+      : chunkBadge
+    : totalPages > 1
+      ? `${pageIdx + 1}/${totalPages}`
+      : '';
+
+  const progressFrac = Math.max(
+    0.05,
+    Math.min(1, lineElapsed / Math.max(3.5, words.length / 2.8))
+  );
+  const progressStep = Math.floor(progressFrac * 24);
+  const waveStep = Math.floor(animSec * 10);
+  const key = `${speaker}|${borderHex}|${badgeText}|${pageIdx}/${totalPages}|${waveStep % 12}|${progressStep}|${display}`;
+  if (bubble.lastKey !== key) {
+    bubble.lastKey = key;
+    ctx.clearRect(0, 0, W_draw, H_draw);
+
+    // Single unified animated 3D speech bubble / dialog card
+    ctx.save();
+    ctx.shadowColor = borderHex;
+    ctx.shadowBlur = 14;
+    ctx.fillStyle = 'rgba(10, 14, 28, 0.95)';
+    ctx.strokeStyle = borderHex;
+    ctx.lineWidth = 4.5;
+    roundRectPath(ctx, 18, 12, W_draw - 36, H_draw - 40, 20);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // Pointer tail aimed at the character's head
+    ctx.fillStyle = 'rgba(10, 14, 28, 0.95)';
+    ctx.beginPath();
+    ctx.moveTo(W_draw * 0.465, H_draw - 30);
+    ctx.lineTo(W_draw * 0.5, H_draw - 6);
+    ctx.lineTo(W_draw * 0.535, H_draw - 30);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = borderHex;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(W_draw * 0.465, H_draw - 30);
+    ctx.lineTo(W_draw * 0.5, H_draw - 6);
+    ctx.lineTo(W_draw * 0.535, H_draw - 30);
+    ctx.stroke();
+
+    // Speaker header pill with live animated voice waveform bars
+    const pillW = Math.min(W_draw - 170, speaker.length * 12.2 + 76);
+    ctx.fillStyle = borderHex;
+    roundRectPath(ctx, 32, 20, pillW, 30, 9);
+    ctx.fill();
+
+    // 4 animated audio-wave bars inside speaker pill
+    for (let bi = 0; bi < 4; bi++) {
+      const hFrac = 0.28 + 0.72 * Math.abs(Math.sin(animSec * (7.5 + bi * 1.4) + bi * 1.3));
+      const bh = Math.round(16 * hFrac);
+      ctx.fillStyle = '#0f172a';
+      roundRectPath(ctx, 44 + bi * 6, 35 - bh * 0.5, 4, bh, 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 16.5px ui-sans-serif, system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    const maxNameChars = Math.max(8, Math.floor((pillW - 56) / 10.5));
+    const shownSpeaker = speaker.length > maxNameChars ? `${speaker.slice(0, maxNameChars - 1)}…` : speaker;
+    ctx.fillText(shownSpeaker.toUpperCase(), 72, 35);
+
+    if (badgeText) {
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = 'bold 14px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(badgeText, W_draw - 36, 35);
+    }
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '600 20px ui-sans-serif, system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    const visibleLines = allLines.slice(pageIdx * linesPerPage, pageIdx * linesPerPage + linesPerPage);
+    visibleLines.forEach((ln, idx) => {
+      ctx.fillText(ln, 34, 72 + idx * 26);
+    });
+
+    // Integrated bottom reading progress bar inside the single speech bubble
+    const barPad = 34;
+    const barW = W_draw - barPad * 2;
+    const barY = H_draw - 39;
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.25)';
+    roundRectPath(ctx, barPad, barY, barW, 4, 2);
+    ctx.fill();
+    ctx.fillStyle = borderHex;
+    roundRectPath(ctx, barPad, barY, Math.round(barW * progressFrac), 4, 2);
+    ctx.fill();
+
+    bubble.texture.needsUpdate = true;
+  }
+}
+
+export function setRigSpeechLine(
+  rig: { runtime: UnderworldEntityRuntimeState },
+  speaker: string,
+  line: string,
+  durationSec = 5.5
+): void {
+  rig.runtime.activeSpeechSpeaker = speaker;
+  rig.runtime.activeSpeechLine = line;
+  rig.runtime.speakTimer = Math.max(rig.runtime.speakTimer, durationSec);
+}
 
 export function buildWonderlandCharacterRig3D(
   spec: WonderlandCharacterSpec,
@@ -543,25 +950,110 @@ export function buildWonderlandCharacterRig3D(
     bodyPivot.add(chest, neck, tail, wingL, wingR, headPivot);
   }
 
+  // Animated mouth/jaw indicator (visible talking pulse while character speaks)
+  let mouthMesh: THREE.Mesh | undefined;
+  if (spec.id !== 'cheshire_cat') {
+    const mZ =
+      spec.id === 'humpty_dumpty'
+        ? 0.365
+        : spec.id === 'jabberwock'
+          ? 0.245
+          : spec.id === 'tweedledum' || spec.id === 'tweedledee'
+            ? 0.215
+            : spec.id === 'caterpillar' || spec.id === 'mock_turtle'
+              ? 0.18
+              : 0.158;
+    const mY = spec.id === 'humpty_dumpty' ? -0.1 : -0.055;
+    mouthMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.11, 0.036, 0.025),
+      new THREE.MeshBasicMaterial({ color: spec.id === 'jabberwock' ? 0xf97316 : 0x7f1d1d })
+    );
+    mouthMesh.position.set(0, mY, mZ);
+    headPivot.add(mouthMesh);
+  }
+
   // Nameplate marker hover ring beneath character so players spot NPCs cleanly
-  const ring = new THREE.Mesh(
-    new THREE.RingGeometry(0.42, 0.52, 18),
+  const physProf = getCharacterPhysicsProfile(spec.id);
+  const ringColor = spec.book === 'wonderland_1865' ? 0xc084fc : 0x38bdf8;
+  const ringHexStr = spec.book === 'wonderland_1865' ? '#c084fc' : '#38bdf8';
+  const proximityRing = new THREE.Mesh(
+    new THREE.RingGeometry(Math.max(0.42, physProf.collisionRadius - 0.1), physProf.collisionRadius + 0.04, 24),
     new THREE.MeshBasicMaterial({
-      color: spec.book === 'wonderland_1865' ? 0xc084fc : 0x38bdf8,
+      color: ringColor,
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.72,
     })
   );
-  ring.rotation.x = -Math.PI / 2;
-  ring.position.y = 0.04;
-  root.add(ring, bodyPivot);
+  proximityRing.rotation.x = -Math.PI / 2;
+  proximityRing.position.y = 0.04;
+  root.add(proximityRing, bodyPivot);
 
-  const hitMesh = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.0, 1.1), SHARED_HIT_MAT);
-  hitMesh.position.y = 1.0;
+  const sex = WONDERLAND_BIOLOGICAL_SEX[spec.id];
+  const sexGlyph = sex === 'female' ? '♀' : '♂';
+  const labelHeight =
+    spec.id === 'caterpillar' || spec.id === 'humpty_dumpty' || spec.id === 'jabberwock'
+      ? 2.38
+      : spec.id === 'white_knight'
+        ? 2.26
+        : 2.02;
+
+  // Subtle biological sex silhouette accents (female waist/bust/hips, male broad pauldrons/belt)
+  if (spec.id !== 'caterpillar' && spec.id !== 'humpty_dumpty' && spec.id !== 'jabberwock' && spec.id !== 'mock_turtle') {
+    const bioMat = new THREE.MeshStandardMaterial({
+      color: spec.primaryColorHex,
+      roughness: 0.45,
+      transparent: spec.id === 'cheshire_cat',
+      opacity: 1,
+    });
+    const bioAccent = new THREE.MeshStandardMaterial({
+      color: spec.accentColorHex,
+      roughness: 0.35,
+      transparent: spec.id === 'cheshire_cat',
+      opacity: 1,
+    });
+    fadeMaterials.push(bioMat, bioAccent);
+    if (sex === 'female') {
+      const bustGeo = new THREE.SphereGeometry(0.08, 10, 8);
+      const bustL = new THREE.Mesh(bustGeo, bioMat);
+      bustL.position.set(-0.075, 0.9, 0.115);
+      const bustR = new THREE.Mesh(bustGeo, bioMat);
+      bustR.position.set(0.075, 0.9, 0.115);
+      const hips = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 0.22, 10), bioMat);
+      hips.position.set(0, 0.58, 0);
+      const sash = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.025, 6, 12), bioAccent);
+      sash.rotation.x = Math.PI / 2;
+      sash.position.set(0, 0.72, 0);
+      bodyPivot.add(bustL, bustR, hips, sash);
+    } else {
+      const pauldronGeo = new THREE.BoxGeometry(0.18, 0.14, 0.24);
+      const pL = new THREE.Mesh(pauldronGeo, bioAccent);
+      pL.position.set(-0.28, 1.0, 0);
+      const pR = new THREE.Mesh(pauldronGeo, bioAccent);
+      pR.position.set(0.28, 1.0, 0);
+      const broadChest = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.28, 0.28), bioMat);
+      broadChest.position.set(0, 0.9, 0.02);
+      bodyPivot.add(pL, pR, broadChest);
+    }
+  }
+
+  const nameSprite = createNameplateSprite3D(`${sexGlyph} ${spec.name}`, ringHexStr, labelHeight);
+  if (nameSprite) root.add(nameSprite);
+
+  const hpPair = createHpBarPair3D(0.9, labelHeight - 0.24);
+  root.add(hpPair.bg);
+
+  const speechBubble = createSpeechBubble3D(labelHeight + 0.62, ringColor);
+  if (speechBubble) root.add(speechBubble.sprite);
+
+  const hitMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(Math.max(1.1, physProf.collisionRadius * 2), 2.1, Math.max(1.1, physProf.collisionRadius * 2)),
+    SHARED_HIT_MAT
+  );
+  hitMesh.position.y = 1.05;
   hitMesh.userData = {
     wonderlandCharId: spec.id,
-    compoundLabel: `${spec.name} (${spec.book === 'wonderland_1865' ? 'Wonderland 1865' : 'Looking-Glass 1871'}) — Click / [E] to Speak`,
+    compoundLabel: `${sexGlyph} ${spec.name} (${sex}, ${spec.book === 'wonderland_1865' ? 'Wonderland 1865' : 'Looking-Glass 1871'}) — Click / [E] to Talk or Fight`,
   };
   root.add(hitMesh);
 
@@ -574,21 +1066,158 @@ export function buildWonderlandCharacterRig3D(
     armR,
     legL,
     legR,
+    mouthMesh,
+    proximityRing,
+    nameSprite,
+    speechBubble,
     fadeMaterials,
     grinMesh,
     hitMesh,
     baseX: worldX,
     baseY: worldY,
     baseZ: worldZ,
+    runtime: createEntityRuntimeState(spec.id, worldX, worldZ),
+    biologicalSex: sex,
+    hpBarBg: hpPair.bg,
+    hpBarFill: hpPair.fill,
+  };
+}
+
+export function buildUnderworldSentryRig3D(
+  index: number,
+  worldX: number,
+  worldY: number,
+  worldZ: number,
+  roomBaseX: number,
+  roomBaseZ: number,
+  dirX: number,
+  dirZ: number
+): UnderworldSentryRig3D {
+  const isFemale = index % 2 === 0;
+  const sex: BiologicalSex = isFemale ? 'female' : 'male';
+  const sexGlyph = isFemale ? '♀' : '♂';
+  const displayName = isFemale ? `Valkyrie Sentry-${index + 1}` : `Titan Sentry-${index + 1}`;
+  const accentHex = isFemale ? 0xec4899 : 0xff6a00;
+  const accentStr = isFemale ? '#ec4899' : '#ff6a00';
+
+  const root = new THREE.Group();
+  root.position.set(worldX, worldY, worldZ);
+
+  const bodyPivot = new THREE.Group();
+  const chassisMat = new THREE.MeshStandardMaterial({
+    color: accentHex,
+    emissive: isFemale ? 0x9d174d : 0xc2410c,
+    emissiveIntensity: 0.38,
+    roughness: 0.3,
+    metalness: 0.55,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45, metalness: 0.3 });
+
+  if (isFemale) {
+    // Hourglass Valkyrie carapace with sculpted bust guard, flared hip skirt, and swept crest fins
+    const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.19, 0.28, 10), chassisMat);
+    waist.position.y = 0.62;
+    const hips = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.38, 0.28, 10), chassisMat);
+    hips.position.y = 0.38;
+    const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.2, 0.32, 10), chassisMat);
+    chest.position.y = 0.88;
+    const bustL = new THREE.Mesh(new THREE.SphereGeometry(0.082, 8, 6), chassisMat);
+    bustL.position.set(-0.075, 0.89, 0.18);
+    const bustR = new THREE.Mesh(new THREE.SphereGeometry(0.082, 8, 6), chassisMat);
+    bustR.position.set(0.075, 0.89, 0.18);
+    const finL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.42, 0.22), trimMat);
+    finL.position.set(-0.22, 1.24, -0.06);
+    finL.rotation.z = 0.28;
+    const finR = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.42, 0.22), trimMat);
+    finR.position.set(0.22, 1.24, -0.06);
+    finR.rotation.z = -0.28;
+    bodyPivot.add(waist, hips, chest, bustL, bustR, finL, finR);
+  } else {
+    // Broad-shouldered Titan dreadnought carapace with armored pauldrons
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.34, 0.68, 8), chassisMat);
+    torso.position.y = 0.68;
+    const pL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 0.36), trimMat);
+    pL.position.set(-0.4, 0.88, 0);
+    const pR = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 0.36), trimMat);
+    pR.position.set(0.4, 0.88, 0);
+    bodyPivot.add(torso, pL, pR);
+  }
+
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(isFemale ? 0.26 : 0.32, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), trimMat);
+  dome.position.y = isFemale ? 1.04 : 1.02;
+  const eyeMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(isFemale ? 0.26 : 0.36, 0.11, 0.1),
+    new THREE.MeshBasicMaterial({ color: isFemale ? 0xf9a8d4 : 0x14f53c })
+  );
+  eyeMesh.position.set(0, isFemale ? 1.06 : 0.86, isFemale ? 0.24 : 0.34);
+  const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.38, 6), trimMat);
+  antenna.position.y = 1.44;
+  const bulb = new THREE.Mesh(
+    new THREE.SphereGeometry(0.075, 8, 6),
+    new THREE.MeshBasicMaterial({ color: isFemale ? 0xf472b6 : 0xfef08a })
+  );
+  bulb.position.y = 1.64;
+  bodyPivot.add(dome, eyeMesh, antenna, bulb);
+
+  const proximityRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.44, 0.6, 20),
+    new THREE.MeshBasicMaterial({ color: accentHex, side: THREE.DoubleSide, transparent: true, opacity: 0.7 })
+  );
+  proximityRing.rotation.x = -Math.PI / 2;
+  proximityRing.position.y = 0.05;
+
+  const hpPair = createHpBarPair3D(0.9, 1.72);
+  root.add(hpPair.bg);
+
+  const speechBubble = createSpeechBubble3D(2.38, accentHex);
+  if (speechBubble) root.add(speechBubble.sprite);
+  const nameSprite = createNameplateSprite3D(`${sexGlyph} ${displayName}`, accentStr, 1.94);
+  if (nameSprite) root.add(nameSprite);
+
+  const hitMesh = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.9, 1.1), SHARED_HIT_MAT);
+  hitMesh.position.y = 0.95;
+  hitMesh.userData = {
+    underworldSentryIndex: index,
+    compoundLabel: `${sexGlyph} ${displayName} (${sex}) — Click / [E] to Challenge`,
+  };
+  root.add(proximityRing, bodyPivot, hitMesh);
+
+  return {
+    id: `uw_sentry_${index}`,
+    index,
+    biologicalSex: sex,
+    displayName,
+    root,
+    bodyPivot,
+    eyeMesh,
+    proximityRing,
+    nameSprite,
+    speechBubble,
+    hpBarBg: hpPair.bg,
+    hpBarFill: hpPair.fill,
+    hitMesh,
+    runtime: createEntityRuntimeState(`uw_sentry_${index}`, worldX, worldZ),
+    patrolX: worldX,
+    patrolZ: worldZ,
+    patrolDirX: dirX,
+    patrolDirZ: dirZ,
+    roomBaseX,
+    roomBaseZ,
+    floorY: worldY,
   };
 }
 
 export function applyWonderlandRigPose(
   rig: WonderlandCharacterRig3D,
   state: WonderlandNarrativeState,
-  elapsedSec: number
+  elapsedSec: number,
+  inTalkRange = false,
+  activeChunkText?: string,
+  activeChunkBadge?: string,
+  suppressBubble = false
 ): WonderlandPoseOutput {
-  const pose = computeCharacterPose(rig.spec, state, elapsedSec);
+  const basePose = computeCharacterPose(rig.spec, state, elapsedSec);
+  const pose = applyInteractionPoseOverlay(basePose, rig.runtime, rig.spec.id, elapsedSec);
   rig.root.position.set(
     rig.baseX + pose.offsetX,
     rig.baseY + pose.offsetY,
@@ -603,12 +1232,59 @@ export function applyWonderlandRigPose(
   if (rig.legL) rig.legL.rotation.x = pose.legSwing;
   if (rig.legR) rig.legR.rotation.x = -pose.legSwing;
 
+  if (rig.mouthMesh) {
+    rig.mouthMesh.scale.y = pose.isSpeaking ? 1 + pose.mouthOpen * 2.4 : 0.7;
+  }
+
   for (const m of rig.fadeMaterials) {
     m.opacity = pose.bodyOpacity;
   }
   if (rig.grinMesh) {
     const gm = rig.grinMesh.material as THREE.MeshBasicMaterial;
-    gm.opacity = pose.grinOpacity;
+    gm.opacity = pose.isSpeaking ? 1 : pose.grinOpacity;
+    rig.grinMesh.scale.y = pose.isSpeaking ? 1 + pose.mouthOpen * 0.45 : 1;
+  }
+
+  // Highlight ground proximity ring when player approaches or character talks
+  const ringMat = rig.proximityRing.material as THREE.MeshBasicMaterial;
+  const activeColor = rig.spec.book === 'wonderland_1865' ? 0xc084fc : 0x38bdf8;
+  if (pose.isBumped) {
+    ringMat.color.setHex(0xef4444);
+    ringMat.opacity = 0.95;
+    rig.proximityRing.scale.setScalar(1.22);
+  } else if (pose.isSpeaking) {
+    ringMat.color.setHex(0xfef08a);
+    ringMat.opacity = 0.92;
+    rig.proximityRing.scale.setScalar(1.1 + Math.sin(elapsedSec * 7.5) * 0.08);
+  } else if (inTalkRange) {
+    ringMat.color.setHex(0x14f53c);
+    ringMat.opacity = 0.88;
+    rig.proximityRing.scale.setScalar(1.06 + Math.sin(elapsedSec * 4.2) * 0.05);
+  } else {
+    ringMat.color.setHex(activeColor);
+    ringMat.opacity = 0.6;
+    rig.proximityRing.scale.setScalar(1.0);
+  }
+
+  const borderHex = pose.isBumped
+    ? '#ef4444'
+    : rig.spec.book === 'wonderland_1865'
+      ? '#c084fc'
+      : '#38bdf8';
+  const showBubble = pose.isSpeaking && !suppressBubble;
+  const sexGlyph = rig.biologicalSex === 'female' ? '♀' : '♂';
+  updateSpeechBubbleVisual3D(
+    rig.speechBubble,
+    `${sexGlyph} ${rig.spec.name}`,
+    rig.runtime.activeSpeechLine,
+    borderHex,
+    showBubble,
+    elapsedSec,
+    showBubble ? activeChunkText : undefined,
+    showBubble ? activeChunkBadge : undefined
+  );
+  if (rig.nameSprite) {
+    rig.nameSprite.visible = !showBubble;
   }
 
   return pose;
@@ -691,6 +1367,224 @@ export function buildWonderlandRoomProps3D(
   }
 
   return g;
+}
+
+/**
+ * Reusable 3D procedural rig builder for dynamically spawned Living Actors
+ * (Bosses, Enemies, Sentries, and cross-realm Wonderland characters) in BOTH realms.
+ */
+export function buildLivingActorRig3D(actor: LivingActorRecord): LivingActorRig3D {
+  const isFemale = actor.biologicalSex === 'female';
+  const scale = actor.isBoss ? 1.48 : 1.0;
+  const sexGlyph = isFemale ? '♀' : '♂';
+  const roleTag = actor.isBoss ? 'BOSS' : actor.isEnemy ? 'ENEMY' : 'NPC';
+
+  const root = new THREE.Group();
+  root.position.set(actor.x, actor.y, actor.z);
+  root.scale.setScalar(scale);
+
+  const bodyPivot = new THREE.Group();
+  const mainMat = new THREE.MeshStandardMaterial({
+    color: actor.colorHex,
+    emissive: actor.isBoss ? actor.colorHex : '#000000',
+    emissiveIntensity: actor.isBoss ? 0.35 : 0.08,
+    roughness: 0.42,
+    metalness: actor.isBoss ? 0.45 : 0.15,
+  });
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: actor.accentHex,
+    emissive: actor.accentHex,
+    emissiveIntensity: 0.25,
+    roughness: 0.32,
+    metalness: 0.5,
+  });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.65 });
+  const eyeMat = new THREE.MeshStandardMaterial({
+    color: actor.isEnemy ? 0xef4444 : 0x38bdf8,
+    emissive: actor.isEnemy ? 0xdc2626 : 0x0ea5e9,
+    emissiveIntensity: 0.85,
+  });
+
+  // Legs
+  const legL = new THREE.Group();
+  legL.position.set(isFemale ? -0.14 : -0.16, 0.56, 0);
+  const legMeshL = new THREE.Mesh(new THREE.BoxGeometry(isFemale ? 0.16 : 0.2, 0.56, 0.2), darkMat);
+  legMeshL.position.y = -0.28;
+  legL.add(legMeshL);
+
+  const legR = new THREE.Group();
+  legR.position.set(isFemale ? 0.14 : 0.16, 0.56, 0);
+  const legMeshR = new THREE.Mesh(new THREE.BoxGeometry(isFemale ? 0.16 : 0.2, 0.56, 0.2), darkMat);
+  legMeshR.position.y = -0.28;
+  legR.add(legMeshR);
+
+  // Anatomically distinct female vs male torso
+  if (isFemale) {
+    const hips = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.3, 0.32, 10), mainMat);
+    hips.position.y = 0.68;
+    const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.16, 0.22, 10), accentMat);
+    waist.position.y = 0.88;
+    const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.18, 0.3, 10), mainMat);
+    chest.position.y = 1.08;
+    const bustL = new THREE.Mesh(new THREE.SphereGeometry(0.082, 8, 6), mainMat);
+    bustL.position.set(-0.075, 1.09, 0.16);
+    const bustR = new THREE.Mesh(new THREE.SphereGeometry(0.082, 8, 6), mainMat);
+    bustR.position.set(0.075, 1.09, 0.16);
+    const crownL = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.36, 6), accentMat);
+    crownL.position.set(-0.2, 1.72, 0);
+    crownL.rotation.z = 0.28;
+    const crownR = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.36, 6), accentMat);
+    crownR.position.set(0.2, 1.72, 0);
+    crownR.rotation.z = -0.28;
+    bodyPivot.add(hips, waist, chest, bustL, bustR, crownL, crownR);
+  } else {
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.68, 0.4), mainMat);
+    torso.position.y = 0.9;
+    const pL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.44), accentMat);
+    pL.position.set(-0.4, 1.16, 0);
+    const pR = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.44), accentMat);
+    pR.position.set(0.4, 1.16, 0);
+    const crest = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.32, 0.42), accentMat);
+    crest.position.set(0, 1.76, 0);
+    bodyPivot.add(torso, pL, pR, crest);
+  }
+
+  // Head & eyes
+  const headPivot = new THREE.Group();
+  headPivot.position.set(0, 1.38, 0);
+  const headMesh = new THREE.Mesh(
+    isFemale ? new THREE.SphereGeometry(0.22, 12, 10) : new THREE.BoxGeometry(0.42, 0.38, 0.38),
+    mainMat
+  );
+  headMesh.position.y = 0.14;
+  const eyeMesh = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.08, 0.08), eyeMat);
+  eyeMesh.position.set(0, 0.16, 0.2);
+  headPivot.add(headMesh, eyeMesh);
+
+  // Arms
+  const armL = new THREE.Group();
+  armL.position.set(isFemale ? -0.32 : -0.44, 1.16, 0);
+  const armMeshL = new THREE.Mesh(new THREE.BoxGeometry(isFemale ? 0.12 : 0.18, 0.48, 0.16), mainMat);
+  armMeshL.position.y = -0.22;
+  armL.add(armMeshL);
+
+  const armR = new THREE.Group();
+  armR.position.set(isFemale ? 0.32 : 0.44, 1.16, 0);
+  const armMeshR = new THREE.Mesh(new THREE.BoxGeometry(isFemale ? 0.12 : 0.18, 0.48, 0.16), mainMat);
+  armMeshR.position.y = -0.22;
+  const weapon = new THREE.Mesh(
+    new THREE.BoxGeometry(0.08, 0.72, 0.12),
+    actor.isBoss ? accentMat : darkMat
+  );
+  weapon.position.set(0, -0.42, 0.22);
+  weapon.rotation.x = Math.PI * 0.35;
+  armR.add(armMeshR, weapon);
+
+  bodyPivot.add(legL, legR, headPivot, armL, armR);
+  root.add(bodyPivot);
+
+  const hpPair = createHpBarPair3D(1.1, 2.02);
+  root.add(hpPair.bg);
+
+  const badgeColor = actor.isBoss ? '#ef4444' : isFemale ? '#f472b6' : '#38bdf8';
+  const nameSprite = createNameplateSprite3D(`${sexGlyph} ${actor.name} [${roleTag}]`, badgeColor, 2.22);
+  if (nameSprite) root.add(nameSprite);
+
+  const speechBubble = createSpeechBubble3D(2.85, actor.isBoss ? 0xef4444 : isFemale ? 0xf472b6 : 0x38bdf8);
+  if (speechBubble) root.add(speechBubble.sprite);
+
+  const hitMesh = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.1, 1.1), SHARED_HIT_MAT);
+  hitMesh.position.y = 1.05;
+  hitMesh.userData = {
+    livingActorId: actor.id,
+    compoundLabel: `${sexGlyph} ${actor.name} (${actor.biologicalSex}, ${roleTag}) — Click to Talk / Fight`,
+  };
+  root.add(hitMesh);
+
+  return {
+    actorId: actor.id,
+    root,
+    bodyPivot,
+    headPivot,
+    armL,
+    armR,
+    legL,
+    legR,
+    eyeMesh,
+    nameSprite,
+    speechBubble,
+    hpBarBg: hpPair.bg,
+    hpBarFill: hpPair.fill,
+    bodyMats: [mainMat, accentMat],
+    hitMesh,
+    biologicalSex: actor.biologicalSex,
+  };
+}
+
+export function updateLivingActorRig3D(
+  rig: LivingActorRig3D,
+  actor: LivingActorRecord,
+  cameraQuat: THREE.Quaternion,
+  elapsedSec: number,
+  chunkText?: string,
+  chunkBadge?: string,
+  suppressBubble = false
+): void {
+  rig.root.position.set(actor.x, actor.y, actor.z);
+  rig.root.rotation.y = actor.yaw;
+
+  const speed = Math.hypot(actor.vx, actor.vz);
+  const swing = Math.sin(elapsedSec * (actor.aiMode === 'fight' ? 10 : 6)) * Math.min(0.75, speed * 0.45);
+  rig.legL.rotation.x = actor.alive ? swing : 0;
+  rig.legR.rotation.x = actor.alive ? -swing : 0;
+  rig.armL.rotation.x = actor.alive ? -swing * 0.8 : 0;
+  rig.armR.rotation.x = actor.alive
+    ? actor.aiMode === 'fight'
+      ? -1.1 + Math.sin(elapsedSec * 12) * 0.55
+      : swing * 0.8
+    : 0;
+
+  if (!actor.alive) {
+    rig.bodyPivot.rotation.z = Math.PI * 0.5;
+    rig.bodyPivot.position.y = 0.28;
+  } else {
+    rig.bodyPivot.rotation.z = 0;
+    rig.bodyPivot.position.y = 0;
+  }
+
+  const hurt = actor.hurtFlash > 0 || !actor.alive;
+  for (const m of rig.bodyMats) {
+    m.emissive.setHex(hurt ? 0xdc2626 : actor.isBoss ? new THREE.Color(actor.colorHex).getHex() : 0x000000);
+    m.emissiveIntensity = hurt ? 0.7 : actor.isBoss ? 0.35 : 0;
+  }
+
+  const showHp = actor.alive && actor.hp < actor.maxHp;
+  rig.hpBarBg.visible = showHp || actor.isBoss;
+  if (rig.hpBarBg.visible) {
+    rig.hpBarBg.quaternion.copy(cameraQuat);
+    const ratio = Math.max(0.02, actor.hp / Math.max(1, actor.maxHp));
+    rig.hpBarFill.scale.set(ratio, 1, 1);
+    rig.hpBarFill.position.x = -(1 - ratio) * 0.53;
+    (rig.hpBarFill.material as THREE.MeshBasicMaterial).color.setHex(
+      ratio > 0.5 ? 0x22c55e : ratio > 0.25 ? 0xfacc15 : 0xef4444
+    );
+  }
+
+  const sexGlyph = actor.biologicalSex === 'female' ? '♀' : '♂';
+  const showBubble = !suppressBubble && actor.lastSpokenTimer > 0 && Boolean(actor.lastSpokenLine);
+  updateSpeechBubbleVisual3D(
+    rig.speechBubble,
+    `${sexGlyph} ${actor.name}${!actor.alive ? ' [SLAIN]' : ''}`,
+    actor.lastSpokenLine,
+    !actor.alive ? '#64748b' : actor.isBoss ? '#ef4444' : actor.biologicalSex === 'female' ? '#f472b6' : '#38bdf8',
+    showBubble,
+    elapsedSec,
+    chunkText,
+    chunkBadge
+  );
+  if (rig.nameSprite) {
+    rig.nameSprite.visible = !showBubble;
+  }
 }
 
 export function clearUnusedExportHelper(_id?: WonderlandCharacterId): void {

@@ -495,13 +495,31 @@ export class ViewportGizmo {
     }
   }
 
+  private liveRenderMode: boolean = false;
+
+  public setLiveRenderMode(active: boolean) {
+    if (this.liveRenderMode === active) return;
+    this.liveRenderMode = active;
+    this.lastStatusSig = '';
+    const gridEl = this.viewportInfoEl?.querySelector('.vp-grid-txt') as HTMLElement | null;
+    if (gridEl) {
+      gridEl.textContent = active ? '· Live Render' : '· Grid: 1.0m';
+    }
+    this.setViewStatus(
+      this.currentViewTitle,
+      this.selectedObjectName,
+      this.isOrtho,
+      this.isInCameraView
+    );
+  }
+
   public setViewStatus(title: string, selectedName?: string, isOrtho?: boolean, isCamera?: boolean) {
     this.currentViewTitle = title;
     if (selectedName !== undefined) this.selectedObjectName = selectedName;
     if (isOrtho !== undefined) this.isOrtho = isOrtho;
     if (isCamera !== undefined) this.isInCameraView = isCamera;
 
-    const sig = `${this.currentViewTitle}|${this.selectedObjectName}|${this.isOrtho ? 1 : 0}|${this.isInCameraView ? 1 : 0}`;
+    const sig = `${this.currentViewTitle}|${this.selectedObjectName}|${this.isOrtho ? 1 : 0}|${this.isInCameraView ? 1 : 0}|${this.liveRenderMode ? 1 : 0}`;
     if (sig === this.lastStatusSig) return;
     this.lastStatusSig = sig;
 
@@ -512,7 +530,11 @@ export class ViewportGizmo {
 
     const selEl = this.selectedTxtEl ?? document.getElementById('vp-selected-txt');
     if (selEl) {
-      selEl.textContent = this.selectedObjectName ? `(Selected: ${this.selectedObjectName})` : '(No selection)';
+      selEl.textContent = this.liveRenderMode
+        ? '(Scene Only)'
+        : this.selectedObjectName
+          ? `(Selected: ${this.selectedObjectName})`
+          : '(No selection)';
     }
 
     // Toggle ortho button active highlight

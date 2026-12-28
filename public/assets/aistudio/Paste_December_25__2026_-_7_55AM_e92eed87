@@ -1,0 +1,227 @@
+In this video
+
+
+Chapters
+
+Transcript
+Search transcript
+
+Chapter 1: The demoscene
+0:055 secondsIt's 2004. The DVD is overtaking VHS for home viewing pleasure. The CD-ROM is reigning king
+0:1313 secondsas the gaming storage medium of choice, and USB sticks are becoming affordable for moving data from place to place. The average game now consumes hundreds of megabytes of storage.
+0:2727 secondsBUT despite this, somewhere in Eastern Europe, a team of developers have crated a First Person
+0:3737 secondsShooter that will fit in under 100KB... 96KB to be precise, or if you'd prefer 96,000
+0:4848 secondscharacters. How in the holy land of smeg does a shooter like this fit not just once on a 3.5" 1.44MB floppy, but 14 times. FOURTEEN.
+0:5959 secondsTo put this into perspective, the original 1993 Doom Shareware consumed around 4MB of
+1:071 minute, 7 secondsdisk space. The original Duke Nukem took up about 1MB This PDF document that contains the script of this video. That consumes 104KB.
+1:191 minute, 19 secondsThis LITERAL screenshot, of KKRieger. Well that consumes 96.1KB. Seriously. There it
+1:271 minute, 27 secondsis in the file system. What gives?
+1:331 minute, 33 secondsTo answer that we have to go back to the year 2000, and visit the demo scene. Of course
+1:571 minute, 57 secondsthe demo scene had been around for many years before this, but we're interested in a German group known as .farbrausch; the members of which had also been involved in the demo community
+2:082 minutes, 8 secondsfor many years already (*AMIGA DEMO*). But on the 29th December 2000, at an event in
+2:142 minutes, 14 secondsDenmark known as The Party 2000 - a meet up where demo teams got together to show off
+2:202 minutes, 20 secondstheir latest and greatest real-time productions - they pushed out a demo they called fr-08
+2:262 minutes, 26 seconds.the .product,  and it was mighty impressive. The Product was not only fluid, incredible
+2:512 minutes, 51 secondslooking, and filled to the brim with shading effects, transparencies, lighting, eye arousing textures, and a thumping soundtrack to boot. It also compacted into just 63.5KB.
+3:063 minutes, 6 secondsThink about that. This demo could technically fit into the memory of a Commodore 64. That's
+3:133 minutes, 13 secondsstaggering. Of course it wouldn't run on a C64; in fact it needed a pretty beefy PC at the time, to run it smoothly... and that perhaps tells us a bit about the trickery going on.
+3:263 minutes, 26 secondsBecause, despite it's diminutive initial size, the full 11 minute demo produces the equivalent
+3:333 minutes, 33 secondsof; 159MB of Waveform data, 178MB of textures,
+3:403 minutes, 40 seconds80,000 coloured and textured triangles in 5.7MB of static vertex buffers and a crap
+3:473 minutes, 47 secondstonne of animated geometry, all in, totalling 1.9GB of data.  All from a file just under
+3:553 minutes, 55 seconds64KB in size. That would equate to a compression ratio of 30,000 to 1, if all this data were
+4:034 minutes, 3 secondsliterally compressed, but of course, it's not that simple... and that would be one hell
+4:084 minutes, 8 secondsof a compression algorithm. So, the demo label, farbrausch, who also masqueraded
+Chapter 2: Farbrausch pre-kkrieger
+4:234 minutes, 23 secondsunder the company name .theprodukkt (spelt with two k's), consisted of several members;
+4:294 minutes, 29 secondsgizmo, chaos, fiver2, kb, doj, ryg and yoda. It was fiver2 who first realised that only
+4:404 minutes, 40 secondsa few primitives and filters were required to create realistic looking textures and so,
+4:464 minutes, 46 secondscreated a set of building operations based on these. From this, a couple of basic patterns
+4:524 minutes, 52 secondscould be used to generate hundreds of seemingly different and realistic looking textures,
+4:594 minutes, 59 secondsfrom what was essentially a macro; procedural generation, and if you look throughout the demo, you'll see names applied to textures which indicate the type of operations applied.
+5:115 minutes, 11 secondsThese parts of the code were created in assembly language to aid with speed and code size,
+5:175 minutes, 17 secondswhilst the remainder was created in C++, due to it's useful combination of low and high
+5:225 minutes, 22 secondslevel components. The music, created by kb is just a compressed down MIDI format, which
+5:295 minutes, 29 secondsjust tells the soundcard what instruments to play and when. Essentially, this is music already in a macro form. Farbrausch demos would increase in complexity
+5:405 minutes, 40 secondsduring 2002 and 2003, including fr-019:poemtoahorse and fr-030: candytron, which included character
+5:515 minutes, 51 secondsanimation and vocals, again all in 64KB, but the seed for a fully playable FPS had been
+5:595 minutes, 59 secondsin the team's minds since 2001, and in fact, fr-030: candytron, incorporated the same codebase
+6:086 minutes, 8 secondsthat would be used for this project. By January 2004, in the words of ryg "We had
+6:256 minutes, 25 secondsbeen working on it for a long time and badly needed a break, but we also didn't want to
+6:296 minutes, 29 secondsgo to Breakpoint with empty hands, so we had to release". Breakpoint 2004, a huge demoscene
+6:366 minutes, 36 secondsevent in Europe was set for April 9th to 12th, and happened to include a 96KB game competition.
+6:456 minutes, 45 secondsIt was this competition that their 3D modelled FPS; the ".KKrieger 1 beta" would be entered
+6:506 minutes, 50 secondsinto, and triumphantly win, quickly going on to become an internet sensation... and
+6:566 minutes, 56 secondslet's be honest, going viral on the internet in 2004 was no small feat. KKrieger by the
+7:037 minutes, 3 secondsway, is German for Warrior, and it certainly won this battle.
+7:267 minutes, 26 secondsSo how was this heroic feat pulled off? Well KKrieger relies on some of the tools and tricks
+Chapter 3: Procedural texture generation
+7:367 minutes, 36 secondsof farbrausch's earlier demos; But there's a huge difference between a non-interactive demo and something that you can not only interactive with, but actually play, and advance through.
+7:487 minutes, 48 secondsAn interactive experience has to be ready for you to look in any direction at any time.
+7:537 minutes, 53 secondsTo be able to walk close to objects, to walk away, to activate doors, and obviously to
+7:587 minutes, 58 secondsprovide weapons, and foes to beat down. But, just like demos, it's textures which
+8:058 minutes, 5 secondstraditionally take up the most space. fr-08.the product used an in house developed tool called
+8:138 minutes, 13 secondsWerkkzeug to create these textures. Kkrieger used an updated version Werkkzeug 3, and it's
+8:208 minutes, 20 secondsincredibly clever. Here are 3 patterns. Pay close attention,
+8:258 minutes, 25 secondsbecause these 3, simple patterns, which are created from scratch using an algorithm every
+8:318 minutes, 31 secondstime the game is started, were the basis for every singly texture in KKrieger. But how
+8:378 minutes, 37 secondsdo you get from this, to this? Well you create routines which replicate some well known photoshop filters and deformations. Such as Blur, Twist, Bump Map and Distort.
+8:518 minutes, 51 secondsAdd some colour correction, change the tint, contrast and hue, and already you're getting
+8:568 minutes, 56 secondssomewhere. The clever bits come in the form of say applying a blur filter then subtracting
+9:039 minutes, 3 secondsthe original image, and modifying the brightness. Now you've got an outline that can be multiplied
+9:089 minutes, 8 secondsand rotated with other outlines, and soon you get some pretty complex textures. All
+9:159 minutes, 15 secondswithout anything pre-rendered. This wood texture was created using those
+9:239 minutes, 23 secondsexact methods. A combination of noise filters, blur, twirl and colour distortions. Same with concrete and stone, starting from different base patterns.
+9:349 minutes, 34 secondsImportantly, because these are all rendered in real time, it doesn't matter what resolution, or how far you zoom in. The game engine will automatically accommodate for the difference
+9:449 minutes, 44 secondsand show these real time textures in distinct clarity. In fact often there's so much detail
+9:529 minutes, 52 secondsin the textures, that your mind glosses over it, and this is actually a fault that Thomas Mahlke (fiver2) and Chrisoph Muetze (giZMo) discussed in a 2004 assembly presentation.
+Chapter 4: Integrated ad
+10:0510 minutes, 5 secondsBut before that, the same is true in designing a lot of things, including websites. That's why SquareSpace has a multitude of clean and clear templates for you to choose from.
+10:1810 minutes, 18 secondsIf you've got an idea you want to grab people, then you don't want it to get lost because of poor design.
+10:2410 minutes, 24 secondsJust look at all these templates you can choose from. Pick the one you like and then effortlessly make it your own.
+10:3110 minutes, 31 secondsSquareSpace allows you to turn your site into a blog, a shop, a show case and you can even use it to setup email campaigns.
+10:4010 minutes, 40 secondsYou can get started as soon as this video is over, and then grab 10% off your first
+10:4610 minutes, 46 secondswebsite or custom domain using the link below.
+Chapter 5: Using external libraries
+11:0711 minutes, 7 secondsAnother clever trick is to employ standard Windows libraries and even fonts. This texture.
+11:1311 minutes, 13 secondsWell it's just the letter G, with a twirl, noise and bump map applied. To get more complex
+11:2211 minutes, 22 secondsand structured textures, just combine some of the simpler tiles, use multiplication routines
+11:2911 minutes, 29 secondsand make use of alpha channels to create defined objects such as the metal used on this sewer.
+11:3711 minutes, 37 secondsOn the fly creation of all this means that actually the game expands to occupy about
+11:4211 minutes, 42 seconds300MB of RAM when running, which is more typical of an actual FPS game from this era with prefabricated
+11:5111 minutes, 51 secondsgraphics, and that's because, once the graphics are actually created and posed to us as images. Well, they consume the same amount of memory as images.
+12:0112 minutes, 1 secondIn addition to the lack of large assets, clever use of the standard Windows Dynamic Link Library
+12:0812 minutes, 8 secondsset, for window management, graphics and memory, allows a lot of code to be, farmed out, outsourced,
+12:1512 minutes, 15 secondssaving space that might usually be taken up with custom code. Of course this includes
+Chapter 6: Bump maps and meshes
+12:2112 minutes, 21 secondsthe use of Microsoft DirectX, which was utilised extensively, including it's lighting model
+12:2812 minutes, 28 secondsand pixel shading abilities. In fact these could be combined with texture bump maps themselves
+12:3412 minutes, 34 secondsto create accurate lighting effects with minimal further work. It's for this reason that you'll find bump maps employed throughout the game, even where they're not strictly necessary,
+12:4412 minutes, 44 secondssuch as on the weapons, as it just creates a more pleasing level of light reflection.
+12:5012 minutes, 50 secondsBut what do all these textures wrap around? Well, that's the job of mesh generation. Using
+12:5612 minutes, 56 secondsbasic three dimensional shapes such as cubes, spheres and oblongs, textures can be applied
+13:0213 minutes, 2 secondsand then similar deformation procedures can be applied to these models. One of these is
+13:0813 minutes, 8 secondsa simple bend. It creates a much more realistic environment and that's why you'll see a long
+13:1413 minutes, 14 secondsof winding environments in this very linear game map. The use of a linear level again,
+13:2113 minutes, 21 secondsa space saving necessity. But the winding and bending of it, creates the illusion of a more diversive playfield. ///////////////////
+Chapter 7: Tools of the trade (Werkkzeug)
+13:3113 minutes, 31 secondsAll these elements are applied in Werkkzeug using operators. Some operators will create
+13:3613 minutes, 36 secondsmeshes, others will create textures, others will apply effects like blur and bump, others
+13:4313 minutes, 43 secondswill apply distortions or add bends. Everything is an operator, and by stacking these operators
+13:4913 minutes, 49 secondson top of one another and forming connections in the Operator Stacking Environment created
+13:5513 minutes, 55 secondsby Chaos, it provided a visual way of creating the world, which could be seen in real time
+14:0114 minutes, 1 secondthrough a preview window. This is actually version 1.2 of it I'm using here, and you
+14:0714 minutes, 7 secondscan see how you can add particle operators, with transform operators, a material operator and finally some camera and time operators to make the view spin round, to get this output.
+14:2114 minutes, 21 secondsTools like this sped up the development process massively, producing light-weight, efficient
+14:2614 minutes, 26 secondscode without creating it from scratch. The beauty is, this tool can be used for almost
+14:3214 minutes, 32 secondseverything in the game engine, including characters. The character models draw from fr-030: candytron,
+Chapter 8: Character modelling
+14:4014 minutes, 40 secondsand again employ the use of primitive shapes stuck onto one another. The Operator Stacking System could also be used to manipulate shapes, combined with movement operators to create
+14:5114 minutes, 51 secondsfully animated models. The only problem being, the movement was mostly based on linear ramps,
+14:5714 minutes, 57 secondssuch as pivoting a leg forward, pivoting the next leg forward, and so on, but it looked,
+15:0315 minutes, 3 secondsjanky and dated, or in their words; like N64 character models. I mean come on, it as 2004,
+15:2015 minutes, 20 secondswe've gone wayyyy past that! The solution to this was to introduce trigger operators. For example, if you move a leg forward, an arm movement would then trigger.
+15:3115 minutes, 31 secondsThis allowed for slightly better looking characters, and it's also why the foes have massive arms,
+15:3715 minutes, 37 secondsor multiple legs. By drawing more attention to these reactive parts, these creatures look more natural and flowing, than if you just witnessed singular leg movements.
+15:5115 minutes, 51 secondsAlthough all the textures are created in the loading sequence, there's still a lot of real
+15:5815 minutes, 58 secondstime processing going on and the operator based animation, combined with the complexity
+16:0316 minutes, 3 secondsof the world meant you'd need something BEEFY, like an Intel Pentium 3 1.5GHz, half a gig
+16:1116 minutes, 11 secondsof RAM and an Nvidia GeForce 4 Ti to play the game smoothly. We're talking high specs for 2004, but boy was it worth it.... ////////////////////
+16:2216 minutes, 22 secondsWell, kinda. We can explore the gameplay a bit later....
+16:3116 minutes, 31 secondsSo that's most of the space saving taken care of, But we're talking compressing all of this
+Chapter 9: Reducing the code size
+16:4016 minutes, 40 secondsinto 96KB. This means that even with textures done away with, the coding itself needs to
+16:4716 minutes, 47 secondsbe ridiculously small and compact... and for a team of developers and designers, working
+16:5316 minutes, 53 secondspart time, this fact alone meant the game almost didn't make it into the competition at all. In a post entitled "Metaprogramming for madmen",
+17:0317 minutes, 3 secondsThe ryg blog details the endeavour from Fabian Giesen's  perspective and you can feel the intensity of those last few weeks bursting through the pages.
+17:1317 minutes, 13 seconds"While being a nice technical challenge, it was a complete failure as far as the game side was concerned... we very nearly missed the 96k limit too"
+17:2217 minutes, 22 seconds"Our most serious 64k [demos] were somewhere around 70-80k a few weeks before they were
+17:2817 minutes, 28 secondssupposed to be released. The last 2 weeks usually ended up turning into a frenetic rush to simultaneously get the thing actually things and make it fit within the size limit"
+17:3817 minutes, 38 seconds"there's 3 different steps to making sure you get small code. 1) Architecture; design the code in a way that enables it to be small. 2) Evicting ballast; there are going to be
+17:4817 minutes, 48 secondswhole paths of code that are just not getting used. 3) Detail work; it basically boils down to figuring out which functions are larger than they should be and what you can do to
+17:5817 minutes, 58 secondsmake them smaller" ///////// I actually had a chance to speak to Fabian about implementing the architecture and specifically
+18:0518 minutes, 5 secondsthe 3D engine; the code of which is available on github; and although the coding was a crucial
+18:1218 minutes, 12 secondselement to get right here, he downplayed it's significance, in terms of game engine, compared
+18:1818 minutes, 18 secondsto the graphical work. Ultimately it boils down to having some arrays in memory the GPU can access, and then periodically give the GPU a command to draw from those arrays.
+18:3018 minutes, 30 secondsDue to the limitations of the Pixel Shader 1 hardware, it was imperative to have a robust
+18:3618 minutes, 36 secondssystem for sorting draw commands, and efficiencies could be made through the level design; because
+18:4218 minutes, 42 secondslevels are just a series of connected rooms and corridors, anything not in the player's room can only be seen through a doorway, meaning a lot of the world didn't need to to be drawn.
+18:5318 minutes, 53 secondsReally, the main bulk of the 3D engine is memory, resource and lifetime management and
+18:5918 minutes, 59 secondsgetting this as trim and efficient as possible. This is almost all standard C++ code, compiled
+19:0819 minutes, 8 secondsin "optimise for size" mode and making use of Visual C++'s function-level linking, which
+19:1419 minutes, 14 secondsputs each function in it's own section and only links and compiles functions that actually
+19:2019 minutes, 20 secondsget referenced, which we'll get to in a bit. Chunks of inline code are written in assembly,
+19:2519 minutes, 25 secondsalong with the inclusion of assembly source files, mainly for speed and to reduce dependencies,
+19:3119 minutes, 31 secondsnegating the need for chunkier C++ libraries. Interestingly, most of the development time
+19:3819 minutes, 38 secondswas actually developing the tools such as Werkkzeug for the artists, fiver2 and giZMo to use. It's also interesting to note that kkrieger
+19:4719 minutes, 47 secondswas made on the cusp of systems moving to 64 bit, and one of the biggest constraints
+19:5319 minutes, 53 secondsfaced by the team, was the 2GB limit of 32 bit systems of the time. Given that the tools
+19:5919 minutes, 59 secondsand content editing would consume 1.5GB of RAM alone, with another 400MB for the game
+20:0620 minutes, 6 secondsto run on top of that. These guys were really up pushing the limits of conventional desktop
+20:1220 minutes, 12 secondsPCs at the time. This might be a 96KB game, but it chunks out hugely when written out
+20:1920 minutes, 19 secondsinto memory. So, the architecture itself could be developed fairly normally, but the next part; evicting ballast and detail work would be crucial in
+20:2920 minutes, 29 secondsgetting in under size. The first playable versions of kkrieger were 120KB, so it was
+Chapter 10: Detail work
+20:3620 minutes, 36 secondsdown to these steps to shave off those extra precious KB, and a lot of this had to be done pretty close to the wire, again by developing tools to do the heavy lifting.
+20:4820 minutes, 48 secondsSo was in the final days, with time rapidly running out, that Chaos created a parser (named
+20:5520 minutes, 55 secondslekktor) to go through the C++ code and essentially find anything that was redundant. Broadly
+21:0121 minutes, 1 secondspeaking here's how that worked. ///////// Here's an IF statement. Now you'll have to forgive me, this is pulled from ryg's blog,
+21:1021 minutes, 10 secondsit's been a while since I was knee deep in any form of C coding. But the parser would
+21:1721 minutes, 17 secondsrun through each statement, numbering as it went; leaving a trail of breadcrumbs. This
+21:2321 minutes, 23 secondswould highlight any parts of code that weren't being executed. In this IF statement it was determined that MSM_SUB and MSM_SETNOT only get called if the variable STATE is true.
+21:3521 minutes, 35 secondsTherefore the IF statements nested here are redundant.
+21:4021 minutes, 40 secondsThat code would then be replaced with IF(0) if the path is never taken, or IF(1) if it's
+21:4621 minutes, 46 secondsalways taken, which essentially renders each IF redundant. This find and replace, to simplify,
+21:5521 minutes, 55 secondswould work through the entire program, and then upon compiling into an executable, the
+22:0122 minutes, 1 secondcompiler itself would recognise this and strip out the logic queries completely. Saving precious
+22:1022 minutes, 10 secondsbytes. This had to be done with a fine comb throughout the entire code to shave those few extra kilobytes off.
+22:2122 minutes, 21 secondsAs you might imagine, the upshot of this was that actually, this forced a few bugs into the game. Because to determine the paths which weren't executed, the game had to be tested,
+22:3222 minutes, 32 secondsand during that testing if no one decided for example to try pressing the UP arrow on menu screen, the pathway to trigger that action would be stripped out... meaning you could
+22:4222 minutes, 42 secondsno longer press up on the menu screen. It also meant that some collision detection was
+22:4722 minutes, 47 secondsremoved, as it was never triggered during test runs. These issues did actually creep into the first compacted versions, and some remained in the released beta. Basically this was code stripping at it's most desperate and also dangerous.
+Chapter 11: Compression
+23:0323 minutes, 3 secondsThe final step was to use an executable packer to compress the file down as much as possible.
+23:0923 minutes, 9 secondsIn this case an in house utility called kkrunchy, which utilised a similar compression standard
+23:1523 minutes, 15 secondsto ZIP files, but had extra functionality, like being able to tell you how well certain coded functions would compress, allowing final tweaks to be made beforehand.
+23:2623 minutes, 26 secondsOK, look, this is dramatically oversimplifying it, because crunching down, or packing an
+23:3223 minutes, 32 secondsexecutable has been one of the most important and intensively developed parts of the demo community for years. How do you think crackers got so many games on a single floppy disk?!
+23:4423 minutes, 44 secondsIn kkrunchy's case, the magic is performed by a package created by ryg called DisFilter,
+23:5223 minutes, 52 secondswhich disassembles the binary x86 code and compacts the LZMA compression by an extra
+23:5823 minutes, 58 seconds20%, on average. But compression is an entire subject in itself, so what's important here is that this cruncher is what got kkreiger under the required size.
+24:1124 minutes, 11 secondsThe upshot of all this was that the game came in at just under 96KB in literally the final
+24:1824 minutes, 18 secondshours before the competition, allowing it to grab the event and indeed the internet,
+24:2424 minutes, 24 secondsshortly after, by storm. I mean come on, this is an incredible feat of problem solving and
+24:3224 minutes, 32 secondscoding, especially for a team working solely in their spare time.
+Chapter 12: Gameplay
+24:4024 minutes, 40 secondsSo, of course we have the odd bug such as getting stuck in doors, enemies getting stuck,
+24:4824 minutes, 48 secondsand there are lots of elements that the team wanted to improve upon, including the addition of light maps, better level design, a brighter environment (*TFT SCREEN ANICDOTE*), and the
+24:5724 minutes, 57 secondstextures having less contrast. But it's playable. It feels coherent for a shooter of that era.
+25:0525 minutes, 5 secondsWhat I find really interesting is how Thomas says he almost felt like he was peering into
+25:1225 minutes, 12 secondsthe Matrix by the end. Seeing the real world just like Kkrieger, as simply being made up
+25:1725 minutes, 17 secondsof algorithms and mathematical shapes and models, which of course it is. If that's not
+25:2325 minutes, 23 secondsfood for thought, I don't know what is. Unfortunately, although promised, an updated,
+Chapter 13: kkrieger final
+25:2925 minutes, 29 secondsfinished version of the game with multiple levels, never emerged. This version was hoped
+25:3425 minutes, 34 secondsto clock in at 120KB, but given the cat was already truly out of bag, anything released
+25:4125 minutes, 41 secondsafterwards would have been anti-climatic, and I completely understand why the team never felt enthused enough to revisit it. That's not to say they didn't do ANY work
+25:5125 minutes, 51 secondson it though, and indeed, some source code does exist for kkrieger Final. I'm actually
+25:5725 minutes, 57 secondstalking to ryg about getting a version of it up and running as I type this. If that happens, stay tuned on on my second channel B:\Nostalgia Nerd for a playthrough, because
+26:0726 minutes, 7 secondsthat will be AMAZING. But ultimately, it was an experiment; these
+26:1326 minutes, 13 secondswere demoscene coders, who enjoyed the thrill of creating something that pushed the limits
+26:1926 minutes, 19 secondsof the current hardware, that dazzled the senses, and although KKRieger had certainly done that, the gameplay aspect of it was really more of a novelty than anything else.
+26:3226 minutes, 32 secondsIt was hoped more could come of it and .theprodukkt did attempt to package the KKRieger engine
+26:3926 minutes, 39 secondsup and sell it commercially, but I get the feeling that the team weren't really behind this idea, and in fact ryg spells that out clearly on his blog. The demo team did make
+Chapter 14: TheProdukkt is no more
+26:4926 minutes, 49 secondsa few more demos, including the incredible fr-041: debris, which clocked in at just 177KB,
+26:5726 minutes, 57 secondsbut .theprodukkt, as an entity was officially disbanded in 2011. Leaving KKRieger as an
+27:0427 minutes, 4 secondsincredible showcase at a time when most games were enjoying the new freedom of cheaper storage
+27:1027 minutes, 10 secondsand getting larger rather than smaller. This whole experience really makes me miss
+27:1627 minutes, 16 secondsthe bottlenecks of older systems. I mean, even more so than I already do. They demanded that developers be much more efficient and creative with their visions than the more
+27:2627 minutes, 26 secondsmindless, high level freedom that current technology offers. So I find it soul warming
+27:3227 minutes, 32 secondsthat demo scene coders were still propelling  these ideas forward into the 00's and even
+27:3827 minutes, 38 secondsstill into today, whether it's to save space or just speed up a game engine. It's just
+27:4427 minutes, 44 secondsfascinating to be given constraints and then create something as impressive as possible
+27:4927 minutes, 49 secondswithin them. That's what .kkrieger does, and it's why so many of us, myself included, adore the vintage hardware and the limitations is still imposes.
+Chapter 15: Credits
+28:0228 minutes, 2 secondsI've been Nostalgia Nerd. Toodleoo
+

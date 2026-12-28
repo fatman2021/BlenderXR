@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WorkspacesManager, StorageLike } from './workspacesEngine';
+import { solveVfxCameraTrack } from './workspaceEditors';
+import { ComfyGraph } from './comfyGraph';
 
 function createMemoryStorage(): StorageLike {
   const map = new Map<string, string>();
@@ -106,3 +108,81 @@ test('Compositor directional blur keyframe evaluation interpolates across frames
   mgr.setCompositorBlurKeyframe(40, 12);
   assert.equal(mgr.evaluateCompositorBlurAtFrame(40), 12);
 });
+
+test('no separate ai_studio tab exists and stale saved ai_studio tabs are stripped cleanly', () => {
+  const mgr = new WorkspacesManager();
+  assert.equal(mgr.tabs.some((t) => (t.kind as string) === 'ai_studio'), false);
+
+  const storage = createMemoryStorage();
+  storage.setItem(
+    'blender_xr_startup_file_v1',
+    JSON.stringify({
+      version: 1,
+      activeTabId: 'ai_studio',
+      tabs: [
+        { id: 'layout', label: 'Layout', kind: 'layout' },
+        { id: 'ai_studio', label: 'AI Studio', kind: 'ai_studio' },
+        { id: 'scripting', label: 'Scripting', kind: 'scripting' },
+      ],
+    })
+  );
+  const loaded = new WorkspacesManager(storage);
+  assert.deepEqual(
+    loaded.tabs.map((t) => t.kind),
+    ['layout', 'scripting']
+  );
+  assert.equal(loaded.activeTabId, 'layout');
+});
+
+test('solveVfxCameraTrack is deterministic and computes real reprojection residuals', () => {
+  const base = [
+    { id: 1, x: 0.25, y: 0.3, error: 0, active: true },
+    { id: 2, x: 0.75, y: 0.3, error: 0, active: true },
+    { id: 3, x: 0.25, y: 0.7, error: 0, active: true },
+    { id: 4, x: 0.75, y: 0.7, error: 0, active: true },
+  ];
+  const r1 = solveVfxCameraTrack(base, 960, 540);
+  const r2 = solveVfxCameraTrack(base, 960, 540);
+  assert.deepEqual(r1, r2);
+  assert.ok(r1.avgErrorPx > 0 && r1.avgErrorPx < 5);
+  assert.ok(r1.fovDeg >= 24 && r1.fovDeg <= 92);
+
+  // Moving a marker changes solved center/spread/residual deterministically
+  const shifted = [
+    ...base.slice(0, 3),
+    { id: 4, x: 0.92, y: 0.88, error: 0, active: true },
+  ];
+  const r3 = solveVfxCameraTrack(shifted, 960, 540);
+  assert.notEqual(r3.cx, r1.cx);
+  assert.notEqual(r3.fovDeg, r1.fovDeg);
+
+  // Empty active set yields clean zeroed output
+  const empty = solveVfxCameraTrack(base.map((m) => ({ ...m, active: false })));
+  assert.equal(empty.avgErrorPx, 0);
+  assert.equal(empty.maxErrorPx, 0);
+});
+
+test('ComfyGraph executes and generates BASIC for dynamically added nodes without hardcoded IDs', () => {
+  const g = new ComfyGraph();
+  g.nodes = [];
+  g.connections = [];
+  g.addNode('HARDWARE', 'Custom VGPU Display');
+  g.addNode('3D_SCENE', 'Custom Robot Scene');
+  g.addNode('SHADING', 'Custom Cycles Path Tracer');
+  g.addNode('AI_MEDIA', 'Procedural Poster Render');
+  g.addNode('LOGIC', 'Custom Redstone Bulb Gate');
+
+  const cmds = g.buildLiveExecutionCommands();
+  assert.ok(cmds.some((c) => c.startsWith('OUT 56000,')), `Expected VGPU command, got: ${JSON.stringify(cmds)}`);
+  assert.ok(cmds.some((c) => c.startsWith('SYS 49408,')), `Expected 3D_SCENE command, got: ${JSON.stringify(cmds)}`);
+  assert.ok(cmds.some((c) => c.startsWith('BLENDER GEN CYCLES')), `Expected SHADING command, got: ${JSON.stringify(cmds)}`);
+  assert.ok(cmds.some((c) => c.startsWith('SCENE BUILD ')), `Expected LOGIC command, got: ${JSON.stringify(cmds)}`);
+  assert.ok(cmds.some((c) => c.includes('AI_MEDIA NODE:')), `Expected AI_MEDIA command, got: ${JSON.stringify(cmds)}`);
+
+  const basic = g.generateManhattanBasicCode();
+  assert.ok(basic.includes('OUT 56000,'));
+  assert.ok(basic.includes('SYS 49408,'));
+  assert.ok(basic.includes('BLENDER GEN CYCLES'));
+  assert.ok(basic.includes('WORCESTER EXASCALE & AI MEDIA'));
+});
+

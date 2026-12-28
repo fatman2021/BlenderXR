@@ -10,13 +10,14 @@ import {
 } from './curveWorkflowTools';
 import { getPlaceableRedstoneBlocks } from './blenderRedstoneTools';
 import type { ObjectPhysicsDomainRole } from './unifiedPhysicsEngine';
+import { BlenderSimSuiteUI } from './blenderSimSuiteUI';
 import type { Facing6, VoxelBlockType } from './redstoneVoxelEngine';
 import { CollectionsManager, SCENE_COLLECTION_ID } from './collectionsEngine';
 import { RoboticArmRig } from './roboticArm';
 import { SculptEngine } from './sculptEngine';
 import { ShaderNodeGraph } from './shaderNodes';
 import { AnimationEngine } from './animationEngine';
-import { ManhattanCore } from './manhattanCore';
+import { ManhattanCore, buildProceduralCanvasScript } from './manhattanCore';
 import { RaytracerEngine, OPTICAL_RENDER_PROFILES, type OpticalRenderProfile } from './raytracerEngine';
 import {
   buildSystemHealthSnapshot,
@@ -26,6 +27,21 @@ import {
 import { ComfyGraph } from './comfyGraph';
 import { WorcesterProject } from './worcesterProject';
 import { RedstoneLabView, type RedstoneLiveSyncOptions, type SimulatorEngineMode } from './redstoneLabView';
+import {
+  AI_FORMAT_LIST,
+  isValidAiFormat,
+  parseAiSceneBlueprint,
+  type AiArtifactFormat,
+  type AiScenePrimitive,
+} from './aiContentEngine';
+import {
+  downloadAiArtifact,
+  downloadTextFile,
+  requestAiCreate,
+  requestAiEdit,
+  requestAiMerge,
+  requestGeminiScene3D,
+} from './aiClient';
 import type { RedstoneColorMatrixPayload, ViewportSceneSnapshot } from './viewportTabSync';
 import type { WorkshopKind } from './merchantsJourneyEngine';
 import type { MerchantsJourneyOverlay } from './merchantsJourneyOverlay';
@@ -41,6 +57,12 @@ import {
   buildRelicV56RaytracerScript,
   resolveCliRedstoneCommand,
 } from './redstoneTabBridge';
+import { UniversalLabDrawer } from './universalLabDrawer';
+import {
+  UNIFIED_COMFY_GRAPHS,
+  UNIFIED_EXAMPLE_SCRIPTS,
+  UNIFIED_SHADER_GRAPHS,
+} from './studioUnifiedParity';
 import {
   WorkspacesManager,
   WORKSPACE_PRESET_CATALOG,
@@ -48,7 +70,33 @@ import {
 import { WorkspaceEditorsController } from './workspaceEditors';
 import { IspfEngine, ISPF_ACTION_BAR_ITEMS, PF_KEY_LEGEND } from './ispfEngine';
 import { RetroCompositor, extractDr16Theme, getThemeAssetBundle, RETRO_THEMES } from './retroCompositor';
-import { VideoPipelineEngine } from './videoPipeline';
+import {
+  MIN_PROCEDURAL_VIDEO_SECONDS,
+  VideoPipelineEngine,
+  buildGemini3DScenePrompt,
+  defaultSceneDescription3D,
+  drawApolloSceneFrame,
+  evaluateCinematicTimeline,
+  hashPromptSeed,
+  parseAudioCompositionSpec,
+  parseSceneDescription3D,
+  parseVisualSceneSpec,
+  scene3DToAiPrimitives,
+  scene3DToComfyNodePayload,
+  scene3DToPhysicsScenarioJson,
+  scene3DToRaytracerScript,
+  scene3DToRedstoneBlueprint,
+  scene3DToWorcesterBrief,
+  scene3dToVisualSceneSpec,
+  type GeometryPipelineMode,
+  type GraphicsQualityStandardId,
+  type ImageEditFilter,
+  type SceneDescription3D,
+  type SceneImportTarget,
+  type VisualSceneSpec,
+} from './videoPipeline';
+import { resolveGraphicsProfile } from './apolloGraphicsStandard';
+import { GEOMETRY_PIPELINE_PROFILES, resolveGeometryPipelineMode } from './aaaGeometryPipeline';
 
 import {
   PanelLayoutEngine,
@@ -211,6 +259,15 @@ export interface BlenderUIEvents {
   onKeyframeCompositorBlur?: () => void;
   onRunPythonScript?: (code: string, language?: PolyglotLanguage) => string[];
   onExecuteRaytracerScript?: (code: string, language?: PolyglotLanguage) => string[];
+  onSpawnAiSceneBlueprint?: (primitives: AiScenePrimitive[], title: string) => string[];
+  onSpawnDetailedScene3D?: (
+    desc: SceneDescription3D,
+    pipelineMode: GeometryPipelineMode,
+    qualityStandard: GraphicsQualityStandardId
+  ) => string[];
+  onGeometryPipelineChange?: (mode: GeometryPipelineMode) => void;
+  onExportLiveScene3D?: () => SceneDescription3D;
+  onGetViewportSceneSnapshot?: () => ViewportSceneSnapshot;
   onApplyPresetTexture?: (preset: string) => void;
   onViewportStageResize?: (rect: Rect) => void;
   onSwitchAREnvironment?: (index: number) => void;
@@ -319,6 +376,7 @@ export interface BlenderUIEvents {
   onRedstoneSyncTo3D?: () => void;
   onRedstoneExportJson?: () => void;
   onProjectPhysicsTo3D?: (title: string, points: Array<[number, number, number]>, colorHex: string) => void;
+  onBuildExampleScene?: (sceneId: string) => { ok: boolean; summary: string };
   onMaterialShaderChange?: (patch: {
     shaderType?: EditorShaderType;
     ior?: number;
@@ -393,6 +451,24 @@ export class BlenderUI {
   public activeSyslogFilter: 'all' | 'err' | 'hw' | 'jcl' = 'all';
   public isLyriaPlaying: boolean = false;
   private lyriaSourceNode: AudioBufferSourceNode | null = null;
+  private lastGeneratedMediaUrl: string | null = null;
+  private lastGeneratedMediaExt: string = 'png';
+  private lastGeneratedAudioUrl: string | null = null;
+  private videoFilterIdx: number = 0;
+  private videoMergeModeIdx: number = 0;
+  private activeVisualSpec: VisualSceneSpec | undefined = undefined;
+  private activeScene3d: SceneDescription3D | undefined = undefined;
+  private lastScenePreviewDataUrl: string | null = null;
+  private lastScenePreviewKey: string | null = null;
+  private lastScenePreviewImg: HTMLImageElement | null = null;
+  private activeVisualSeed: number = 42026;
+  private recentImageCacheIds: string[] = [];
+  private recentAudioCacheIds: string[] = [];
+  private lastCanvasAppScript: string = '';
+  private lastCanvasAppTitle: string = 'Orbital Resonance Simulator';
+  private canvasAppAnimFrame: number | null = null;
+  private canvasAppMouse = { x: 400, y: 230, down: false };
+  private activeWebmRecorderStop: (() => void) | null = null;
   public copperListInstructions: Array<{ type: 'WAIT' | 'MOVE' | 'SKIP'; x?: number; y?: number; addr?: number; value?: number }> = [
     { type: 'WAIT', x: 0, y: 50 },
     { type: 'MOVE', addr: 0xd020, value: 6 },
@@ -417,6 +493,7 @@ export class BlenderUI {
   private redstoneView!: HTMLElement;
   public redstoneLabView!: RedstoneLabView;
   public redstoneTabBridge!: RedstoneTabBridge;
+  public universalLabDrawer!: UniversalLabDrawer;
   private redstoneReturnSourceWs: WorkspaceMode | null = null;
   private locXEl: HTMLInputElement | null = null;
   private locYEl: HTMLInputElement | null = null;
@@ -439,6 +516,7 @@ export class BlenderUI {
   private statVertsEl: HTMLElement | null = null;
   private statFacesEl: HTMLElement | null = null;
   private statObjectsEl: HTMLElement | null = null;
+  private statPipelineEl: HTMLElement | null = null;
   private timelineSliderEl: HTMLInputElement | null = null;
   private currentFrameNumEl: HTMLElement | null = null;
   private animGraphBoxEl: HTMLElement | null = null;
@@ -548,6 +626,66 @@ export class BlenderUI {
     this.manhattanCore.onLightsChange = (lights) => {
       this.updateIndicatorLights(lights);
     };
+    this.manhattanCore.onGenerateImage = (prompt) => {
+      this.setCrtTab('multimedia');
+      const setVidStatus = (msg: string) => {
+        const el = this.container.querySelector('#video-pipeline-status');
+        if (el) el.textContent = msg;
+      };
+      setVidStatus(`Sending "${prompt}" to Gemini for 3D image scene description...`);
+      void this.renderImageWithGemini3D(prompt).then((out) => {
+        this.manhattanCore.addSpool(
+          'IMAGE',
+          `${out.modelLabel} (${out.entry.id}, 640x360, ${out.scene3d.objects.length} 3D objs): ${out.scene3d.summary}`,
+          `Gemini 3D Image: ${out.scene3d.title.slice(0, 36)}`
+        );
+        this.appendCrtOutput(
+          `\n[${out.fromGemini ? 'GEMINI 3D IMAGE' : 'FALLBACK 3D IMAGE'} · ${out.modelLabel}] "${out.scene3d.title}" (${out.scene3d.objects.length} objects, ${out.scene3d.environment}) -> ${out.entry.id}\n${out.scene3d.summary}\n${out.error ? `Note: ${out.error}\n` : ''}READY.\n`
+        );
+        this.renderSpoolCards();
+      });
+      return { width: 640, height: 360, model: 'Gemini → Three.js PBR 3D (rendering)' };
+    };
+    this.manhattanCore.onGenerateVideo = (prompt) => {
+      const promptEl = this.container.querySelector('#video-ai-prompt') as HTMLInputElement | null;
+      if (promptEl) promptEl.value = prompt;
+      const durEl = this.container.querySelector('#select-video-duration') as HTMLSelectElement | null;
+      const durSec = Math.max(MIN_PROCEDURAL_VIDEO_SECONDS, Number(durEl?.value || MIN_PROCEDURAL_VIDEO_SECONDS));
+      this.setCrtTab('multimedia');
+      this.recordMultimediaWebmWithGemini(prompt, durSec);
+      return {
+        status: `Sending "${prompt}" to Gemini for 3D video scene description, then recording ${durSec}s non-repeating 3-act Three.js PBR WebM in Multimedia tab.`,
+      };
+    };
+    this.manhattanCore.onGenerateCanvas = (prompt, isApp, script) => {
+      this.lastCanvasAppScript = script;
+      this.lastCanvasAppTitle = prompt;
+      this.setCrtTab('canvas');
+      this.runCanvasAppDemo();
+      return {
+        status: `${isApp ? 'Interactive Canvas App' : 'Canvas 2D script'} running live on Canvas tab for "${prompt}".`,
+      };
+    };
+    this.manhattanCore.onRunResearch = (prompt) => {
+      this.retroCompositor.logSystemEvent('INFO', `Research dispatched to Gemini: "${prompt}"`, 'Agent');
+      void requestAiCreate(
+        `Write a concise, well-structured technical research brief (Markdown, <= 350 words) on: "${prompt}". Separate verified principles from engineering assumptions.`,
+        'markdown'
+      )
+        .then((rec) => {
+          this.manhattanCore.addSpool('RESEARCH', rec.content, `Gemini Research: ${prompt.slice(0, 42)}`);
+          this.appendCrtOutput(`\n[GEMINI RESEARCH · ${rec.model}]\n${rec.content}\nREADY.\n`);
+          this.renderSpoolCards();
+        })
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : 'Research request failed.';
+          this.appendCrtOutput(`\n?RESEARCH ERROR: ${msg}\nREADY.\n`);
+        });
+      return { status: `Sent live Gemini research query for "${prompt}". Output will appear in Console & Spool.` };
+    };
+    this.manhattanCore.onJclJobSubmitted = (job) => {
+      this.ispfEngine.recordJesJob(job);
+    };
     this.animEngine.onClipsChange = () => {
       this.renderPresetClipsUI();
       this.renderKeyframeMarkers();
@@ -590,6 +728,8 @@ export class BlenderUI {
                   <div class="menu-separator"></div>
                   <div class="menu-action" id="act-export-obj">Export Wavefront (.obj)</div>
                   <div class="menu-action" id="act-export-gltf">Export glTF (.glb)</div>
+                  <div class="menu-separator"></div>
+                  <div class="menu-action" id="act-export-to-workspace">Export Scene to Workspace…</div>
                 </div>
               </div>
 
@@ -760,6 +900,10 @@ export class BlenderUI {
             <button type="button" class="topbar-ar-pill" id="btn-topbar-redstone-bridge" title="Open Redstone Lab Overworld from Blender XR without cross-contamination">
               <span>Overworld ↗</span>
             </button>
+            <button type="button" class="topbar-ar-pill" id="btn-topbar-lab-creator" title="Open Universal Redstone &amp; Physics Creator from any workspace">
+              <span class="material-symbols-outlined" style="font-size:14px;">science</span>
+              <span>RS / Physics</span>
+            </button>
             <button type="button" class="topbar-ar-pill" id="btn-topbar-ar-sim" title="Toggle AR Simulations & XR Panel">
               <span class="material-symbols-outlined" style="font-size:14px;">view_in_ar</span>
               <span id="topbar-ar-label">AR: Studio</span>
@@ -899,6 +1043,19 @@ export class BlenderUI {
                   <option value="face">Face</option>
                   <option value="volume">Volume</option>
                 </select>
+                <div class="viewport-header-sep"></div>
+                <span class="viewport-header-label">Export:</span>
+                <select id="viewport-export-target" class="blender-select" aria-label="Export Blender XR Scene Target Workspace" title="Choose target workspace for Export Scene" style="max-width:142px; font-size:11px;">
+                  <option value="mainframe" selected>Mainframe &amp; CRT</option>
+                  <option value="all">All Workspaces</option>
+                  <option value="comfy">ComfyUI Graph</option>
+                  <option value="raytracer">Raytracer &amp; Scripts</option>
+                  <option value="scripting">Scripting Editor</option>
+                  <option value="worcester">Worcester Exascale</option>
+                  <option value="redstone">Redstone Lab</option>
+                  <option value="physics">Physics Playground</option>
+                </select>
+                <button type="button" class="header-btn" id="btn-viewport-export-scene" style="background:#0284c7; color:#f0f9ff; border-color:#38bdf8; font-weight:600; white-space:nowrap; height:24px; display:inline-flex; align-items:center; padding:0 9px; font-size:11px;" title="Export live Blender XR 3D scene to the selected workspace">Export Scene</button>
                 <div class="edit-mode-bar hidden" id="edit-mode-bar">
                   <div class="viewport-header-sep"></div>
                   <span class="viewport-header-label">Edit:</span>
@@ -1188,6 +1345,18 @@ export class BlenderUI {
                   <button class="crt-btn" id="btn-crt-disasm">DISASM (U)</button>
                   <span class="crt-mf-badge" id="mainframe-scene-sync-pill" style="margin-left:auto;">3D: 3 objs · material</span>
                   <button type="button" class="crt-btn" id="btn-mainframe-redstone-bridge" title="Access Redstone Lab Overworld without altering $C000">Overworld ↗</button>
+                  <button type="button" class="crt-btn" id="btn-mainframe-lab-creator" title="Open Universal Redstone &amp; Physics Creator">RS / Physics Lab</button>
+                  <select id="select-mainframe-export-target" class="crt-mf-select" aria-label="Export Scene Target Workspace" style="font-size:11px;">
+                    <option value="blender" selected>Blender XR</option>
+                    <option value="all">All Workspaces</option>
+                    <option value="comfy">ComfyUI Graph</option>
+                    <option value="raytracer">Raytracer &amp; Scripts</option>
+                    <option value="scripting">Scripting Editor</option>
+                    <option value="worcester">Worcester Exascale</option>
+                    <option value="redstone">Redstone Lab</option>
+                    <option value="physics">Physics Playground</option>
+                  </select>
+                  <button type="button" class="crt-btn btn-action" id="btn-mainframe-export-scene" style="background:#0284c7; color:#f0f9ff; border-color:#38bdf8; font-weight:600; white-space:nowrap;" title="Export active scene to Blender XR or selected workspace">Export Scene</button>
                   <button type="button" class="crt-btn" id="btn-mainframe-focus-3d" title="Return to 3D Viewport">Focus 3D</button>
                   <canvas id="mainframe-mini-3d-canvas" width="96" height="54" style="border:1px solid #334155; border-radius:3px; background:#090d16; flex-shrink:0;"></canvas>
                 </div>
@@ -1303,14 +1472,18 @@ READY.
                           <div class="crt-registers-grid" id="crt-registers-grid"></div>
                         </div>
                         <div class="crt-dbg-box" style="margin-top:8px;">
-                          <div class="crt-dbg-header-row">
+                          <div class="crt-dbg-header-row" style="flex-wrap:wrap; gap:4px;">
                             <span class="crt-dbg-title">MEMORY DISASSEMBLY / DUMP</span>
-                            <div style="display:flex; gap:4px; align-items:center;">
-                              <input type="text" id="dbg-addr-input" class="crt-mf-input crt-jcl-short" value="C000" style="font-size:11px;" />
+                            <div style="display:flex; gap:4px; align-items:center; flex-wrap:wrap;">
+                              <input type="text" id="dbg-addr-input" class="crt-mf-input crt-jcl-short" value="0800" style="font-size:11px;" />
                               <button type="button" class="crt-btn" id="btn-dbg-goto">Jump</button>
                               <button type="button" class="crt-btn" id="btn-dbg-disasm">Disasm</button>
+                              <button type="button" class="crt-btn" id="btn-dbg-step" title="Execute 1 real 6502 opcode at PC">Step</button>
+                              <button type="button" class="crt-btn btn-action" id="btn-dbg-go" title="Run 6502 code from address until BRK or breakpoint">Go</button>
+                              <button type="button" class="crt-btn" id="btn-dbg-break" title="Toggle breakpoint at address">Break</button>
                             </div>
                           </div>
+                          <div id="dbg-breakpoints-label" style="font-size:10px; color:#94a3b8; padding:2px 0 4px;">Breakpoints: none</div>
                           <pre class="crt-mem-dump-pre" id="crt-debugger-mem-dump"></pre>
                         </div>
                       </div>
@@ -1356,12 +1529,24 @@ READY.
                     <div class="crt-syslog-feed" id="tab-syslog-feed"></div>
                   </div>
 
-                  <!-- 7. AI CACHE TAB: Visual Procedural Asset Cache -->
+                  <!-- 7. AI CACHE TAB: Read-Only Asset Cache Viewer -->
                   <div class="crt-tab-panel hidden" id="tab-panel-aicache">
-                    <div class="crt-tab-toolbar">
+                    <div class="crt-tab-toolbar" style="flex-wrap:wrap; gap:6px;">
                       <span class="crt-tab-title">VGPU Procedural Textures &amp; AI Asset Cache</span>
-                      <div class="crt-tab-actions">
-                        <span class="crt-label" id="aicache-stats-label">5 Buffers Active</span>
+                      <div class="crt-tab-actions" style="flex-wrap:wrap; gap:4px;">
+                        <label for="select-aicache-export-target" class="crt-label">TARGET:</label>
+                        <select id="select-aicache-export-target" class="crt-mf-select" style="font-size:11px;">
+                          <option value="blender" selected>Blender XR (Main 3D)</option>
+                          <option value="all">All Workspaces</option>
+                          <option value="mainframe">Mainframe &amp; CRT</option>
+                          <option value="comfy">ComfyUI Graph</option>
+                          <option value="raytracer">Raytracer &amp; Scripts</option>
+                          <option value="scripting">Scripting Editor</option>
+                          <option value="worcester">Worcester Exascale</option>
+                          <option value="redstone">Redstone Lab</option>
+                          <option value="physics">Physics Playground</option>
+                        </select>
+                        <span class="crt-label" id="aicache-stats-label">2 Buffers Active</span>
                         <button type="button" class="crt-btn btn-action" id="btn-aicache-refresh">Refresh Cache</button>
                       </div>
                     </div>
@@ -1372,21 +1557,75 @@ READY.
                   <div class="crt-tab-panel hidden" id="tab-panel-multimedia">
                     <div class="crt-multimedia-layout">
                       <div class="crt-video-viewport-box">
-                        <div class="crt-tab-toolbar">
-                          <span class="crt-tab-title">Video Pipeline: Apollo 1985 Procedural Rendering Engine</span>
-                          <div class="crt-tab-actions">
-                            <label for="select-video-mode" class="crt-label">MODE:</label>
-                            <select id="select-video-mode" class="crt-mf-select">
-                              <option value="auto" selected>Auto (Fallback Hierarchy)</option>
-                              <option value="threejs">Three.js Procedural (32 Prim / 10k Poly)</option>
-                              <option value="webgl">WebGL PBR Pipeline</option>
-                              <option value="canvas">Canvas Procedural Raster</option>
-                              <option value="imagen">Imagen (4s / 4 fpm Verified)</option>
-                              <option value="veo">Veo (Verified Scene Stream)</option>
-                            </select>
+                        <div class="crt-tab-toolbar" style="flex-wrap:wrap; gap:6px;">
+                          <span class="crt-tab-title">Video Pipeline: Target AAA PBR (Min: Apollo/Domain 1985)</span>
+                          <div class="crt-tab-actions" style="flex-wrap:wrap; gap:6px; align-items:center;">
+                            <span style="display:inline-flex; align-items:center; gap:3px; white-space:nowrap;">
+                              <label for="select-video-quality" class="crt-label">STANDARD:</label>
+                              <select id="select-video-quality" class="crt-mf-select" title="Graphics quality standard: Target Modern AAA PBR vs Minimum Apollo/Domain 1985 hardware baseline">
+                                <option value="aaa_production" selected>Target: Modern AAA PBR</option>
+                                <option value="apollo_dn660a">Min: Apollo DN660A (16 MB)</option>
+                                <option value="apollo_dn560">Min: Apollo DN560 (68020)</option>
+                                <option value="apollo_dn550">Min: Apollo DN550 (68010)</option>
+                                <option value="apollo_dn330">Min: Apollo DN330 (Mono)</option>
+                              </select>
+                            </span>
+                            <span style="display:inline-flex; align-items:center; gap:3px; white-space:nowrap;">
+                              <label for="select-video-pipeline" class="crt-label">PIPELINE:</label>
+                              <select id="select-video-pipeline" class="crt-mf-select" title="Geometry scaling pipeline: Virtualized micro-polygon clusters vs Traditional LOD0–LOD4">
+                                <option value="virtualized_clusters" selected>Virtualized Geometry (Clusters)</option>
+                                <option value="traditional_lod">Traditional LOD (LOD0–LOD4)</option>
+                              </select>
+                            </span>
+                            <span style="display:inline-flex; align-items:center; gap:3px; white-space:nowrap;">
+                              <label for="select-video-mode" class="crt-label">MODE:</label>
+                              <select id="select-video-mode" class="crt-mf-select">
+                                <option value="auto" selected>Auto (Fallback)</option>
+                                <option value="threejs">Three.js PBR</option>
+                                <option value="webgl">WebGL PBR</option>
+                                <option value="canvas">Canvas Raster</option>
+                                <option value="imagen">Imagen (Fallback)</option>
+                                <option value="veo">Veo (Fallback)</option>
+                              </select>
+                            </span>
                             <button type="button" class="crt-btn btn-action" id="btn-video-play-toggle">Play</button>
                             <button type="button" class="crt-btn" id="btn-video-reset">Reset</button>
                           </div>
+                        </div>
+                        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:5px; padding:6px 10px; background:#0b1220; border-bottom:1px solid #1e293b;">
+                          <input type="text" id="video-ai-prompt" class="blender-input" style="flex:1 1 100%; width:100%; min-width:180px; padding:5px 8px; font-size:11px;" placeholder="Describe any 3D scene (Gemini converts it to PBR 3D for images &amp; 15s+ video)..." autocomplete="off" />
+                          <button type="button" class="crt-btn btn-action" id="btn-video-ai-direct" style="background:#d97706; color:#0f172a; border-color:#f59e0b; font-weight:600;" title="Ask Gemini for a full 3D PBR scene description and render PNG">AI Direct + Render</button>
+                          <button type="button" class="crt-btn" id="btn-video-gen-image" title="Ask Gemini for a 3D PBR scene description and render PNG client-side">Gen Image (PNG)</button>
+                          <select id="select-video-duration" class="crt-mf-select" aria-label="Video Duration (minimum 15s)" title="Procedural video duration (minimum 15 seconds, non-repeating 3-act sequence)">
+                            <option value="15" selected>15s</option>
+                            <option value="20">20s</option>
+                            <option value="30">30s</option>
+                          </select>
+                          <button type="button" class="crt-btn" id="btn-video-gen-clip" title="Ask Gemini for a 3D PBR scene description and record a non-repeating 15s+ 3-act WebM">Record WebM (15s+)</button>
+                          <button type="button" class="crt-btn" id="btn-video-edit-frame" title="Cycle Amber CRT / Cyan Holo / Invert / Brighten / Mirror filter">Edit Frame</button>
+                          <button type="button" class="crt-btn" id="btn-video-merge-images" title="Merge the last 2 rendered images client-side (cycles side-by-side / blend)">Merge Images</button>
+                          <button type="button" class="crt-btn" id="btn-video-download">Download</button>
+                        </div>
+                        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:5px; padding:4px 10px; background:#09101d; border-bottom:1px solid #1e293b;">
+                          <label for="select-scene-import-target" class="crt-label" style="font-size:10px;">TARGET TAB:</label>
+                          <select id="select-scene-import-target" class="crt-mf-select" style="font-size:11px; min-width:205px;">
+                            <option value="all" selected>All Workspaces (Blender XR + AI)</option>
+                            <option value="blender">Blender XR (Main 3D Scene)</option>
+                            <option value="mainframe">Mainframe &amp; CRT (Multimedia)</option>
+                            <option value="comfy">ComfyUI Graph</option>
+                            <option value="raytracer">Raytracer &amp; Scripts</option>
+                            <option value="scripting">Scripting Editor</option>
+                            <option value="worcester">Worcester Exascale</option>
+                            <option value="redstone">Redstone Lab</option>
+                            <option value="physics">Physics Playground</option>
+                          </select>
+                          <button type="button" class="crt-btn btn-action" id="btn-video-export-scene" style="background:#0284c7; color:#f0f9ff; border-color:#38bdf8; font-weight:600;" title="Export the active generated 3D scene directly into Blender XR or the selected workspace tab and open it">Export Scene</button>
+                          <button type="button" class="crt-btn" id="btn-video-export-json" title="Download the active 3D scene description as a JSON file">Export JSON</button>
+                          <button type="button" class="crt-btn" id="btn-video-import-scene" title="Import a saved 3D scene JSON file into Multimedia and render its preview">Import Scene (.json)</button>
+                          <input type="file" id="input-video-import-scene" accept=".json,application/json" style="display:none;" />
+                        </div>
+                        <div style="font-size:10px; color:#94a3b8; padding:3px 10px; background:#070c16; border-bottom:1px solid #1e293b;" id="video-pipeline-status">
+                          Target: Modern AAA PBR (512px albedo/normal/roughness, atmospheric sky, optical water/glass, 3-point + softbox lighting, HDR bloom). Minimum baseline: Apollo/Domain 1985 (DN330/550/560/660A).
                         </div>
                         <div class="crt-video-canvas-container">
                           <canvas id="tab-video-canvas" width="640" height="360" class="tab-video-canvas"></canvas>
@@ -1397,14 +1636,20 @@ READY.
                           <span class="crt-tab-title">Lyria Procedural Audio Synth</span>
                           <span class="crt-mf-badge" id="audio-bgm-status">BGM: ACTIVE</span>
                         </div>
-                        <div class="crt-audio-controls">
-                          <button type="button" class="crt-btn btn-action" id="btn-audio-lyria-play">Synthesize &amp; Play Lyria</button>
+                        <div class="crt-audio-controls" style="flex-wrap:wrap; gap:5px;">
+                          <input type="text" id="audio-lyria-prompt" class="blender-input" style="flex:1; min-width:140px; padding:4px 8px; font-size:11px;" placeholder="Music mood (e.g. dark space synthwave fast)..." autocomplete="off" />
+                          <button type="button" class="crt-btn btn-action" id="btn-audio-lyria-ai" style="background:#059669; color:#f8fafc; border-color:#10b981; font-weight:600;" title="Ask Gemini for BPM, scale, waveform &amp; mix, then render stereo WAV client-side">AI Compose + WAV</button>
+                          <button type="button" class="crt-btn" id="btn-audio-lyria-gen">Gen Track (WAV)</button>
+                          <button type="button" class="crt-btn" id="btn-audio-lyria-merge" title="Concatenate the last 2 generated WAV tracks client-side">Merge Tracks</button>
+                          <button type="button" class="crt-btn" id="btn-audio-lyria-play">Play</button>
                           <button type="button" class="crt-btn" id="btn-audio-lyria-stop">Stop</button>
+                          <button type="button" class="crt-btn" id="btn-audio-lyria-download">Download WAV</button>
                           <label for="audio-synth-vol" class="crt-label">VOL:</label>
-                          <input type="range" id="audio-synth-vol" min="0" max="100" value="80" class="blender-slider" style="max-width:120px;" />
+                          <input type="range" id="audio-synth-vol" min="0" max="100" value="80" class="blender-slider" style="max-width:96px;" />
                         </div>
-                        <p class="crt-audio-desc">
-                          Autonomous audio synthesis engine. Playing multimedia or Lyria tracks automatically pauses background soundtrack and restores it when stopped.
+                        <audio id="audio-lyria-player" controls style="width:100%; height:30px; margin-top:6px; display:none;"></audio>
+                        <p class="crt-audio-desc" id="audio-lyria-status">
+                          Client-side stereo 16-bit PCM WAV synth with AI-composed tempo, scale &amp; mix. Playing pauses background soundtrack automatically.
                         </p>
                       </div>
                     </div>
@@ -1416,11 +1661,11 @@ READY.
 
           <!-- 2. COMFYUI LOW-LEVEL NODE GRAPH VIEW -->
           <div class="workspace-full-panel hidden" id="view-comfy-graph">
-            <div class="comfy-toolbar">
-              <span class="comfy-title">ComfyUI Low-Level Hardware & 3D Node Interface</span>
-              <div class="comfy-actions">
-                <span class="ws-pill-badge" id="comfy-scene-sync-pill">3D: Cube · material</span>
-                <select id="select-add-comfy-node" class="blender-select">
+            <div class="comfy-toolbar" style="flex-wrap:wrap; gap:6px; height:auto; min-height:38px; padding:6px 10px;">
+              <span class="comfy-title" style="white-space:nowrap; font-size:12px;">ComfyUI Hardware &amp; 3D Nodes</span>
+              <div class="comfy-actions" style="display:flex; flex-wrap:wrap; align-items:center; gap:5px; flex:1; justify-content:flex-end;">
+                <span class="ws-pill-badge" id="comfy-scene-sync-pill" style="white-space:nowrap;">3D: Cube · material</span>
+                <select id="select-add-comfy-node" class="blender-select" style="max-width:145px;">
                   <option value="">-- Add Node --</option>
                   <option value="cpu">MOS 6510 / x86 Core</option>
                   <option value="vgpu">Manhattan VGPU &amp; MMap</option>
@@ -1432,18 +1677,38 @@ READY.
                   <option value="hdl_copper">HDL/RTL: Amiga Copper Engine (.sv)</option>
                   <option value="sys_jcl">SYSTEM: Cross-Module JCL Router</option>
                   <option value="comp_3d">COMPOSITOR: 3D CSS Desktop Compositor</option>
+                  <option value="ai_script">AI: Gemini Script Gen</option>
+                  <option value="ai_edit">AI: Gemini Script Edit</option>
+                  <option value="ai_merge">AI: Gemini Smart Merge</option>
+                  <option value="ai_media">Procedural Image + Audio Node</option>
                 </select>
-                <button class="dock-btn btn-primary" id="btn-comfy-execute-3d" title="Execute graph VGPU & scene commands live">
-                  Execute Graph in 3D
+                <select id="select-load-comfy-example" class="blender-select" aria-label="Example ComfyUI Node Graphs" style="max-width:190px;">
+                  <option value="">-- Example Graph --</option>
+                  ${UNIFIED_COMFY_GRAPHS.map((g) => `<option value="${g.id}">${g.label}</option>`).join('')}
+                </select>
+                <button class="dock-btn btn-primary" id="btn-comfy-execute-3d" style="white-space:nowrap;" title="Execute graph VGPU & scene commands live">
+                  Run in 3D
                 </button>
-                <button class="dock-btn" id="btn-comfy-generate-basic">
-                  <span class="material-symbols-outlined">code</span>
-                  Generate Manhattan OS BASIC Code
+                <button class="dock-btn" id="btn-comfy-generate-basic" style="white-space:nowrap;" title="Generate Manhattan OS BASIC Code">
+                  <span class="material-symbols-outlined" style="font-size:13px;">code</span>
+                  Gen BASIC
                 </button>
-                <button class="dock-btn" id="btn-comfy-reset-view">Zoom to Fit</button>
-                <button class="dock-btn" id="btn-comfy-reset-default">Reset Graph</button>
-                <button class="dock-btn" id="btn-comfy-redstone-bridge" title="Access Redstone Lab Overworld without altering Comfy graph">Overworld ↗</button>
-                <button class="dock-btn" id="btn-comfy-focus-3d">Focus 3D</button>
+                <button class="dock-btn" id="btn-comfy-reset-view" style="white-space:nowrap;">Fit</button>
+                <button class="dock-btn" id="btn-comfy-reset-default" style="white-space:nowrap;">Reset</button>
+                <button class="dock-btn" id="btn-comfy-lab-creator" style="white-space:nowrap;" title="Open Universal Redstone &amp; Physics Creator">RS / Physics Lab</button>
+                <button class="dock-btn" id="btn-comfy-redstone-bridge" style="white-space:nowrap;" title="Access Redstone Lab Overworld without altering Comfy graph">Overworld ↗</button>
+                <select id="select-comfy-export-target" class="blender-select" aria-label="Export Scene Target Workspace" style="max-width:140px; font-size:11px;">
+                  <option value="blender" selected>Blender XR</option>
+                  <option value="all">All Workspaces</option>
+                  <option value="mainframe">Mainframe &amp; CRT</option>
+                  <option value="raytracer">Raytracer &amp; Scripts</option>
+                  <option value="scripting">Scripting Editor</option>
+                  <option value="worcester">Worcester Exascale</option>
+                  <option value="redstone">Redstone Lab</option>
+                  <option value="physics">Physics Playground</option>
+                </select>
+                <button class="dock-btn" id="btn-comfy-export-scene" style="background:#0284c7; color:#f0f9ff; border-color:#38bdf8; font-weight:600; white-space:nowrap;" title="Export active scene to Blender XR or selected workspace">Export Scene</button>
+                <button class="dock-btn" id="btn-comfy-focus-3d" style="white-space:nowrap;">Focus 3D</button>
               </div>
             </div>
             <div class="comfy-canvas-wrapper" id="comfy-canvas-container" style="position:relative;">
@@ -1484,7 +1749,21 @@ READY.
                     <button class="dock-btn btn-primary" id="btn-start-raytrace">Start Path Trace</button>
                     <button class="dock-btn" id="btn-stop-raytrace">Stop</button>
                     <button class="dock-btn" id="btn-reset-raytrace">Reset</button>
+                    <button class="dock-btn" id="btn-raytracer-save-cache" title="Capture path-traced frame into Mainframe AI Cache">Save to Cache</button>
+                    <button class="dock-btn" id="btn-raytracer-download-png" title="Download current raytraced frame as PNG">Download PNG</button>
+                    <button class="dock-btn" id="btn-raytracer-lab-creator" title="Open Universal Redstone &amp; Physics Creator">RS / Physics Lab</button>
                     <button class="dock-btn" id="btn-raytracer-redstone-bridge" title="Access Redstone Lab Overworld without altering Raytracer">Overworld ↗</button>
+                    <select id="select-raytracer-export-target" class="blender-select" aria-label="Export Scene Target Workspace" style="max-width:140px; font-size:11px;">
+                      <option value="blender" selected>Blender XR</option>
+                      <option value="all">All Workspaces</option>
+                      <option value="mainframe">Mainframe &amp; CRT</option>
+                      <option value="comfy">ComfyUI Graph</option>
+                      <option value="scripting">Scripting Editor</option>
+                      <option value="worcester">Worcester Exascale</option>
+                      <option value="redstone">Redstone Lab</option>
+                      <option value="physics">Physics Playground</option>
+                    </select>
+                    <button class="dock-btn" id="btn-raytracer-export-scene" style="background:#0284c7; color:#f0f9ff; border-color:#38bdf8; font-weight:600; white-space:nowrap;" title="Export active scene to Blender XR or selected workspace">Export Scene</button>
                     <button class="dock-btn" id="btn-raytracer-focus-3d">Focus 3D</button>
                   </div>
                 </div>
@@ -1514,9 +1793,23 @@ READY.
                     <button class="dock-btn" data-quick-lang="rexx">REXX</button>
                     <button class="dock-btn" data-quick-lang="cobol">COBOL</button>
                     <button class="dock-btn" data-quick-lang="rr_cpp">RelicRoads C++20</button>
+                    <select id="select-raytracer-example-script" class="blender-select" aria-label="Example Redstone and Physics Scripts" style="max-width:210px;">
+                      <option value="">-- RS / Physics Script --</option>
+                      ${UNIFIED_EXAMPLE_SCRIPTS.map((s) => `<option value="${s.id}">${s.name}</option>`).join('')}
+                    </select>
                     <button class="dock-btn btn-primary" id="btn-run-raytracer-script">Run in 3D Scene</button>
                     <button class="dock-btn btn-action" id="btn-copy-script">Copy Script</button>
                   </div>
+                </div>
+                <div id="rt-ai-bar" style="display:flex; align-items:center; gap:6px; padding:5px 10px; background:#18181f; border-bottom:1px solid #2c2c34; flex-wrap:wrap; flex-shrink:0;">
+                  <select id="rt-ai-format" class="blender-select" aria-label="Raytracer AI Format" style="max-width:170px;">
+                    ${AI_FORMAT_LIST.map((f) => `<option value="${f.id}">${f.label.replace(/&/g, '&amp;').replace(/</g, '&lt;')} (.${f.extension})</option>`).join('')}
+                  </select>
+                  <input type="text" id="rt-ai-prompt" class="blender-input" style="flex:1; min-width:160px; padding:4px 8px; font-size:11px;" placeholder="AI prompt or edit instruction (Create / Edit / Merge)..." autocomplete="off" />
+                  <button type="button" class="dock-btn" id="btn-rt-ai-create" style="background:#d97706; color:#0f172a; border-color:#f59e0b; font-weight:600;">AI Create</button>
+                  <button type="button" class="dock-btn" id="btn-rt-ai-edit" style="background:#6d28d9; color:#f5f3ff; border-color:#8b5cf6; font-weight:600;">AI Edit</button>
+                  <button type="button" class="dock-btn" id="btn-rt-ai-merge" style="background:#0284c7; color:#f0f9ff; border-color:#38bdf8; font-weight:600;" title="Merge this script with the Scripting Text Editor buffer via Gemini">AI Merge</button>
+                  <button type="button" class="dock-btn" id="btn-rt-download-script" title="Download script with matching extension">Download</button>
                 </div>
                 <textarea id="generated-script-display" class="script-textarea" spellcheck="false" placeholder="Generated Cycles Python, Classic LuxRender (.lxs), LuxCoreRender (.cfg), POV-Ray, or any of 18 polyglot languages will appear here..."></textarea>
                 <div id="raytracer-eng-panel" style="width:100%; margin-top:6px; margin-bottom:6px; padding:8px 10px; border:1px solid #334155; border-radius:6px; background:#0f172a; box-sizing:border-box; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; font-size:11px; color:#cbd5e1; flex-shrink:0;">
@@ -1616,6 +1909,18 @@ READY.
                   <canvas id="worcester-mini-3d-canvas" width="128" height="72" style="border-radius:4px; border:1px solid #334155; background:#141418;"></canvas>
                   <button class="dock-btn btn-primary" id="btn-worcester-sync-3d">Spawn / Sync 3D Twin</button>
                   <button class="dock-btn btn-primary" id="btn-worcester-walkthrough">Open 3D Walkthrough Sim</button>
+                  <button class="dock-btn" id="btn-worcester-lab-creator" title="Open Universal Redstone &amp; Physics Creator">RS / Physics Lab</button>
+                  <select id="select-worcester-export-target" class="blender-select" aria-label="Export Scene Target Workspace" style="max-width:140px; font-size:11px;">
+                    <option value="blender" selected>Blender XR</option>
+                    <option value="all">All Workspaces</option>
+                    <option value="mainframe">Mainframe &amp; CRT</option>
+                    <option value="comfy">ComfyUI Graph</option>
+                    <option value="raytracer">Raytracer &amp; Scripts</option>
+                    <option value="scripting">Scripting Editor</option>
+                    <option value="redstone">Redstone Lab</option>
+                    <option value="physics">Physics Playground</option>
+                  </select>
+                  <button class="dock-btn" id="btn-worcester-export-scene" style="background:#0284c7; color:#f0f9ff; border-color:#38bdf8; font-weight:600; white-space:nowrap;" title="Export active scene to Blender XR or selected workspace">Export Scene</button>
                   <button class="dock-btn" id="btn-worcester-focus-3d">Focus 3D</button>
                   <button class="dock-btn btn-primary" id="btn-safety-test">Run Passive Safety Convection Test</button>
                   <button class="dock-btn" id="btn-export-feasibility">Export Feasibility JSON</button>
@@ -1807,15 +2112,21 @@ READY.
 
               <!-- Autonomous Self-Evolving AI Agent Live Action Log -->
               <div class="worcester-telemetry-section" id="worcester-agent-section">
-                <div class="worcester-section-header" style="justify-content:space-between;">
+                <div class="worcester-section-header" style="justify-content:space-between; flex-wrap:wrap; gap:8px;">
                   <div style="display:flex; align-items:center; gap:8px;">
                     <span class="material-symbols-outlined text-emerald-400">psychology</span>
                     <h3>Autonomous Self-Evolving AI Agent · Generation <span id="w-agent-gen">412</span></h3>
                   </div>
-                  <div style="display:flex; gap:6px; align-items:center;">
+                  <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
                     <span class="crt-mf-badge sec" id="w-agent-mode-badge">AUTONOMOUS OPTIMIZATION</span>
                     <button type="button" class="crt-btn btn-action" id="btn-w-agent-step">Cycle Generation</button>
+                    <button type="button" class="crt-btn" id="btn-w-agent-download">Download Brief</button>
                   </div>
+                </div>
+                <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:8px;">
+                  <input type="text" id="w-agent-prompt" class="blender-input" style="flex:1; min-width:220px; padding:5px 8px; font-size:11px;" placeholder="Directive for Gemini Agent (e.g. optimize cooling + aquaculture yield)..." autocomplete="off" />
+                  <button type="button" class="crt-btn btn-action" id="btn-w-agent-ai" style="background:#059669; color:#f8fafc; border-color:#10b981;">Run AI Agent</button>
+                  <span id="w-agent-ai-status" style="font-size:11px; color:#94a3b8;"></span>
                 </div>
                 <div class="agent-actions-feed" id="worcester-agent-actions-feed"></div>
               </div>
@@ -2449,6 +2760,9 @@ READY.
                   <div id="rs-status-readout" style="font-size:10px; color:#94a3b8; margin-top:4px; line-height:1.35;">
                     Full 50+ Redstone Lab block catalog ready.
                   </div>
+
+                  <div class="prop-section-header" style="margin-top:12px;">Blender Simulation Suite (13 Systems)</div>
+                  <div id="bxr-sim-suite-host" style="margin-top:4px;"></div>
                 </div>
 
                 <!-- Tab: Constraints -->
@@ -2604,8 +2918,13 @@ READY.
                   <option value="rgb_color">RGB Color</option>
                 </select>
               </div>
+              <select id="select-load-shader-example" class="blender-select" aria-label="Example Shader Node Graphs">
+                <option value="">-- Example Shader --</option>
+                ${UNIFIED_SHADER_GRAPHS.map((sg) => `<option value="${sg.id}">${sg.label}</option>`).join('')}
+              </select>
               <button class="dock-btn" id="btn-node-zoom-fit">Zoom to Fit</button>
               <button class="dock-btn btn-primary" id="btn-node-compile">Compile Material</button>
+              <button class="dock-btn" id="btn-shader-lab-creator" title="Open Universal Redstone &amp; Physics Creator">RS / Physics Lab</button>
               <span class="node-hint">Drag nodes to move. Drag sockets to connect cables.</span>
             </div>
             <div class="node-canvas-container" id="node-canvas-wrapper">
@@ -3134,6 +3453,7 @@ READY.
             <span class="status-stat-item">Verts: <span id="stat-verts-val">8</span></span>
             <span class="status-stat-item">Faces: <span id="stat-faces-val">6</span></span>
             <span class="status-stat-item">Objects: <span id="stat-objects-val">3/3</span></span>
+            <span class="status-stat-item" id="stat-pipeline-wrap" title="AAA Geometry Pipeline & Draw-Call Budget"><span id="stat-pipeline-val">VirtGeom</span></span>
             <span class="status-stat-item" style="color: #4772b3; font-weight: 700;">5.4.0 Alpha</span>
           </div>
         </footer>
@@ -3178,6 +3498,7 @@ READY.
     this.statVertsEl = this.container.querySelector('#stat-verts-val');
     this.statFacesEl = this.container.querySelector('#stat-faces-val');
     this.statObjectsEl = this.container.querySelector('#stat-objects-val');
+    this.statPipelineEl = this.container.querySelector('#stat-pipeline-val');
     this.timelineSliderEl = this.container.querySelector('#timeline-slider');
     this.currentFrameNumEl = this.container.querySelector('#current-frame-number');
     this.animGraphBoxEl = this.container.querySelector('#anim-graph-editor-box');
@@ -3211,6 +3532,13 @@ READY.
       });
       this.redstoneLabView.setOnOpenRelicClassicWorkshopInBlenderXR((slot, overlay) => {
         this.callbacks.onOpenRelicClassicWorkshopInBlenderXR?.(slot, overlay);
+      });
+      this.redstoneLabView.setOnExportSceneToWorkspace((target, title) => {
+        const scene =
+          this.activeScene3d ??
+          this.callbacks.onExportLiveScene3D?.() ??
+          defaultSceneDescription3D(title || 'Redstone Lab Scene', this.activeVisualSeed);
+        this.importSceneIntoWorkspaces(target as SceneImportTarget, scene, true);
       });
     }
 
@@ -3322,8 +3650,28 @@ READY.
         onAnimationRangeChange: (s, e) => this.callbacks.onAnimationRangeChange?.(s, e),
         onToggleAutoKey: (en) => this.callbacks.onToggleAutoKey?.(en),
         onKeyframeCompositorBlur: () => this.callbacks.onKeyframeCompositorBlur?.(),
+        onCompositorUpdate: () => this.workspaceEditors?.refreshCompositorUI(),
         onRunPythonScript: (code, lang) =>
           this.callbacks.onRunPythonScript?.(code, lang) || ['>>> Script executed.'],
+        onSpawnAiSceneBlueprint: (primitives, title) =>
+          this.callbacks.onSpawnAiSceneBlueprint?.(primitives, title) ?? [],
+        onExportSceneToWorkspace: (target, rawJson, title) => {
+          let scene: SceneDescription3D | undefined = undefined;
+          if (rawJson && rawJson.startsWith('{')) {
+            try {
+              scene = parseSceneDescription3D(rawJson, title || 'Workspace Scene', this.activeVisualSeed);
+            } catch {
+              // Fall back to live Blender XR scene, activeScene3d, or default generated scene
+            }
+          }
+          if (!scene) {
+            scene =
+              this.callbacks.onExportLiveScene3D?.() ??
+              this.activeScene3d ??
+              defaultSceneDescription3D(title || 'Workspace Scene', this.activeVisualSeed);
+          }
+          return this.importSceneIntoWorkspaces(target as SceneImportTarget, scene, true);
+        },
         onApplyPresetTexture: (preset) => this.callbacks.onApplyPresetTexture?.(preset),
         onSplitVisibilityChange: (visible) => {
           this.layoutEngine.setPanelVisible('split-editor', visible);
@@ -3345,8 +3693,54 @@ READY.
         onPhysicsWakeAll: () => this.callbacks.onPhysicsWakeAll?.(),
         onOpenRedstoneBridge: () => this.redstoneTabBridge.toggleDrawer('physics_playground'),
         onProjectPhysicsTo3D: (title, pts, col) => this.callbacks.onProjectPhysicsTo3D?.(title, pts, col),
+        onOpenUniversalLabDrawer: (tab) => this.universalLabDrawer?.toggle(tab),
       }
     );
+    this.universalLabDrawer = new UniversalLabDrawer(this.container, {
+      onBuildExampleScene: (sceneId) => this.callbacks.onBuildExampleScene?.(sceneId) ?? { ok: false, summary: 'Scene builder unavailable' },
+      onLoadScript: (scriptId, runNow) => {
+        const sc = UNIFIED_EXAMPLE_SCRIPTS.find((x) => x.id === scriptId);
+        if (!sc) return;
+        this.setWorkspace('scripting');
+        const ta = this.container.querySelector('#script-text-editor') as HTMLTextAreaElement | null;
+        if (ta) {
+          ta.value = sc.code;
+          ta.dispatchEvent(new Event('input'));
+        }
+        const langSel = this.container.querySelector('#script-lang-select') as HTMLSelectElement | null;
+        if (langSel) langSel.value = sc.lang;
+        if (runNow) {
+          if (sc.lang === 'basic') {
+            this.activeProgramSource = sc.code;
+          }
+          const lines = this.callbacks.onExecuteRaytracerScript?.(sc.code, sc.lang) ?? [];
+          const outPre = this.container.querySelector('#script-console-output');
+          if (outPre && lines.length > 0) {
+            outPre.textContent += `\n>>> [Ran ${sc.name}]\n${lines.join('\n')}`;
+          }
+        }
+      },
+      onLoadComfyGraph: (graphId, executeNow) => {
+        this.setWorkspace('comfy');
+        this.comfyGraph.loadExampleGraph(graphId);
+        if (executeNow) {
+          this.callbacks.onExecuteComfyGraph3D?.();
+        }
+      },
+      onLoadShaderGraph: (graphId) => {
+        this.setWorkspace('shading');
+        this.showBottomView('shader_nodes');
+        this.nodeGraph.loadExampleShaderGraph(graphId);
+        this.callbacks.onActiveMaterialMutated?.();
+      },
+      onRedstonePlace: (bt, f, x, y, z) => this.callbacks.onRedstonePlaceBlock?.(bt, f, x, y, z),
+      onRedstoneInteract: (x, y, z) => this.callbacks.onRedstoneInteractBlock?.(x, y, z),
+      onRedstoneStep: (t) => this.callbacks.onRedstoneStepTicks?.(t),
+      onRedstoneSync3D: () => this.callbacks.onRedstoneSyncTo3D?.(),
+      onRedstoneExportJson: () => this.callbacks.onRedstoneExportJson?.(),
+      onProjectPhysicsTo3D: (title, pts, col) => this.callbacks.onProjectPhysicsTo3D?.(title, pts, col),
+      onOpenWorkspace: (ws) => this.setWorkspace(ws),
+    });
     this.renderWorkspaceTabs();
   }
 
@@ -3895,6 +4289,15 @@ READY.
     this.container.querySelector('#act-new-scene')?.addEventListener('click', () => {
       this.callbacks.onNewScene?.();
     });
+    this.container.querySelector('#act-export-to-workspace')?.addEventListener('click', () => {
+      const sel = this.container.querySelector('#viewport-export-target') as HTMLSelectElement | null;
+      const target = (sel?.value || 'mainframe') as SceneImportTarget;
+      const scene =
+        this.callbacks.onExportLiveScene3D?.() ??
+        this.activeScene3d ??
+        defaultSceneDescription3D('Blender XR Live Scene', this.activeVisualSeed);
+      this.importSceneIntoWorkspaces(target, scene, true);
+    });
     this.container.querySelector('#act-save-startup-file')?.addEventListener('click', () => {
       if (typeof window !== 'undefined') {
         this.workspacesMgr.saveStartupFile(window.localStorage);
@@ -4173,6 +4576,16 @@ READY.
     this.container.querySelector('#btn-rs-export')?.addEventListener('click', () => {
       this.callbacks.onRedstoneExportJson?.();
     });
+
+    const bxrSimHost = this.container.querySelector('#bxr-sim-suite-host') as HTMLElement | null;
+    if (bxrSimHost && !bxrSimHost.hasAttribute('data-mounted')) {
+      bxrSimHost.setAttribute('data-mounted', '1');
+      const suite = new BlenderSimSuiteUI(bxrSimHost, {
+        idPrefix: 'bxr',
+        onSyncTo3D: (title, pts, col) => this.callbacks.onProjectPhysicsTo3D?.(title, pts, col),
+      });
+      suite.startLoop();
+    }
 
     // Per-Object Fluid Simulation Role Controls (Chapter 6 Generic Workflow)
     this.container.querySelector('#phys-fluid-role')?.addEventListener('change', (e) => {
@@ -4605,6 +5018,16 @@ READY.
       this.nodeGraph.panY = 60;
       this.nodeGraph.zoom = 1;
       this.nodeGraph.draw();
+    });
+    this.container.querySelector('#select-load-shader-example')?.addEventListener('change', (e) => {
+      const sel = e.target as HTMLSelectElement;
+      if (!sel.value) return;
+      this.nodeGraph.loadExampleShaderGraph(sel.value);
+      this.callbacks.onActiveMaterialMutated?.();
+      sel.value = '';
+    });
+    this.container.querySelector('#btn-shader-lab-creator')?.addEventListener('click', () => {
+      this.universalLabDrawer?.toggle('graphs');
     });
 
     // Toggle Drawer Button
@@ -5393,27 +5816,77 @@ READY.
       this.snapshotCanvasToVgpu();
     });
     this.container.querySelector('#btn-canvas-clear')?.addEventListener('click', () => {
+      if (this.canvasAppAnimFrame !== null) {
+        cancelAnimationFrame(this.canvasAppAnimFrame);
+        this.canvasAppAnimFrame = null;
+      }
       if (this.crtAppCanvas) {
         const ctx = this.crtAppCanvas.getContext('2d');
         if (ctx) ctx.clearRect(0, 0, this.crtAppCanvas.width, this.crtAppCanvas.height);
       }
     });
+    const appCanvasEl = this.container.querySelector('#crt-app-canvas') as HTMLCanvasElement | null;
+    if (appCanvasEl) {
+      appCanvasEl.addEventListener('mousemove', (ev) => {
+        const r = appCanvasEl.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          this.canvasAppMouse.x = ((ev.clientX - r.left) / r.width) * appCanvasEl.width;
+          this.canvasAppMouse.y = ((ev.clientY - r.top) / r.height) * appCanvasEl.height;
+        }
+      });
+      appCanvasEl.addEventListener('mousedown', () => {
+        this.canvasAppMouse.down = true;
+      });
+      window.addEventListener('mouseup', () => {
+        this.canvasAppMouse.down = false;
+      });
+    }
 
     // Debugger Tab Controls
     this.container.querySelector('#btn-dbg-goto')?.addEventListener('click', () => {
       const input = this.container.querySelector('#dbg-addr-input') as HTMLInputElement | null;
-      const addrHex = input?.value || 'C000';
-      const addr = parseInt(addrHex.replace('$', '').replace('0x', ''), 16) || 0xc000;
-      const dump = this.manhattanCore.dumpMemory(addr, 64).join('\n');
+      const addrHex = input?.value || '0800';
+      const addr = parseInt(addrHex.replace(/^\$|^0x/i, ''), 16);
+      const dump = this.manhattanCore.dumpMemory(Number.isNaN(addr) ? 0x0800 : addr & 0xffff, 64).join('\n');
       const dumpEl = this.container.querySelector('#crt-debugger-mem-dump');
       if (dumpEl) dumpEl.textContent = dump;
     });
     this.container.querySelector('#btn-dbg-disasm')?.addEventListener('click', () => {
       const input = this.container.querySelector('#dbg-addr-input') as HTMLInputElement | null;
-      const addrHex = input?.value || 'E000';
+      const addrHex = input?.value || '0800';
       const out = this.manhattanCore.executeCommand(`U ${addrHex}`);
       const dumpEl = this.container.querySelector('#crt-debugger-mem-dump');
       if (dumpEl) dumpEl.textContent = out;
+    });
+    this.container.querySelector('#btn-dbg-step')?.addEventListener('click', () => {
+      const out = this.manhattanCore.executeCommand('SI');
+      const dumpEl = this.container.querySelector('#crt-debugger-mem-dump');
+      const disasm = this.manhattanCore.disassemble(this.manhattanCore.registers.pc, 10).join('\n');
+      if (dumpEl) dumpEl.textContent = `${out}\n\n${disasm}`;
+      this.renderDebuggerPanel();
+    });
+    this.container.querySelector('#btn-dbg-go')?.addEventListener('click', () => {
+      const input = this.container.querySelector('#dbg-addr-input') as HTMLInputElement | null;
+      const addrHex = input?.value.trim() || '';
+      const out = this.manhattanCore.executeCommand(addrHex ? `G ${addrHex}` : 'G');
+      const dumpEl = this.container.querySelector('#crt-debugger-mem-dump');
+      const disasm = this.manhattanCore.disassemble(this.manhattanCore.registers.pc, 10).join('\n');
+      if (dumpEl) dumpEl.textContent = `${out}\n\n${disasm}`;
+      this.renderDebuggerPanel();
+    });
+    this.container.querySelector('#btn-dbg-break')?.addEventListener('click', () => {
+      const input = this.container.querySelector('#dbg-addr-input') as HTMLInputElement | null;
+      const raw = input?.value.trim() || '';
+      const parsed = raw ? parseInt(raw.replace(/^\$|^0x/i, ''), 16) : this.manhattanCore.registers.pc;
+      const addr = Number.isNaN(parsed) ? this.manhattanCore.registers.pc : parsed & 0xffff;
+      if (this.manhattanCore.breakpoints.has(addr)) {
+        this.manhattanCore.executeCommand(`BC ${addr.toString(16)}`);
+      } else {
+        this.manhattanCore.executeCommand(`B ${addr.toString(16)}`);
+      }
+      const dumpEl = this.container.querySelector('#crt-debugger-mem-dump');
+      if (dumpEl) dumpEl.textContent = this.manhattanCore.disassemble(addr, 10).join('\n');
+      this.renderDebuggerPanel();
     });
     this.container.querySelector('#btn-dbg-assemble-copper')?.addEventListener('click', () => {
       const editor = this.container.querySelector('#crt-copperlist-source') as HTMLTextAreaElement | null;
@@ -5498,16 +5971,263 @@ READY.
       this.renderSyslogFeed();
     });
 
-    // AI Cache Tab Refresh
+    // AI Cache Tab — Read-Only Cache Viewer (Refresh, Download, Delete only)
     this.container.querySelector('#btn-aicache-refresh')?.addEventListener('click', () => {
       this.renderAiCacheGrid();
     });
+    this.container.querySelector('#tab-aicache-grid')?.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement | null)?.closest('button[data-cache-action]') as HTMLButtonElement | null;
+      if (!btn) return;
+      const action = btn.getAttribute('data-cache-action');
+      const id = btn.getAttribute('data-cache-id') || '';
+      const entry = this.videoPipeline.cache.get(id);
+      if (!entry) return;
+      if (action === 'delete') {
+        this.videoPipeline.cache.delete(id);
+        this.recentImageCacheIds = this.recentImageCacheIds.filter((x) => x !== id);
+        this.recentAudioCacheIds = this.recentAudioCacheIds.filter((x) => x !== id);
+        this.renderAiCacheGrid();
+      } else if (action === 'download') {
+        const slug = entry.prompt.replace(/[^a-z0-9]+/gi, '_').slice(0, 32) || entry.id;
+        const url = entry.dataUrl || '';
+        if (url.startsWith('data:image/') && url.length > 48 && !url.endsWith('...')) {
+          this.triggerDataUrlDownload(`${slug}.png`, url);
+        } else if (url.startsWith('data:video/') && url.length > 48 && !url.endsWith('...')) {
+          this.triggerDataUrlDownload(`${slug}.webm`, url);
+        } else if (url.startsWith('data:audio/') && url.length > 48 && !url.endsWith('...')) {
+          this.triggerDataUrlDownload(`${slug}.wav`, url);
+        } else {
+          downloadTextFile(`${slug}.json`, JSON.stringify(entry, null, 2), 'application/json');
+        }
+      } else if (action === 'import' || action === 'export') {
+        const cachedScene = (entry.metadata.params as Record<string, unknown> | undefined)?.scene3d as
+          | SceneDescription3D
+          | undefined;
+        const targetEl = (this.container.querySelector('#select-aicache-export-target') ||
+          this.container.querySelector('#select-scene-import-target')) as HTMLSelectElement | null;
+        const target = (targetEl?.value || 'blender') as SceneImportTarget;
+        const sceneToExport = cachedScene ?? defaultSceneDescription3D(entry.prompt, entry.metadata.seed ?? hashPromptSeed(entry.prompt));
+        const logs = this.importSceneIntoWorkspaces(target, sceneToExport, true);
+        const stats = this.container.querySelector('#aicache-stats-label');
+        if (stats) stats.textContent = logs[logs.length - 1] || `Exported "${sceneToExport.title}"`;
+      }
+    });
 
-    // Multimedia Tab Video & Lyria Audio Controls
+    // Multimedia Tab — AI-Directed Client-Side Video/Image & Audio Controls
+    const setVidStatus = (msg: string) => {
+      const el = this.container.querySelector('#video-pipeline-status');
+      if (el) el.textContent = msg;
+    };
+    const drawImageToVideoCanvas = (url: string) => {
+      const canvas = this.tabVideoCanvas;
+      if (!canvas || !url) return;
+      const ctx = canvas.getContext('2d');
+      const img = new Image();
+      img.onload = () => ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
+      img.src = url;
+    };
+    const triggerGeminiImage = (btn: HTMLButtonElement | null, fallbackPrompt: string) => {
+      const promptEl = this.container.querySelector('#video-ai-prompt') as HTMLInputElement | null;
+      const prompt = promptEl?.value.trim() || fallbackPrompt;
+      if (btn) btn.disabled = true;
+      setVidStatus(`Sending "${prompt}" to Gemini for 3D scene description...`);
+      void this.renderImageWithGemini3D(prompt).finally(() => {
+        if (btn) btn.disabled = false;
+      });
+    };
+    this.container.querySelector('#select-video-quality')?.addEventListener('change', (e) => {
+      const q = (e.target as HTMLSelectElement).value as GraphicsQualityStandardId;
+      const prof = resolveGraphicsProfile(q);
+      this.videoPipeline.activeQualityStandard = prof.id;
+      this.lastScenePreviewKey = null;
+      if (this.activeScene3d) {
+        const entry = this.videoPipeline.generateProceduralImageCacheEntry(
+          this.activeScene3d.title,
+          640,
+          360,
+          this.activeVisualSpec,
+          prof.label,
+          this.activeScene3d
+        );
+        this.activeVisualSeed = entry.metadata.seed ?? this.activeVisualSeed;
+        if (entry.dataUrl) {
+          this.lastScenePreviewKey = `${this.activeScene3d.title}|${this.activeScene3d.objects.length}|${prof.id}|${this.videoPipeline.activePipelineMode}`;
+          this.lastScenePreviewDataUrl = entry.dataUrl;
+          drawImageToVideoCanvas(entry.dataUrl);
+        }
+        this.lastGeneratedMediaUrl = entry.dataUrl ?? null;
+        this.lastGeneratedMediaExt = 'png';
+      }
+      setVidStatus(`${prof.label} — ${prof.description}`);
+      this.retroCompositor.logSystemEvent('INFO', `Graphics standard set to ${prof.label}`, 'Multimedia');
+    });
+    this.container.querySelector('#select-video-pipeline')?.addEventListener('change', (e) => {
+      const mode = resolveGeometryPipelineMode((e.target as HTMLSelectElement).value);
+      const pipe = GEOMETRY_PIPELINE_PROFILES[mode];
+      this.videoPipeline.activePipelineMode = mode;
+      this.lastScenePreviewKey = null;
+      this.callbacks.onGeometryPipelineChange?.(mode);
+      if (this.activeScene3d) {
+        const prof = resolveGraphicsProfile(this.videoPipeline.activeQualityStandard);
+        const entry = this.videoPipeline.generateProceduralImageCacheEntry(
+          this.activeScene3d.title,
+          640,
+          360,
+          this.activeVisualSpec,
+          `${prof.label} · ${pipe.shortLabel}`,
+          this.activeScene3d
+        );
+        this.activeVisualSeed = entry.metadata.seed ?? this.activeVisualSeed;
+        if (entry.dataUrl) {
+          this.lastScenePreviewKey = `${this.activeScene3d.title}|${this.activeScene3d.objects.length}|${prof.id}|${mode}`;
+          this.lastScenePreviewDataUrl = entry.dataUrl;
+          drawImageToVideoCanvas(entry.dataUrl);
+        }
+        this.lastGeneratedMediaUrl = entry.dataUrl ?? null;
+        this.lastGeneratedMediaExt = 'png';
+      }
+      setVidStatus(`${pipe.label} — ${pipe.description}`);
+      this.retroCompositor.logSystemEvent('INFO', `Geometry pipeline set to ${pipe.label}`, 'Multimedia');
+    });
     this.container.querySelector('#select-video-mode')?.addEventListener('change', (e) => {
       const mode = (e.target as HTMLSelectElement).value as any;
       this.videoPipeline.activeMode = mode;
       this.retroCompositor.logSystemEvent('INFO', `Video Pipeline mode set to ${mode}`, 'Multimedia');
+    });
+    this.container.querySelector('#btn-video-ai-direct')?.addEventListener('click', () => {
+      triggerGeminiImage(
+        this.container.querySelector('#btn-video-ai-direct') as HTMLButtonElement | null,
+        'Solar thermal reactor ring over twilight ocean'
+      );
+    });
+    this.container.querySelector('#btn-video-gen-image')?.addEventListener('click', () => {
+      triggerGeminiImage(
+        this.container.querySelector('#btn-video-gen-image') as HTMLButtonElement | null,
+        'Coastal lighthouse on basalt cliff at sunset'
+      );
+    });
+    this.container.querySelector('#btn-video-gen-clip')?.addEventListener('click', () => {
+      const promptEl = this.container.querySelector('#video-ai-prompt') as HTMLInputElement | null;
+      const durEl = this.container.querySelector('#select-video-duration') as HTMLSelectElement | null;
+      const durSec = Math.max(MIN_PROCEDURAL_VIDEO_SECONDS, Number(durEl?.value || MIN_PROCEDURAL_VIDEO_SECONDS));
+      const prompt = promptEl?.value.trim() || 'Ancient mossy stone arch in pine forest at golden hour';
+      this.recordMultimediaWebmWithGemini(prompt, durSec);
+    });
+    const getOrBuildActiveScene = (): SceneDescription3D => {
+      const promptEl = this.container.querySelector('#video-ai-prompt') as HTMLInputElement | null;
+      const scene =
+        this.activeScene3d ??
+        defaultSceneDescription3D(promptEl?.value.trim() || 'Generated 3D Scene', this.activeVisualSeed);
+      this.activeScene3d = scene;
+      return scene;
+    };
+    this.container.querySelector('#btn-video-export-scene')?.addEventListener('click', () => {
+      const targetEl = this.container.querySelector('#select-scene-import-target') as HTMLSelectElement | null;
+      const target = (targetEl?.value || 'all') as SceneImportTarget;
+      const sceneToExport = getOrBuildActiveScene();
+      const logs = this.importSceneIntoWorkspaces(target, sceneToExport, true);
+      setVidStatus(logs[logs.length - 1] || `Exported "${sceneToExport.title}" to ${target}.`);
+    });
+    this.container.querySelector('#btn-video-export-json')?.addEventListener('click', () => {
+      const sceneToExport = getOrBuildActiveScene();
+      const slug = sceneToExport.title.replace(/[^a-z0-9]+/gi, '_').slice(0, 36) || 'blender_xr_scene';
+      downloadTextFile(`${slug}.scene.json`, JSON.stringify(sceneToExport, null, 2), 'application/json');
+      setVidStatus(`Exported "${sceneToExport.title}" (${sceneToExport.objects.length} objects) to ${slug}.scene.json.`);
+    });
+    const importInput = this.container.querySelector('#input-video-import-scene') as HTMLInputElement | null;
+    this.container.querySelector('#btn-video-import-scene')?.addEventListener('click', () => {
+      importInput?.click();
+    });
+    importInput?.addEventListener('change', () => {
+      const file = importInput.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const text = String(reader.result || '');
+          const seed = hashPromptSeed(file.name + text.slice(0, 64));
+          const parsed = parseSceneDescription3D(text, file.name.replace(/\.scene\.json$|\.json$/i, ''), seed);
+          const spec = scene3dToVisualSceneSpec(parsed);
+          this.activeScene3d = parsed;
+          this.activeVisualSpec = spec;
+          this.activeVisualSeed = seed;
+          const promptEl = this.container.querySelector('#video-ai-prompt') as HTMLInputElement | null;
+          if (promptEl) promptEl.value = parsed.title;
+          const entry = this.videoPipeline.generateProceduralImageCacheEntry(
+            parsed.title,
+            640,
+            360,
+            spec,
+            `Imported JSON · ${resolveGraphicsProfile(this.videoPipeline.activeQualityStandard).label}`,
+            parsed
+          );
+          const url = entry.dataUrl ?? null;
+          this.lastGeneratedMediaUrl = url;
+          this.lastGeneratedMediaExt = 'png';
+          this.recentImageCacheIds = [entry.id, ...this.recentImageCacheIds.filter((x) => x !== entry.id)].slice(0, 8);
+          if (url) drawImageToVideoCanvas(url);
+          this.renderAiCacheGrid();
+          setVidStatus(
+            `Imported "${parsed.title}" (${parsed.objects.length} objects) from ${file.name}. Click "Export Scene" to send it to Blender XR or any tab.`
+          );
+        } catch (err) {
+          setVidStatus(`Failed to import ${file.name}: ${err instanceof Error ? err.message : String(err)}`);
+        } finally {
+          importInput.value = '';
+        }
+      };
+      reader.readAsText(file);
+    });
+    this.container.querySelector('#btn-video-edit-frame')?.addEventListener('click', () => {
+      const filters: ImageEditFilter[] = ['amber_crt', 'cyan_holo', 'invert', 'brighten', 'mirror'];
+      const filter = filters[this.videoFilterIdx % filters.length];
+      this.videoFilterIdx++;
+      this.applyVideoCanvasFilter(filter);
+      if (this.tabVideoCanvas) {
+        this.lastGeneratedMediaUrl = this.tabVideoCanvas.toDataURL('image/png');
+        this.lastGeneratedMediaExt = 'png';
+      }
+      setVidStatus(`Applied client-side canvas filter: ${filter}`);
+    });
+    this.container.querySelector('#btn-video-merge-images')?.addEventListener('click', () => {
+      const liveIds = this.recentImageCacheIds.filter((id) => {
+        const e = this.videoPipeline.cache.get(id);
+        return Boolean(e && e.dataUrl && e.dataUrl.startsWith('data:image/') && e.dataUrl.length > 48);
+      });
+      if (liveIds.length < 2) {
+        setVidStatus('Generate at least 2 images in Multimedia first to merge them.');
+        return;
+      }
+      const mode: 'side_by_side' | 'blend' = this.videoMergeModeIdx % 2 === 0 ? 'side_by_side' : 'blend';
+      this.videoMergeModeIdx++;
+      setVidStatus(`Merging latest 2 images (${mode})...`);
+      void this.videoPipeline
+        .mergeCachedImages(liveIds[1], liveIds[0], mode)
+        .then((merged) => {
+          if (!merged || !merged.dataUrl) {
+            setVidStatus('Image merge failed.');
+            return;
+          }
+          this.lastGeneratedMediaUrl = merged.dataUrl;
+          this.lastGeneratedMediaExt = 'png';
+          drawImageToVideoCanvas(merged.dataUrl);
+          this.renderAiCacheGrid();
+          setVidStatus(`Merged latest 2 images client-side (${mode}) · Ready to Download.`);
+        })
+        .catch(() => setVidStatus('Image merge failed.'));
+    });
+    this.container.querySelector('#btn-video-download')?.addEventListener('click', () => {
+      const canvas = this.tabVideoCanvas;
+      if (this.lastGeneratedMediaUrl && this.lastGeneratedMediaExt === 'webm') {
+        this.triggerDataUrlDownload('apollo_1985_clip.webm', this.lastGeneratedMediaUrl);
+        setVidStatus('Downloaded apollo_1985_clip.webm');
+        return;
+      }
+      if (canvas) {
+        const pngUrl = canvas.toDataURL('image/png');
+        this.triggerDataUrlDownload('apollo_1985_frame.png', pngUrl);
+        setVidStatus('Downloaded apollo_1985_frame.png');
+      }
     });
     this.container.querySelector('#btn-video-play-toggle')?.addEventListener('click', () => {
       const b = this.container.querySelector('#btn-video-play-toggle');
@@ -5536,6 +6256,87 @@ READY.
       const b = this.container.querySelector('#btn-video-play-toggle');
       if (b) b.textContent = 'Play';
       this.drawMultimediaFrame(0);
+    });
+    const loadAudioEntry = (entryId: string, dataUrl: string, label: string) => {
+      this.lastGeneratedAudioUrl = dataUrl || null;
+      this.recentAudioCacheIds = [entryId, ...this.recentAudioCacheIds.filter((x) => x !== entryId)].slice(0, 8);
+      const player = this.container.querySelector('#audio-lyria-player') as HTMLAudioElement | null;
+      if (player && dataUrl) {
+        player.src = dataUrl;
+        player.style.display = 'block';
+      }
+      const st = this.container.querySelector('#audio-lyria-status');
+      if (st) st.textContent = label;
+      this.renderAiCacheGrid();
+    };
+    this.container.querySelector('#btn-audio-lyria-ai')?.addEventListener('click', () => {
+      const promptEl = this.container.querySelector('#audio-lyria-prompt') as HTMLInputElement | null;
+      const btn = this.container.querySelector('#btn-audio-lyria-ai') as HTMLButtonElement | null;
+      const st = this.container.querySelector('#audio-lyria-status');
+      const prompt = promptEl?.value.trim() || 'deep orbital synthwave with warm pads';
+      if (btn) btn.disabled = true;
+      if (st) st.textContent = `Asking Gemini to compose "${prompt}"...`;
+      void requestAiCreate(
+        `Compose a procedural music parameter JSON matching: "${prompt}". Return ONLY JSON with keys: {"bpm":60..165,"rootHz":82..330,"scaleRatios":[1,1.189,1.498,1.782],"waveform":"sine|triangle|sawtooth","bassGain":0..0.35,"padGain":0..0.3,"pluckGain":0..0.3,"shimmerGain":0..0.15,"moodLabel":"short label"}.`,
+        'json'
+      )
+        .then((rec) => {
+          const spec = parseAudioCompositionSpec(rec.content, prompt);
+          const entry = this.videoPipeline.generateProceduralAudioCacheEntry(
+            prompt,
+            8,
+            spec,
+            `Gemini (${rec.model}) → Client WAV`
+          );
+          loadAudioEntry(
+            entry.id,
+            entry.dataUrl || '',
+            `AI-composed 8s stereo WAV (${spec.moodLabel} · ${spec.bpm} BPM · ${spec.waveform}) synthesized client-side.`
+          );
+        })
+        .catch((err) => {
+          if (st) st.textContent = err instanceof Error ? `AI Compose failed: ${err.message}` : 'AI Compose failed.';
+        })
+        .finally(() => {
+          if (btn) btn.disabled = false;
+        });
+    });
+    this.container.querySelector('#btn-audio-lyria-gen')?.addEventListener('click', () => {
+      const promptEl = this.container.querySelector('#audio-lyria-prompt') as HTMLInputElement | null;
+      const prompt = promptEl?.value.trim() || 'Ambient Exascale Synthesizer Track';
+      const entry = this.videoPipeline.generateProceduralAudioCacheEntry(prompt, 8);
+      loadAudioEntry(entry.id, entry.dataUrl || '', `Synthesized 8s stereo WAV ("${prompt}") client-side.`);
+    });
+    this.container.querySelector('#btn-audio-lyria-merge')?.addEventListener('click', () => {
+      const st = this.container.querySelector('#audio-lyria-status');
+      const liveIds = this.recentAudioCacheIds.filter((id) => this.videoPipeline.cache.has(id));
+      if (liveIds.length < 2) {
+        if (st) st.textContent = 'Generate at least 2 WAV tracks first to merge them.';
+        return;
+      }
+      const merged = this.videoPipeline.mergeCachedAudioTracks([liveIds[1], liveIds[0]]);
+      if (!merged || !merged.dataUrl) {
+        if (st) st.textContent = 'Audio merge failed.';
+        return;
+      }
+      loadAudioEntry(
+        merged.id,
+        merged.dataUrl,
+        `Merged last 2 WAV tracks client-side (${merged.metadata.durationSec ?? 16}s stereo WAV).`
+      );
+    });
+    this.container.querySelector('#btn-audio-lyria-download')?.addEventListener('click', () => {
+      const promptEl = this.container.querySelector('#audio-lyria-prompt') as HTMLInputElement | null;
+      const prompt = promptEl?.value.trim() || 'lyria_procedural_track';
+      if (!this.lastGeneratedAudioUrl) {
+        const entry = this.videoPipeline.generateProceduralAudioCacheEntry(prompt, 8);
+        loadAudioEntry(entry.id, entry.dataUrl || '', `Synthesized 8s stereo WAV ("${prompt}") client-side.`);
+      }
+      if (!this.lastGeneratedAudioUrl) return;
+      const slug = prompt.replace(/[^a-z0-9]+/gi, '_').slice(0, 32) || 'lyria_track';
+      this.triggerDataUrlDownload(`${slug}.wav`, this.lastGeneratedAudioUrl);
+      const st = this.container.querySelector('#audio-lyria-status');
+      if (st) st.textContent = `Downloaded ${slug}.wav`;
     });
     this.container.querySelector('#btn-audio-lyria-play')?.addEventListener('click', () => {
       this.playLyriaAudio();
@@ -5567,6 +6368,66 @@ READY.
       const act = this.worcesterProject.triggerAutonomousAgentCycle();
       this.retroCompositor.logSystemEvent('AGENT', `Gen ${act.generation}: ${act.decision}`);
       this.renderWorcesterExtendedLedger();
+    });
+    this.container.querySelector('#btn-w-agent-ai')?.addEventListener('click', () => {
+      const promptEl = this.container.querySelector('#w-agent-prompt') as HTMLInputElement | null;
+      const statusEl = this.container.querySelector('#w-agent-ai-status');
+      const btn = this.container.querySelector('#btn-w-agent-ai') as HTMLButtonElement | null;
+      const directive = promptEl?.value.trim() || 'Optimize cooling efficiency, compute output, and aquaculture stability';
+      const wp = this.worcesterProject;
+      const fullPrompt = [
+        `Act as the Autonomous AI Operations Agent for the Worcester Exascale Data Center & Aquaculture Project.`,
+        `Live Telemetry: Scenario ${wp.selectedScenario}, Reactor ${wp.powerMWth} MWth, Lead Core ${wp.leadReactorTempC.toFixed(1)} C, Molten Salt ${wp.moltenSaltTempC.toFixed(1)} C, Exascale ${(wp.exascalePFLOPS / 1000).toFixed(2)} ExaFLOPS, Quantum ${wp.quantumMilliKelvin.toFixed(1)} mK, Aquaculture ${wp.aquacultureFishCount.toLocaleString()} fish, Living Wage $${wp.livingWageTakeHome.toLocaleString()}.`,
+        `Directive: ${directive}`,
+        `Provide a concise operational decision (1-2 sentences) followed by a short bulleted action brief.`,
+      ].join('\n');
+      if (btn) btn.disabled = true;
+      if (statusEl) statusEl.textContent = 'Running Gemini Agent...';
+      void requestAiCreate(fullPrompt, 'markdown')
+        .then((rec) => {
+          wp.agentGeneration++;
+          const summary = rec.content.replace(/^#.*$/gm, '').replace(/\s+/g, ' ').trim().slice(0, 210);
+          wp.agentActions.unshift({
+            id: `act_ai_${wp.agentGeneration}_${Date.now().toString(36)}`,
+            timestamp: new Date().toLocaleTimeString(),
+            generation: wp.agentGeneration,
+            subsystem: 'INFRASTRUCTURE',
+            decision: summary || rec.title,
+            status: 'AUDITED',
+            metricImpact: `Gemini (${rec.model})`,
+          });
+          if (wp.agentActions.length > 20) wp.agentActions.pop();
+          this.retroCompositor.logSystemEvent('AGENT', `Gemini Gen ${wp.agentGeneration}: ${summary.slice(0, 90)}`);
+          this.renderWorcesterExtendedLedger();
+          if (promptEl) promptEl.value = '';
+          if (statusEl) statusEl.textContent = `Logged Gen #${wp.agentGeneration} via ${rec.model}`;
+        })
+        .catch((err) => {
+          if (statusEl) statusEl.textContent = err instanceof Error ? err.message : 'Agent request failed.';
+        })
+        .finally(() => {
+          if (btn) btn.disabled = false;
+        });
+    });
+    this.container.querySelector('#btn-w-agent-download')?.addEventListener('click', () => {
+      const wp = this.worcesterProject;
+      const lines = [
+        `# Worcester Exascale AI Agent Brief — Scenario ${wp.selectedScenario}`,
+        ``,
+        `- Generation: ${wp.agentGeneration}`,
+        `- Reactor Power: ${wp.powerMWth} MWth`,
+        `- Lead Core Temp: ${wp.leadReactorTempC.toFixed(1)} °C`,
+        `- Exascale Compute: ${(wp.exascalePFLOPS / 1000).toFixed(2)} ExaFLOPS`,
+        `- Quantum Temp: ${wp.quantumMilliKelvin.toFixed(1)} mK`,
+        `- Aquaculture Stock: ${wp.aquacultureFishCount.toLocaleString()}`,
+        `- Living Wage: $${wp.livingWageTakeHome.toLocaleString()}`,
+        ``,
+        `## Recent Autonomous Agent Decisions`,
+        ...wp.agentActions.slice(0, 12).map(
+          (a) => `- **Gen #${a.generation} [${a.subsystem}]** (${a.timestamp}): ${a.decision} — *${a.metricImpact}*`
+        ),
+      ];
+      downloadTextFile(`worcester_agent_brief_gen${wp.agentGeneration}.md`, lines.join('\n'), 'text/markdown');
     });
 
     this.initCrtHardwareCanvas();
@@ -5600,6 +6461,10 @@ READY.
       if (val === 'hdl_copper') this.comfyGraph.addNode('HDL_RTL', 'Amiga Copper Engine (.sv)');
       if (val === 'sys_jcl') this.comfyGraph.addNode('SYSTEM', 'Cross-Module JCL Router');
       if (val === 'comp_3d') this.comfyGraph.addNode('COMPOSITOR', '3D CSS Desktop Compositor');
+      if (val === 'ai_script') this.comfyGraph.addNode('AI_MEDIA', 'AI: Gemini Script Gen');
+      if (val === 'ai_edit') this.comfyGraph.addNode('AI_MEDIA', 'AI: Gemini Script Edit');
+      if (val === 'ai_merge') this.comfyGraph.addNode('AI_MEDIA', 'AI: Gemini Smart Merge');
+      if (val === 'ai_media') this.comfyGraph.addNode('AI_MEDIA', 'Procedural Image + Audio Node');
       (e.target as HTMLSelectElement).value = '';
     });
 
@@ -5671,14 +6536,126 @@ READY.
       const display = this.container.querySelector('#generated-script-display') as HTMLTextAreaElement | null;
       const code = display?.value || '';
       if (!code.trim()) return;
+      const statusEl = this.container.querySelector('#raytracer-exec-status');
+      const rtFmt = (this.container.querySelector('#rt-ai-format') as HTMLSelectElement | null)?.value;
+      if (rtFmt === 'json' || (code.trim().startsWith('{') && code.includes('"objects"'))) {
+        try {
+          const primitives = parseAiSceneBlueprint(code);
+          const lines = this.callbacks.onSpawnAiSceneBlueprint?.(primitives, 'Raytracer JSON Blueprint') ?? [];
+          if (statusEl) statusEl.textContent = lines[lines.length - 1] || `Spawned ${primitives.length} objects.`;
+        } catch (err) {
+          if (statusEl) statusEl.textContent = err instanceof Error ? err.message : 'Invalid JSON scene blueprint.';
+        }
+        return;
+      }
       const lines = this.callbacks.onExecuteRaytracerScript
         ? this.callbacks.onExecuteRaytracerScript(code, 'auto')
         : this.manhattanCore.executeViaScriptingEngine(code, 'auto').output;
-      const statusEl = this.container.querySelector('#raytracer-exec-status');
       if (statusEl && lines.length > 0) {
         statusEl.textContent = `Executed: ${lines[lines.length - 1]}`;
       }
       this.updateScriptDisplay();
+    });
+
+    // Inline AI Create / Edit / Merge / Download inside Raytracer & Scripts
+    const getRtAiFormat = (): AiArtifactFormat => {
+      const val = (this.container.querySelector('#rt-ai-format') as HTMLSelectElement | null)?.value;
+      return val && isValidAiFormat(val) ? val : 'python';
+    };
+    const setRtAiBusy = (busy: boolean) => {
+      ['#btn-rt-ai-create', '#btn-rt-ai-edit', '#btn-rt-ai-merge'].forEach((sel) => {
+        const el = this.container.querySelector(sel) as HTMLButtonElement | null;
+        if (el) el.disabled = busy;
+      });
+    };
+    this.container.querySelector('#btn-rt-download-script')?.addEventListener('click', () => {
+      const display = this.container.querySelector('#generated-script-display') as HTMLTextAreaElement | null;
+      const statusEl = this.container.querySelector('#raytracer-exec-status');
+      if (!display?.value.trim()) {
+        if (statusEl) statusEl.textContent = 'No script to download yet.';
+        return;
+      }
+      const fname = downloadAiArtifact('blender_xr_raytracer_script', display.value, getRtAiFormat());
+      if (statusEl) statusEl.textContent = `Downloaded ${fname}`;
+    });
+    this.container.querySelector('#btn-rt-ai-create')?.addEventListener('click', () => {
+      const promptEl = this.container.querySelector('#rt-ai-prompt') as HTMLInputElement | null;
+      const display = this.container.querySelector('#generated-script-display') as HTMLTextAreaElement | null;
+      const statusEl = this.container.querySelector('#raytracer-exec-status');
+      const prompt = promptEl?.value.trim() || '';
+      if (!prompt) {
+        if (statusEl) statusEl.textContent = 'Enter a prompt for AI Create.';
+        promptEl?.focus();
+        return;
+      }
+      const fmt = getRtAiFormat();
+      setRtAiBusy(true);
+      if (statusEl) statusEl.textContent = `Creating ${fmt} via Gemini...`;
+      void requestAiCreate(prompt, fmt)
+        .then((rec) => {
+          if (display) display.value = rec.content;
+          if (promptEl) promptEl.value = '';
+          if (statusEl) statusEl.textContent = `AI Created "${rec.title}" via ${rec.model}`;
+        })
+        .catch((err) => {
+          if (statusEl) statusEl.textContent = err instanceof Error ? err.message : 'AI creation failed.';
+        })
+        .finally(() => setRtAiBusy(false));
+    });
+    this.container.querySelector('#btn-rt-ai-edit')?.addEventListener('click', () => {
+      const promptEl = this.container.querySelector('#rt-ai-prompt') as HTMLInputElement | null;
+      const display = this.container.querySelector('#generated-script-display') as HTMLTextAreaElement | null;
+      const statusEl = this.container.querySelector('#raytracer-exec-status');
+      const instruction = promptEl?.value.trim() || '';
+      if (!instruction || !display?.value.trim()) {
+        if (statusEl) statusEl.textContent = 'Need both existing script and edit instruction.';
+        promptEl?.focus();
+        return;
+      }
+      const fmt = getRtAiFormat();
+      setRtAiBusy(true);
+      if (statusEl) statusEl.textContent = 'Editing script via Gemini...';
+      void requestAiEdit(display.value, instruction, fmt, 'Raytracer Script Buffer')
+        .then((res) => {
+          display.value = res.content;
+          if (promptEl) promptEl.value = '';
+          if (statusEl) statusEl.textContent = `AI Edited script via ${res.model}`;
+        })
+        .catch((err) => {
+          if (statusEl) statusEl.textContent = err instanceof Error ? err.message : 'AI edit failed.';
+        })
+        .finally(() => setRtAiBusy(false));
+    });
+    this.container.querySelector('#btn-rt-ai-merge')?.addEventListener('click', () => {
+      const promptEl = this.container.querySelector('#rt-ai-prompt') as HTMLInputElement | null;
+      const display = this.container.querySelector('#generated-script-display') as HTMLTextAreaElement | null;
+      const statusEl = this.container.querySelector('#raytracer-exec-status');
+      const otherCode = this.workspacesMgr.scriptCode || '';
+      if (!display?.value.trim() || !otherCode.trim()) {
+        if (statusEl) statusEl.textContent = 'Need scripts in both Raytracer and Scripting editors to merge.';
+        return;
+      }
+      const fmt = getRtAiFormat();
+      const instruction = promptEl?.value.trim() || '';
+      setRtAiBusy(true);
+      if (statusEl) statusEl.textContent = 'AI merging Raytracer + Scripting buffers...';
+      void requestAiMerge(
+        [
+          { title: 'Raytracer Script', format: fmt, content: display.value },
+          { title: 'Scripting Editor Buffer', format: fmt, content: otherCode },
+        ],
+        fmt,
+        instruction
+      )
+        .then((merged) => {
+          display.value = merged.content;
+          if (promptEl) promptEl.value = '';
+          if (statusEl) statusEl.textContent = `AI Merged into "${merged.title}" via ${merged.model}`;
+        })
+        .catch((err) => {
+          if (statusEl) statusEl.textContent = err instanceof Error ? err.message : 'AI merge failed.';
+        })
+        .finally(() => setRtAiBusy(false));
     });
 
     // Copy script button
@@ -5707,15 +6684,83 @@ READY.
     this.container.querySelector('#btn-raytracer-redstone-bridge')?.addEventListener('click', () => {
       this.redstoneTabBridge.toggleDrawer('raytracer');
     });
+    this.container.querySelector('#btn-topbar-lab-creator')?.addEventListener('click', () => {
+      this.universalLabDrawer?.toggle('scenes');
+    });
+    this.container.querySelector('#btn-mainframe-lab-creator')?.addEventListener('click', () => {
+      this.universalLabDrawer?.toggle('redstone');
+    });
+    this.container.querySelector('#btn-comfy-lab-creator')?.addEventListener('click', () => {
+      this.universalLabDrawer?.toggle('graphs');
+    });
+    this.container.querySelector('#btn-raytracer-lab-creator')?.addEventListener('click', () => {
+      this.universalLabDrawer?.toggle('scripts');
+    });
+    this.container.querySelector('#select-load-comfy-example')?.addEventListener('change', (e) => {
+      const sel = e.target as HTMLSelectElement;
+      if (!sel.value) return;
+      this.comfyGraph.loadExampleGraph(sel.value);
+      sel.value = '';
+    });
+    this.container.querySelector('#select-raytracer-example-script')?.addEventListener('change', (e) => {
+      const sel = e.target as HTMLSelectElement;
+      const sc = UNIFIED_EXAMPLE_SCRIPTS.find((x) => x.id === sel.value);
+      if (sc) {
+        const display = this.container.querySelector('#generated-script-display') as HTMLTextAreaElement | null;
+        if (display) display.value = sc.code;
+      }
+      sel.value = '';
+    });
 
+    this.container.querySelector('#btn-viewport-export-scene')?.addEventListener('click', () => {
+      const sel = this.container.querySelector('#viewport-export-target') as HTMLSelectElement | null;
+      const target = (sel?.value || 'mainframe') as SceneImportTarget;
+      const scene =
+        this.callbacks.onExportLiveScene3D?.() ??
+        this.activeScene3d ??
+        defaultSceneDescription3D('Blender XR Live Scene', this.activeVisualSeed);
+      this.importSceneIntoWorkspaces(target, scene, true);
+    });
+    this.container.querySelector('#btn-mainframe-export-scene')?.addEventListener('click', () => {
+      const sel = this.container.querySelector('#select-mainframe-export-target') as HTMLSelectElement | null;
+      const target = (sel?.value || 'blender') as SceneImportTarget;
+      const scene =
+        this.activeScene3d ??
+        this.callbacks.onExportLiveScene3D?.() ??
+        defaultSceneDescription3D('Mainframe CRT Scene', this.activeVisualSeed);
+      this.importSceneIntoWorkspaces(target, scene, true);
+    });
     this.container.querySelector('#btn-mainframe-focus-3d')?.addEventListener('click', () => {
       this.setWorkspace('layout');
+    });
+    this.container.querySelector('#btn-comfy-export-scene')?.addEventListener('click', () => {
+      const sel = this.container.querySelector('#select-comfy-export-target') as HTMLSelectElement | null;
+      const target = (sel?.value || 'blender') as SceneImportTarget;
+      const scene =
+        this.callbacks.onExportLiveScene3D?.() ??
+        this.activeScene3d ??
+        defaultSceneDescription3D('ComfyUI Graph Scene', this.activeVisualSeed);
+      const logs = this.importSceneIntoWorkspaces(target, scene, true);
+      const pill = this.container.querySelector('#comfy-scene-sync-pill');
+      if (pill) pill.textContent = logs[logs.length - 1] || `Exported "${scene.title}"`;
     });
     this.container.querySelector('#btn-comfy-focus-3d')?.addEventListener('click', () => {
       this.setWorkspace('layout');
     });
     this.container.querySelector('#btn-comfy-execute-3d')?.addEventListener('click', () => {
       this.callbacks.onExecuteComfyGraph3D?.();
+      void this.executeComfyAiAndMediaNodes();
+    });
+    this.container.querySelector('#btn-raytracer-export-scene')?.addEventListener('click', () => {
+      const sel = this.container.querySelector('#select-raytracer-export-target') as HTMLSelectElement | null;
+      const target = (sel?.value || 'blender') as SceneImportTarget;
+      const scene =
+        this.callbacks.onExportLiveScene3D?.() ??
+        this.activeScene3d ??
+        defaultSceneDescription3D('Raytracer Scene', this.activeVisualSeed);
+      const logs = this.importSceneIntoWorkspaces(target, scene, true);
+      const statusEl = this.container.querySelector('#raytracer-exec-status');
+      if (statusEl) statusEl.textContent = logs[logs.length - 1] || `Exported "${scene.title}"`;
     });
     this.container.querySelector('#btn-raytracer-focus-3d')?.addEventListener('click', () => {
       this.setWorkspace('layout');
@@ -5750,6 +6795,27 @@ READY.
     this.container.querySelector('#raytracer-exposure-slider')?.addEventListener('input', (e) => {
       const val = parseFloat((e.target as HTMLInputElement).value);
       this.raytracerEngine.setExposure(val);
+    });
+    this.container.querySelector('#btn-raytracer-save-cache')?.addEventListener('click', () => {
+      const canvas = this.container.querySelector('#cornell-canvas') as HTMLCanvasElement | null;
+      const statusEl = this.container.querySelector('#cornell-status');
+      if (!canvas) return;
+      const opt = this.raytracerEngine.getOpticalProfileSpec();
+      const url = canvas.toDataURL('image/png');
+      this.videoPipeline.addImageDataUrlToCache(
+        `Raytracer VCM (${this.raytracerEngine.mode} · ${opt.label})`,
+        url,
+        `Raytracer VCM (${opt.label})`
+      );
+      this.renderAiCacheGrid();
+      if (statusEl) statusEl.textContent = `Saved PNG capture to Mainframe AI Cache (${opt.label})`;
+    });
+    this.container.querySelector('#btn-raytracer-download-png')?.addEventListener('click', () => {
+      const canvas = this.container.querySelector('#cornell-canvas') as HTMLCanvasElement | null;
+      const statusEl = this.container.querySelector('#cornell-status');
+      if (!canvas) return;
+      this.triggerDataUrlDownload(`raytracer_${this.raytracerEngine.mode}.png`, canvas.toDataURL('image/png'));
+      if (statusEl) statusEl.textContent = `Downloaded raytracer_${this.raytracerEngine.mode}.png`;
     });
 
     // Sculpt brush toolbar & settings dock wiring
@@ -5848,6 +6914,20 @@ READY.
     this.container.querySelector('#btn-worcester-walkthrough')?.addEventListener('click', () => {
       this.setWorkspace('redstone');
       this.redstoneLabView?.setModule('worcester_walkthrough');
+    });
+    this.container.querySelector('#btn-worcester-lab-creator')?.addEventListener('click', () => {
+      this.universalLabDrawer?.toggle('physics');
+    });
+    this.container.querySelector('#btn-worcester-export-scene')?.addEventListener('click', () => {
+      const sel = this.container.querySelector('#select-worcester-export-target') as HTMLSelectElement | null;
+      const target = (sel?.value || 'blender') as SceneImportTarget;
+      const scene =
+        this.callbacks.onExportLiveScene3D?.() ??
+        this.activeScene3d ??
+        defaultSceneDescription3D('Worcester Exascale Facility Scene', this.activeVisualSeed);
+      const logs = this.importSceneIntoWorkspaces(target, scene, true);
+      const pill = this.container.querySelector('#worcester-scene-sync-pill');
+      if (pill) pill.textContent = logs[logs.length - 1] || `Exported "${scene.title}"`;
     });
     this.container.querySelector('#btn-worcester-focus-3d')?.addEventListener('click', () => {
       this.callbacks.onSyncWorcester3D?.({ createIfMissing: true, focusViewport: true });
@@ -7604,13 +8684,24 @@ READY.
     if (cz) cz.value = pos.z.toFixed(2);
   }
 
-  public updateSceneStats(verts: number, faces: number, objectsCount: number) {
-    const sig = `${verts}|${faces}|${objectsCount}`;
+  public updateSceneStats(
+    verts: number,
+    faces: number,
+    objectsCount: number,
+    pipelineSummary?: string,
+    pipelineTooltip?: string
+  ) {
+    const sig = `${verts}|${faces}|${objectsCount}|${pipelineSummary ?? ''}`;
     if (sig === this.lastSceneStatsSig) return;
     this.lastSceneStatsSig = sig;
     if (this.statVertsEl) this.statVertsEl.textContent = verts.toLocaleString();
     if (this.statFacesEl) this.statFacesEl.textContent = faces.toLocaleString();
     if (this.statObjectsEl) this.statObjectsEl.textContent = `${objectsCount}/${objectsCount}`;
+    if (this.statPipelineEl && pipelineSummary) {
+      this.statPipelineEl.textContent = pipelineSummary;
+      const wrap = this.statPipelineEl.parentElement;
+      if (wrap && pipelineTooltip) wrap.title = pipelineTooltip;
+    }
   }
 
   public updateStatusHints(modifiers: { shift?: boolean; ctrl?: boolean; alt?: boolean }) {
@@ -10605,45 +11696,611 @@ READY.
     ctx.strokeRect(rx - 5, ry - 5, 10, 10);
   }
 
+  private async requestGemini3DScene(
+    prompt: string,
+    mediaKind: 'image' | 'video',
+    onStatus?: (msg: string) => void
+  ): Promise<{
+    scene3d: SceneDescription3D;
+    visualSpec: VisualSceneSpec;
+    fromGemini: boolean;
+    model?: string;
+    error?: string;
+  }> {
+    const seed = hashPromptSeed(prompt);
+    const startedMs = performance.now();
+    const label = mediaKind === 'video' ? '3D video scene' : '3D scene';
+    onStatus?.(`Sending "${prompt}" to Gemini for ${label} description (0s)...`);
+    const progressTimer = onStatus
+      ? window.setInterval(() => {
+          const secs = Math.floor((performance.now() - startedMs) / 1000);
+          onStatus(`Waiting for Gemini ${label} description (${secs}s)...`);
+        }, 1000)
+      : null;
+    try {
+      const rec = await requestGeminiScene3D(buildGemini3DScenePrompt(prompt, mediaKind), mediaKind);
+      const scene3d = parseSceneDescription3D(rec.content, prompt, seed);
+      const visualSpec = scene3dToVisualSceneSpec(scene3d);
+      return { scene3d, visualSpec, fromGemini: true, model: rec.model };
+    } catch (err) {
+      const scene3d = defaultSceneDescription3D(prompt, seed);
+      const visualSpec = scene3dToVisualSceneSpec(scene3d);
+      const msg = err instanceof Error ? err.message : 'Gemini scene description unavailable.';
+      return { scene3d, visualSpec, fromGemini: false, error: msg };
+    } finally {
+      if (progressTimer !== null) clearInterval(progressTimer);
+    }
+  }
+
+  private ensureScenePreviewDataUrl(scene: SceneDescription3D): string | null {
+    const key = `${scene.title}|${scene.objects.length}|${this.videoPipeline.activeQualityStandard}|${this.videoPipeline.activePipelineMode}`;
+    if (this.lastScenePreviewKey === key && this.lastScenePreviewDataUrl) {
+      return this.lastScenePreviewDataUrl;
+    }
+    try {
+      const spec = scene3dToVisualSceneSpec(scene);
+      const entry = this.videoPipeline.generateProceduralImageCacheEntry(
+        scene.title,
+        640,
+        360,
+        spec,
+        `Three.js PBR (${this.videoPipeline.activeQualityStandard})`,
+        scene
+      );
+      if (entry.dataUrl) {
+        this.lastScenePreviewKey = key;
+        this.lastScenePreviewDataUrl = entry.dataUrl;
+        const img = new Image();
+        img.src = entry.dataUrl;
+        this.lastScenePreviewImg = img;
+        this.recentImageCacheIds = [entry.id, ...this.recentImageCacheIds.filter((x) => x !== entry.id)].slice(0, 8);
+        return entry.dataUrl;
+      }
+    } catch {
+      // Fallback to null if WebGL context unavailable
+    }
+    return this.lastGeneratedMediaUrl;
+  }
+
+  private async renderImageWithGemini3D(prompt: string) {
+    const setVidStatus = (msg: string) => {
+      const el = this.container.querySelector('#video-pipeline-status');
+      if (el) el.textContent = msg;
+    };
+    const res = await this.requestGemini3DScene(prompt, 'image', setVidStatus);
+    this.activeScene3d = res.scene3d;
+    this.activeVisualSpec = res.visualSpec;
+    this.activeVisualSeed = hashPromptSeed(prompt);
+    const modelLabel = res.fromGemini
+      ? `Gemini (${res.model}) → Three.js PBR 3D`
+      : 'Three.js PBR 3D (Offline Fallback)';
+    const entry = this.videoPipeline.generateProceduralImageCacheEntry(
+      prompt,
+      640,
+      360,
+      res.visualSpec,
+      modelLabel,
+      res.scene3d
+    );
+    const url = entry.dataUrl || '';
+    this.lastGeneratedMediaUrl = url || null;
+    this.lastGeneratedMediaExt = 'png';
+    if (url) {
+      this.lastScenePreviewKey = `${res.scene3d.title}|${res.scene3d.objects.length}|${this.videoPipeline.activeQualityStandard}|${this.videoPipeline.activePipelineMode}`;
+      this.lastScenePreviewDataUrl = url;
+      const cachedImg = new Image();
+      cachedImg.src = url;
+      this.lastScenePreviewImg = cachedImg;
+    }
+    this.recentImageCacheIds = [entry.id, ...this.recentImageCacheIds.filter((x) => x !== entry.id)].slice(0, 8);
+    if (this.tabVideoCanvas && url) {
+      const ctx = this.tabVideoCanvas.getContext('2d');
+      const img = new Image();
+      img.onload = () => ctx?.drawImage(img, 0, 0, this.tabVideoCanvas!.width, this.tabVideoCanvas!.height);
+      img.src = url;
+    }
+    this.renderAiCacheGrid();
+    setVidStatus(
+      `${res.fromGemini ? 'Gemini 3D scene' : 'Offline 3D fallback'} "${res.scene3d.title}" (${res.scene3d.objects.length} objs, ${res.scene3d.environment}) rendered to PNG · ${res.scene3d.summary}${res.error ? ` [${res.error}]` : ''}`
+    );
+    return { ...res, entry, modelLabel };
+  }
+
+  private recordMultimediaWebmWithGemini(prompt: string, durationSec = MIN_PROCEDURAL_VIDEO_SECONDS): void {
+    const safeDur = Math.max(MIN_PROCEDURAL_VIDEO_SECONDS, Math.round(durationSec));
+    const setVidStatus = (msg: string) => {
+      const el = this.container.querySelector('#video-pipeline-status');
+      if (el) el.textContent = msg;
+    };
+    const btn = this.container.querySelector('#btn-video-gen-clip') as HTMLButtonElement | null;
+    if (btn) btn.disabled = true;
+    void this.requestGemini3DScene(prompt, 'video', setVidStatus)
+      .then((res) => {
+        this.activeScene3d = res.scene3d;
+        this.activeVisualSpec = res.visualSpec;
+        const modelLabel = res.fromGemini
+          ? `Gemini (${res.model}) → Three.js PBR WebM`
+          : 'Three.js PBR WebM (Offline Fallback)';
+        const status = this.recordMultimediaWebmClip(prompt, safeDur, res.scene3d, modelLabel);
+        this.appendCrtOutput(
+          `\n[${res.fromGemini ? 'GEMINI 3D VIDEO' : 'FALLBACK 3D VIDEO'} · ${modelLabel}] "${res.scene3d.title}" (${res.scene3d.objects.length} objs, ${safeDur}s 3-act, cam=${res.scene3d.camera.motion})\n${res.scene3d.summary}\n${status}\n${res.error ? `Note: ${res.error}\n` : ''}READY.\n`
+        );
+      })
+      .finally(() => {
+        if (btn) btn.disabled = false;
+      });
+  }
+
+  private recordMultimediaWebmClip(
+    prompt: string,
+    durationSec = MIN_PROCEDURAL_VIDEO_SECONDS,
+    scene3d?: SceneDescription3D,
+    customEngineLabel?: string
+  ): string {
+    const safeDur = Math.max(MIN_PROCEDURAL_VIDEO_SECONDS, Math.round(durationSec));
+    const setVidStatus = (msg: string) => {
+      const el = this.container.querySelector('#video-pipeline-status');
+      if (el) el.textContent = msg;
+    };
+    const canvas = this.tabVideoCanvas;
+    if (!canvas) {
+      return '?ERROR: Multimedia canvas is not initialized.';
+    }
+    this.activeWebmRecorderStop?.();
+    this.activeVisualSeed = hashPromptSeed(prompt);
+    const activeScene3d = scene3d ?? this.activeScene3d ?? defaultSceneDescription3D(prompt, this.activeVisualSeed);
+    this.activeScene3d = activeScene3d;
+    const useThree = this.videoPipeline.activeMode !== 'canvas';
+    const threeRenderer = useThree
+      ? this.videoPipeline.createAnimatedThreeFrameRenderer(canvas, this.activeVisualSeed, this.activeVisualSpec, activeScene3d, safeDur)
+      : null;
+    const engineLabel = customEngineLabel
+      ? (threeRenderer ? customEngineLabel : `${customEngineLabel} (Canvas2D Fallback)`)
+      : (threeRenderer ? 'Client Three.js PBR WebM' : 'Client Canvas2D WebM');
+
+    const savePngKeyframeFallback = (reason: string): string => {
+      const pngUrl = canvas.toDataURL('image/png');
+      const entry = this.videoPipeline.addImageDataUrlToCache(
+        prompt,
+        pngUrl,
+        `${threeRenderer ? 'Three.js PBR 3D' : 'Canvas2D'} Snapshot (${reason})`,
+        activeScene3d
+      );
+      this.lastGeneratedMediaUrl = pngUrl;
+      this.lastGeneratedMediaExt = 'png';
+      this.recentImageCacheIds = [entry.id, ...this.recentImageCacheIds.filter((x) => x !== entry.id)].slice(0, 8);
+      this.renderAiCacheGrid();
+      const msg = `${reason}; saved real 3D PBR PNG keyframe (${entry.id}) to AI Cache.`;
+      setVidStatus(msg);
+      return msg;
+    };
+
+    if (threeRenderer) {
+      threeRenderer.renderFrame(0);
+    } else {
+      this.drawMultimediaFrame(0);
+    }
+
+    const canRecord =
+      typeof MediaRecorder !== 'undefined' && typeof canvas.captureStream === 'function';
+    if (!canRecord) {
+      const msg = savePngKeyframeFallback('MediaRecorder unavailable');
+      threeRenderer?.dispose();
+      return msg;
+    }
+
+    try {
+      const fps = 20;
+      const frameIntervalMs = Math.round(1000 / fps);
+      const stream = canvas.captureStream(fps);
+      const videoTrack = stream.getVideoTracks()[0] as (MediaStreamTrack & { requestFrame?: () => void }) | undefined;
+      const mimeCandidates = ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm'];
+      const mime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      const chunks: BlobPart[] = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+
+      const startMs = performance.now();
+      let animTimer: number | null = null;
+      let finishTimer: number | null = null;
+      let stopFlushTimer: number | null = null;
+      let stopping = false;
+      let disposed = false;
+
+      const disposeResources = () => {
+        if (disposed) return;
+        disposed = true;
+        if (animTimer !== null) clearTimeout(animTimer);
+        if (finishTimer !== null) clearTimeout(finishTimer);
+        if (stopFlushTimer !== null) clearTimeout(stopFlushTimer);
+        stream.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch {
+            // ignore
+          }
+        });
+        threeRenderer?.dispose();
+        if (this.activeWebmRecorderStop === stopNow) this.activeWebmRecorderStop = null;
+      };
+
+      const renderOneFrame = (elapsedSec: number, frameIdx: number) => {
+        if (threeRenderer) threeRenderer.renderFrame(elapsedSec);
+        else this.drawMultimediaFrame(frameIdx);
+        try {
+          videoTrack?.requestFrame?.();
+        } catch {
+          // ignore if unsupported
+        }
+      };
+
+      const stopNow = () => {
+        if (stopping) return;
+        stopping = true;
+        if (animTimer !== null) {
+          clearTimeout(animTimer);
+          animTimer = null;
+        }
+        if (finishTimer !== null) {
+          clearTimeout(finishTimer);
+          finishTimer = null;
+        }
+        if (recorder.state === 'recording') {
+          try {
+            recorder.requestData();
+          } catch {
+            // ignore
+          }
+          stopFlushTimer = window.setTimeout(() => {
+            if (recorder.state !== 'inactive') {
+              try {
+                recorder.stop();
+              } catch {
+                disposeResources();
+              }
+            }
+          }, 50);
+        } else {
+          disposeResources();
+        }
+      };
+      this.activeWebmRecorderStop = stopNow;
+
+      recorder.onstop = () => {
+        const mimeOut = mime || 'video/webm';
+        if (chunks.length > 0) {
+          const blob = new Blob(chunks, { type: mimeOut.split(';')[0] });
+          disposeResources();
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            if (typeof reader.result === 'string' && reader.result.startsWith('data:video/')) {
+              const entry = this.videoPipeline.addVideoDataUrlToCache(
+                prompt,
+                reader.result,
+                safeDur,
+                fps,
+                engineLabel,
+                activeScene3d
+              );
+              this.lastGeneratedMediaUrl = reader.result;
+              this.lastGeneratedMediaExt = 'webm';
+              this.renderAiCacheGrid();
+              setVidStatus(`Recorded ${safeDur}s non-repeating 3-act ${engineLabel} (${entry.id}) · Saved to AI Cache & ready to import or download.`);
+            } else {
+              savePngKeyframeFallback('WebM encoding returned non-video data');
+            }
+          };
+          reader.readAsDataURL(blob);
+        } else {
+          savePngKeyframeFallback('Browser MediaRecorder emitted 0 WebM bytes');
+          disposeResources();
+        }
+      };
+
+      recorder.onerror = () => {
+        savePngKeyframeFallback('MediaRecorder error');
+        disposeResources();
+      };
+
+      let frame = 0;
+      const tick = () => {
+        if (stopping || disposed) return;
+        const t0 = performance.now();
+        const elapsedSec = (t0 - startMs) / 1000;
+        const tl = evaluateCinematicTimeline(elapsedSec, safeDur, activeScene3d.camera, activeScene3d.lighting);
+        renderOneFrame(elapsedSec, frame++);
+        setVidStatus(`Recording ${engineLabel} (${tl.actLabel}) ${Math.min(safeDur, elapsedSec).toFixed(1)}s / ${safeDur.toFixed(1)}s...`);
+        const renderMs = performance.now() - t0;
+        const nextDelay = Math.max(16, frameIntervalMs - renderMs);
+        animTimer = window.setTimeout(tick, nextDelay);
+      };
+
+      recorder.start(250);
+      renderOneFrame(0, frame++);
+      setVidStatus(`Recording ${engineLabel} (Act I: Establishing Sweep) 0.0s / ${safeDur.toFixed(1)}s...`);
+      animTimer = window.setTimeout(tick, frameIntervalMs);
+      finishTimer = window.setTimeout(stopNow, safeDur * 1000);
+      return `Recording real ${safeDur}s non-repeating 3-act ${engineLabel} for "${prompt}" (will appear in AI Cache on finish).`;
+    } catch (err) {
+      const msg = savePngKeyframeFallback(
+        err instanceof Error ? `WebM recording unavailable (${err.message})` : 'WebM recording unavailable'
+      );
+      threeRenderer?.dispose();
+      return msg;
+    }
+  }
+
+  public importSceneIntoWorkspaces(
+    target: SceneImportTarget,
+    scene3d?: SceneDescription3D,
+    navigateToTarget = false
+  ): string[] {
+    const scene =
+      scene3d ??
+      this.activeScene3d ??
+      defaultSceneDescription3D(
+        (this.container.querySelector('#video-ai-prompt') as HTMLInputElement | null)?.value.trim() ||
+          'Generated 3D Scene',
+        this.activeVisualSeed
+      );
+    this.activeScene3d = scene;
+    const targets: Exclude<SceneImportTarget, 'all'>[] =
+      target === 'all'
+        ? ['blender', 'mainframe', 'comfy', 'raytracer', 'scripting', 'worcester', 'redstone', 'physics']
+        : [target];
+
+    const logs: string[] = [];
+    for (const t of targets) {
+      if (t === 'blender') {
+        const detailedRes = this.callbacks.onSpawnDetailedScene3D?.(
+          scene,
+          this.videoPipeline.activePipelineMode,
+          this.videoPipeline.activeQualityStandard
+        );
+        if (detailedRes && detailedRes.length > 0) {
+          logs.push(`Blender XR (${scene.objects.length} AAA objs)`);
+        } else {
+          const primitives = scene3DToAiPrimitives(scene);
+          const res = this.callbacks.onSpawnAiSceneBlueprint?.(primitives, scene.title) ?? [];
+          logs.push(res.length > 0 ? `Blender XR (${primitives.length} objs)` : 'Blender XR (queued)');
+        }
+      } else if (t === 'mainframe') {
+        this.activeScene3d = scene;
+        this.activeVisualSpec = scene3dToVisualSceneSpec(scene);
+        const promptEl = this.container.querySelector('#video-ai-prompt') as HTMLInputElement | null;
+        if (promptEl) promptEl.value = scene.title;
+        const previewUrl = this.ensureScenePreviewDataUrl(scene);
+        if (previewUrl) {
+          this.lastGeneratedMediaUrl = previewUrl;
+          this.lastGeneratedMediaExt = 'png';
+        }
+        const mfPill = this.container.querySelector('#mainframe-scene-sync-pill');
+        if (mfPill) mfPill.textContent = `3D: ${scene.objects.length} objs · Imported`;
+        const vidStatus = this.container.querySelector('#video-pipeline-status');
+        if (vidStatus) {
+          const shortT = scene.title.length > 72 ? `${scene.title.slice(0, 72)}…` : scene.title;
+          vidStatus.textContent = `Imported "${shortT}" (${scene.objects.length} objects) into Mainframe Multimedia.`;
+        }
+        this.drawMultimediaFrame(0);
+        this.renderAiCacheGrid();
+        logs.push(`Mainframe & CRT (${scene.objects.length} objs)`);
+      } else if (t === 'comfy') {
+        const payload = scene3DToComfyNodePayload(scene);
+        const previewUrl = this.ensureScenePreviewDataUrl(scene);
+        const shortT = scene.title.length > 22 ? `${scene.title.slice(0, 22)}…` : scene.title;
+        this.comfyGraph.addNode('AI_MEDIA', `AI Scene: ${shortT}`);
+        const node = this.comfyGraph.nodes[this.comfyGraph.nodes.length - 1];
+        if (node) {
+          node.properties = {
+            ...node.properties,
+            ...payload,
+            ...(previewUrl ? { previewDataUrl: previewUrl } : {}),
+          };
+          this.comfyGraph.draw();
+        }
+        const pill = this.container.querySelector('#comfy-scene-sync-pill');
+        if (pill) {
+          const pillTitle = scene.title.length > 40 ? `${scene.title.slice(0, 40)}…` : scene.title;
+          pill.textContent = `Imported: ${pillTitle} (${scene.objects.length} objs)`;
+        }
+        logs.push('ComfyUI');
+      } else if (t === 'raytracer') {
+        const pyScript = scene3DToRaytracerScript(scene, 'python');
+        this.manhattanCore.addSpool('BLENDER', pyScript, `Imported 3D Scene: ${scene.title.slice(0, 36)}`);
+        const display = this.container.querySelector('#generated-script-display') as HTMLTextAreaElement | null;
+        if (display) display.value = pyScript;
+        const statusEl = this.container.querySelector('#raytracer-exec-status');
+        if (statusEl) {
+          const shortT = scene.title.length > 56 ? `${scene.title.slice(0, 56)}…` : scene.title;
+          statusEl.textContent = `Imported 3D scene "${shortT}" (${scene.objects.length} objs) — live path tracer synced.`;
+        }
+        this.raytracerEngine.stopRender();
+        this.raytracerEngine.setRenderMode('scene');
+        const snap = this.callbacks.onGetViewportSceneSnapshot?.();
+        if (snap) this.raytracerEngine.syncScene(snap);
+        this.raytracerEngine.drawPreview();
+        logs.push('Raytracer');
+      } else if (t === 'scripting') {
+        const jsScript = scene3DToRaytracerScript(scene, 'javascript');
+        this.workspacesMgr.scriptCode = jsScript;
+        const ta = this.container.querySelector('#script-text-editor') as HTMLTextAreaElement | null;
+        if (ta) {
+          ta.value = jsScript;
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        logs.push('Scripting');
+      } else if (t === 'worcester') {
+        const brief = scene3DToWorcesterBrief(scene);
+        const wp = this.worcesterProject;
+        wp.agentGeneration++;
+        wp.agentActions.unshift({
+          id: `act_imp_${wp.agentGeneration}_${Date.now().toString(36)}`,
+          timestamp: new Date().toLocaleTimeString(),
+          generation: wp.agentGeneration,
+          subsystem: brief.subsystem,
+          decision: brief.summary,
+          status: 'AUDITED',
+          metricImpact: brief.metricImpact,
+        });
+        if (wp.agentActions.length > 20) wp.agentActions.pop();
+        const worcPill = this.container.querySelector('#worcester-scene-sync-pill');
+        if (worcPill) worcPill.textContent = `Imported: ${scene.title.slice(0, 22)}`;
+        this.renderWorcesterExtendedLedger();
+        this.callbacks.onSyncWorcester3D?.({ createIfMissing: true, focusViewport: false });
+        logs.push('Worcester');
+      } else if (t === 'redstone') {
+        const bpJson = scene3DToRedstoneBlueprint(scene);
+        const res = this.redstoneLabView?.importSceneBlueprintJson(bpJson);
+        logs.push(res?.ok ? `Redstone (${res.blockCount} voxels)` : 'Redstone');
+      } else if (t === 'physics') {
+        const physJson = scene3DToPhysicsScenarioJson(scene);
+        const box = this.container.querySelector('#phys-ai-json') as HTMLTextAreaElement | null;
+        if (box) box.value = physJson;
+        const statusEl = this.container.querySelector('#phys-ai-status');
+        if (statusEl) {
+          const shortT = scene.title.length > 48 ? `${scene.title.slice(0, 48)}…` : scene.title;
+          statusEl.textContent = `Imported "${shortT}" (${scene.objects.length} objs) — click Run to simulate in Rapier 3D.`;
+        }
+        logs.push('Physics');
+      }
+    }
+
+    const shortTitle = scene.title.length > 52 ? `${scene.title.slice(0, 52)}…` : scene.title;
+    const summary = `Exported "${shortTitle}" into: ${logs.join(', ')}.`;
+    this.appendCrtOutput(`\n[SCENE EXPORT] ${summary}\nREADY.\n`);
+    this.retroCompositor.logSystemEvent('INFO', summary, 'Multimedia');
+    this.showSceneExportToast(summary);
+    if (navigateToTarget) {
+      const destWs =
+        target === 'mainframe'
+          ? 'mainframe'
+          : target === 'comfy'
+          ? 'comfy'
+          : target === 'raytracer'
+          ? 'raytracer'
+          : target === 'scripting'
+          ? 'scripting'
+          : target === 'worcester'
+          ? 'worcester'
+          : target === 'redstone'
+          ? 'redstone'
+          : target === 'physics'
+          ? 'physics_playground'
+          : 'layout';
+      this.setWorkspace(destWs);
+      if (target === 'mainframe') {
+        this.setCrtTab('multimedia');
+      } else if (target === 'raytracer') {
+        this.raytracerEngine.drawPreview();
+      } else if (target === 'comfy') {
+        this.comfyGraph.draw();
+      }
+    }
+    logs.push(summary);
+    return logs;
+  }
+
+  private showSceneExportToast(message: string) {
+    let toast = this.container.querySelector('#scene-export-toast') as HTMLElement | null;
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.id = 'scene-export-toast';
+      toast.style.cssText =
+        'position:fixed;bottom:44px;left:50%;transform:translateX(-50%);z-index:9999;' +
+        'background:#0c4a6e;color:#f0f9ff;border:1px solid #38bdf8;border-radius:6px;' +
+        'padding:6px 14px;font-size:12px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,0.45);' +
+        'pointer-events:none;transition:opacity 0.25s ease;max-width:78vw;text-align:center;' +
+        'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+      this.container.appendChild(toast);
+    }
+    toast.textContent = message;
+    toast.style.opacity = '1';
+    const prev = (toast as HTMLElement & { _hideTimer?: number })._hideTimer;
+    if (prev) window.clearTimeout(prev);
+    (toast as HTMLElement & { _hideTimer?: number })._hideTimer = window.setTimeout(() => {
+      if (toast) toast.style.opacity = '0';
+    }, 3200);
+  }
+
   private runCanvasAppDemo() {
     const canvas = this.crtAppCanvas;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.fillStyle = '#090d16';
-    ctx.fillRect(0, 0, w, h);
 
-    for (let i = 0; i < 40; i++) {
-      ctx.strokeStyle = `hsla(${i * 9}, 80%, 60%, 0.45)`;
-      ctx.beginPath();
-      ctx.arc(w / 2, h / 2, 20 + i * 5, 0, Math.PI * 2);
-      ctx.stroke();
+    if (this.canvasAppAnimFrame !== null) {
+      cancelAnimationFrame(this.canvasAppAnimFrame);
+      this.canvasAppAnimFrame = null;
     }
-    ctx.fillStyle = '#38bdf8';
-    ctx.font = 'bold 14px "Courier New", monospace';
-    ctx.fillText('MANHATTAN POLYGLOT PROCEDURAL CANVAS RENDERER · READY', 24, 28);
+
+    // Use the latest spooled executable Canvas script if available, otherwise compile one
+    if (!this.lastCanvasAppScript.trim()) {
+      const latestCanvas = this.manhattanCore.spool.find((s) => s.type === 'CANVAS');
+      this.lastCanvasAppScript = latestCanvas?.content || buildProceduralCanvasScript(this.lastCanvasAppTitle, true);
+    }
+
+    type CanvasDrawFn = (
+      ctx: CanvasRenderingContext2D,
+      width: number,
+      height: number,
+      time: number,
+      mouse: { x: number; y: number; down: boolean }
+    ) => void;
+    let drawFn: CanvasDrawFn | null = null;
+    try {
+      drawFn = new Function('ctx', 'width', 'height', 'time', 'mouse', this.lastCanvasAppScript) as CanvasDrawFn;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      ctx.fillStyle = '#140c0c';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#f87171';
+      ctx.font = 'bold 13px "Courier New", monospace';
+      ctx.fillText(`CANVAS SCRIPT COMPILE ERROR: ${msg.slice(0, 72)}`, 18, 32);
+      return;
+    }
+
+    const startTime = performance.now();
+    const renderTick = () => {
+      if (!this.crtAppCanvas || !drawFn) return;
+      const t = (performance.now() - startTime) / 1000;
+      try {
+        drawFn(ctx, canvas.width, canvas.height, t, this.canvasAppMouse);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        ctx.fillStyle = '#f87171';
+        ctx.font = 'bold 12px "Courier New", monospace';
+        ctx.fillText(`RUNTIME ERROR: ${msg.slice(0, 72)}`, 18, 52);
+        this.canvasAppAnimFrame = null;
+        return;
+      }
+      this.canvasAppAnimFrame = requestAnimationFrame(renderTick);
+    };
+    this.canvasAppAnimFrame = requestAnimationFrame(renderTick);
   }
 
   private snapshotCanvasToVgpu() {
     const canvas = this.crtAppCanvas;
     if (!canvas) return;
     const dataUrl = canvas.toDataURL('image/png');
-    this.videoPipeline.cache.set(`canvas_${Date.now()}`, {
-      id: `canvas_${Date.now()}`,
+    const id = `canvas_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const seed = hashPromptSeed(this.lastCanvasAppTitle || dataUrl.slice(0, 64));
+    this.videoPipeline.cache.set(id, {
+      id,
       kind: 'texture',
-      prompt: 'Procedural Canvas Snapshot -> VGPU Buffer',
+      prompt: `Canvas Snapshot: ${this.lastCanvasAppTitle}`.slice(0, 80),
       dataUrl,
       timestamp: new Date().toISOString(),
       metadata: {
         mode: 'canvas',
-        seed: 1985,
-        modelOrVersion: 'Canvas-VGPU',
+        seed,
+        modelOrVersion: 'Client Canvas2D → VGPU',
         params: { resolution: `${canvas.width}x${canvas.height}` },
       },
     });
-    this.retroCompositor.logSystemEvent('VGPU', 'Canvas snapshot uploaded to VGPU framebuffer cache.');
+    this.manhattanCore.getVgpuController().updateFramebufferFromPrompt('texture', this.lastCanvasAppTitle || 'Canvas Snapshot');
+    this.retroCompositor.logSystemEvent('VGPU', `Canvas snapshot ${id} saved to AI Cache & synced to VGPU texture buffer.`);
     this.renderAiCacheGrid();
   }
 
@@ -10661,9 +12318,16 @@ READY.
         .map(([k, v]) => `<div class="crt-reg-pill"><span>${k}</span><strong>${v}</strong></div>`)
         .join('');
     }
+    const bpLabel = this.container.querySelector('#dbg-breakpoints-label');
+    if (bpLabel) {
+      const bps = Array.from(this.manhattanCore.breakpoints)
+        .sort((a, b) => a - b)
+        .map((a) => `$${a.toString(16).toUpperCase().padStart(4, '0')}`);
+      bpLabel.textContent = bps.length > 0 ? `Breakpoints: ${bps.join(', ')}` : 'Breakpoints: none';
+    }
     const dumpEl = this.container.querySelector('#crt-debugger-mem-dump');
     if (dumpEl && !dumpEl.textContent?.trim()) {
-      dumpEl.textContent = this.manhattanCore.dumpMemory(0xc000, 64).join('\n');
+      dumpEl.textContent = this.manhattanCore.disassemble(0x0800, 12).join('\n');
     }
     const copperEditor = this.container.querySelector('#crt-copperlist-source') as HTMLTextAreaElement | null;
     if (copperEditor && !copperEditor.value.trim()) {
@@ -10739,25 +12403,195 @@ READY.
       .join('');
   }
 
+  private triggerDataUrlDownload(filename: string, dataUrl: string): void {
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  private applyVideoCanvasFilter(filter: ImageEditFilter): void {
+    const canvas = this.tabVideoCanvas;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    if (filter === 'mirror') {
+      const snap = document.createElement('canvas');
+      snap.width = canvas.width;
+      snap.height = canvas.height;
+      snap.getContext('2d')?.drawImage(canvas, 0, 0);
+      ctx.save();
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.translate(canvas.width, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(snap, 0, 0);
+      ctx.restore();
+      return;
+    }
+    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const d = imgData.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (filter === 'invert') {
+        d[i] = 255 - d[i];
+        d[i + 1] = 255 - d[i + 1];
+        d[i + 2] = 255 - d[i + 2];
+      } else if (filter === 'amber_crt') {
+        const lum = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+        d[i] = Math.min(255, lum * 1.15);
+        d[i + 1] = Math.min(255, lum * 0.72);
+        d[i + 2] = Math.min(255, lum * 0.22);
+      } else if (filter === 'cyan_holo') {
+        const lum = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+        d[i] = Math.min(255, lum * 0.32);
+        d[i + 1] = Math.min(255, lum * 0.96);
+        d[i + 2] = Math.min(255, lum * 1.2);
+      } else if (filter === 'brighten') {
+        d[i] = Math.min(255, d[i] * 1.22 + 12);
+        d[i + 1] = Math.min(255, d[i + 1] * 1.22 + 12);
+        d[i + 2] = Math.min(255, d[i + 2] * 1.22 + 12);
+      }
+    }
+    ctx.putImageData(imgData, 0, 0);
+  }
+
+  private async executeComfyAiAndMediaNodes(): Promise<void> {
+    const aiNodes = this.comfyGraph.nodes.filter((n) => {
+      const t = n.title.toLowerCase();
+      const c = String(n.category || '').toLowerCase();
+      const m = String(n.properties?.mode || '').toLowerCase();
+      return (
+        t.includes('ai:') ||
+        t.includes('gemini') ||
+        t.includes('procedural image') ||
+        t.includes('audio') ||
+        c === 'ai' ||
+        m.startsWith('ai_') ||
+        m === 'media_synth'
+      );
+    });
+    if (aiNodes.length === 0) return;
+    const pill = this.container.querySelector('#comfy-scene-sync-pill');
+    const display = this.container.querySelector('#generated-script-display') as HTMLTextAreaElement | null;
+    for (const node of aiNodes) {
+      const t = node.title.toLowerCase();
+      const m = String(node.properties?.mode || '').toLowerCase();
+      try {
+        if (m === 'media_synth' || t.includes('procedural image') || (t.includes('image') && t.includes('audio'))) {
+          const prompt = String(node.properties?.prompt || node.title || 'ComfyUI Graph Render');
+          if (pill) pill.textContent = `Comfy: Sending "${prompt}" to Gemini for 3D scene...`;
+          const res3d = await this.requestGemini3DScene(prompt, 'image');
+          this.videoPipeline.generateProceduralImageCacheEntry(
+            prompt,
+            640,
+            360,
+            res3d.visualSpec,
+            res3d.fromGemini ? `Gemini (${res3d.model}) → Three.js PBR 3D` : 'Three.js PBR 3D (Offline Fallback)',
+            res3d.scene3d
+          );
+          this.videoPipeline.generateProceduralAudioCacheEntry(`${prompt} Synth`, 6);
+          node.properties = { ...node.properties, status: 'CACHED', media: 'PNG+WAV', sceneTitle: res3d.scene3d.title };
+          this.renderAiCacheGrid();
+          if (pill) pill.textContent = `Comfy: Cached 3D PBR PNG ("${res3d.scene3d.title}") + WAV`;
+        } else if (m === 'ai_gen' || t.includes('script gen') || t.includes('gemini gen')) {
+          node.properties = { ...node.properties, status: 'RUNNING' };
+          this.comfyGraph.draw();
+          const prompt = String(
+            node.properties?.prompt ||
+              'Generate a compact Blender Python (bpy) procedural 3D scene script with glowing torus and pedestal.'
+          );
+          const rec = await requestAiCreate(prompt, 'python');
+          if (display) display.value = rec.content;
+          this.workspacesMgr.scriptCode = rec.content;
+          node.properties = { ...node.properties, status: 'DONE', model: rec.model };
+          if (pill) pill.textContent = `Comfy: Generated script via ${rec.model}`;
+        } else if (m === 'ai_edit' || t.includes('script edit') || t.includes('gemini edit')) {
+          const src = display?.value || this.workspacesMgr.scriptCode || '';
+          if (!src.trim()) {
+            node.properties = { ...node.properties, status: 'NO_INPUT' };
+            continue;
+          }
+          const res = await requestAiEdit(
+            src,
+            String(node.properties?.instruction || 'Add concise comments and improve parameter naming.'),
+            'python',
+            node.title
+          );
+          if (display) display.value = res.content;
+          this.workspacesMgr.scriptCode = res.content;
+          node.properties = { ...node.properties, status: 'EDITED', model: res.model };
+          if (pill) pill.textContent = `Comfy: Edited script via ${res.model}`;
+        } else if (m === 'ai_merge' || t.includes('merge')) {
+          const a = display?.value || '';
+          const b = this.workspacesMgr.scriptCode || '';
+          if (!a.trim() || !b.trim()) {
+            node.properties = { ...node.properties, status: 'NEED_2_SCRIPTS' };
+            continue;
+          }
+          const merged = await requestAiMerge(
+            [
+              { title: 'Raytracer Script', format: 'python', content: a },
+              { title: 'Scripting Buffer', format: 'python', content: b },
+            ],
+            'python',
+            'Merge cleanly into one runnable script.'
+          );
+          if (display) display.value = merged.content;
+          this.workspacesMgr.scriptCode = merged.content;
+          node.properties = { ...node.properties, status: 'MERGED', model: merged.model };
+          if (pill) pill.textContent = `Comfy: Merged scripts via ${merged.model}`;
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Node execution failed';
+        node.properties = { ...node.properties, status: 'ERROR' };
+        if (pill) pill.textContent = `Comfy AI: ${msg}`;
+      }
+      this.comfyGraph.draw();
+    }
+  }
+
   public renderAiCacheGrid() {
     const grid = this.container.querySelector('#tab-aicache-grid');
     const stats = this.container.querySelector('#aicache-stats-label');
     if (!grid) return;
-    const entries = Array.from(this.videoPipeline.cache.values());
+    const entries = Array.from(this.videoPipeline.cache.values()).reverse();
     if (stats) stats.textContent = `${entries.length} Cached Assets + 5 VGPU Framebuffers`;
     grid.innerHTML = entries
-      .map(
-        (e) => `
+      .map((e) => {
+        const url = e.dataUrl || '';
+        const hasRealData = Boolean(url && url.length > 48 && !url.endsWith('...'));
+        const isImg = hasRealData && url.startsWith('data:image/');
+        const isVid = hasRealData && url.startsWith('data:video/');
+        const isAud = hasRealData && url.startsWith('data:audio/');
+        const previewHtml = isImg
+          ? `<img src="${escapeHtmlForIspf(url)}" alt="${escapeHtmlForIspf(e.prompt)}" style="width:100%; height:96px; object-fit:cover; border-radius:4px; border:1px solid #334155; margin:6px 0;" />`
+          : isVid
+          ? `<video controls muted src="${escapeHtmlForIspf(url)}" style="width:100%; height:96px; object-fit:cover; border-radius:4px; border:1px solid #334155; margin:6px 0; background:#05080f;"></video>`
+          : isAud
+          ? `<audio controls src="${escapeHtmlForIspf(url)}" style="width:100%; height:28px; margin:6px 0;"></audio>`
+          : `<div style="padding:8px; margin:6px 0; border-radius:4px; border:1px dashed #334155; font-size:10px; color:#94a3b8; text-align:center;">No preview bytes stored (${escapeHtmlForIspf(e.kind)})</div>`;
+        return `
       <div class="crt-aicache-card">
         <div class="aicache-head">
-          <span class="crt-mf-badge">${escapeHtmlForIspf(e.kind.toUpperCase())}</span>
+          <span class="crt-mf-badge">${escapeHtmlForIspf(e.kind === 'video' && isImg ? 'PNG PREVIEW' : e.kind.toUpperCase())}</span>
           <span class="aicache-ts">${escapeHtmlForIspf(e.timestamp.slice(0, 19))}</span>
         </div>
+        ${previewHtml}
         <div class="aicache-prompt">${escapeHtmlForIspf(e.prompt)}</div>
-        <div class="aicache-meta">Model: ${escapeHtmlForIspf(String(e.metadata.modelOrVersion || e.metadata.mode || 'Procedural'))} · Seed: ${escapeHtmlForIspf(String(e.metadata.seed ?? 'N/A'))}</div>
+        <div class="aicache-meta">Model: ${escapeHtmlForIspf(String(e.metadata.modelOrVersion || e.metadata.mode || 'Procedural'))}${e.metadata.durationSec ? ` · ${escapeHtmlForIspf(String(e.metadata.durationSec))}s` : ''} · Seed: ${escapeHtmlForIspf(String(e.metadata.seed ?? 'N/A'))}</div>
+        <div style="display:flex; gap:4px; flex-wrap:wrap; margin-top:6px;">
+          ${
+            e.kind !== 'audio'
+              ? `<button type="button" class="crt-btn btn-action" data-cache-action="export" data-cache-id="${escapeHtmlForIspf(e.id)}" title="Export this scene into Blender XR or the selected workspace tab">Export to Tab</button>`
+              : ''
+          }
+          <button type="button" class="crt-btn" data-cache-action="download" data-cache-id="${escapeHtmlForIspf(e.id)}">Download</button>
+          <button type="button" class="crt-btn" data-cache-action="delete" data-cache-id="${escapeHtmlForIspf(e.id)}">Delete</button>
+        </div>
       </div>
-    `
-      )
+    `;
+      })
       .join('');
   }
 
@@ -10776,31 +12610,49 @@ READY.
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.fillStyle = '#070b14';
-    ctx.fillRect(0, 0, w, h);
-
-    // Apollo 1985 Standard: 32 rotating geometric primitives, zero text overlay on visual canvas
-    const cx = w / 2;
-    const cy = h / 2;
-    for (let i = 0; i < 32; i++) {
-      const a = (i / 32) * Math.PI * 2 + frame * 0.025;
-      const r = 75 + Math.sin(frame * 0.04 + i * 0.6) * 28;
-      const x = cx + Math.cos(a) * r * 1.4;
-      const y = cy + Math.sin(a) * r * 0.85;
-      ctx.fillStyle = i % 2 === 0 ? '#38bdf8' : '#f59e0b';
-      ctx.fillRect(x - 5, y - 5, 10, 10);
+    if (frame === 0 && this.activeScene3d) {
+      const previewUrl =
+        this.lastScenePreviewDataUrl || this.ensureScenePreviewDataUrl(this.activeScene3d);
+      if (previewUrl) {
+        if (this.lastScenePreviewImg && this.lastScenePreviewImg.src === previewUrl && this.lastScenePreviewImg.complete && this.lastScenePreviewImg.naturalWidth > 0) {
+          ctx.drawImage(this.lastScenePreviewImg, 0, 0, canvas.width, canvas.height);
+          return;
+        }
+        const img = new Image();
+        img.onload = () => {
+          if (this.tabVideoCanvas) {
+            this.tabVideoCanvas.getContext('2d')?.drawImage(img, 0, 0, this.tabVideoCanvas.width, this.tabVideoCanvas.height);
+          }
+        };
+        img.src = previewUrl;
+        this.lastScenePreviewImg = img;
+        return;
+      }
     }
-    ctx.strokeStyle = '#06b6d4';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 42 + Math.sin(frame * 0.05) * 6, 0, Math.PI * 2);
-    ctx.stroke();
+    drawApolloSceneFrame(ctx, canvas.width, canvas.height, this.activeVisualSeed, frame, this.activeVisualSpec);
   }
 
   public playLyriaAudio() {
     this.stopLyriaAudio();
+    const promptEl = this.container.querySelector('#audio-lyria-prompt') as HTMLInputElement | null;
+    const prompt = promptEl?.value.trim() || '';
+    if (prompt) {
+      const entry = this.videoPipeline.generateProceduralAudioCacheEntry(prompt, 8);
+      const url = entry.dataUrl || '';
+      this.lastGeneratedAudioUrl = url || null;
+      const player = this.container.querySelector('#audio-lyria-player') as HTMLAudioElement | null;
+      if (player && url) {
+        player.src = url;
+        player.style.display = 'block';
+        const slider = this.container.querySelector('#audio-synth-vol') as HTMLInputElement | null;
+        player.volume = Math.max(0, Math.min(1, Number(slider?.value ?? 80) / 100));
+        player.play().catch(() => {});
+      }
+      this.isLyriaPlaying = true;
+      this.retroCompositor.handleMultimediaPlaybackStarted();
+      this.renderAiCacheGrid();
+      return;
+    }
     const buf = this.videoPipeline.createProceduralAudioBuffer(10);
     const ctx = this.videoPipeline.getAudioContext();
     if (!buf || !ctx) return;
@@ -10825,6 +12677,11 @@ READY.
   }
 
   public stopLyriaAudio() {
+    const player = this.container.querySelector('#audio-lyria-player') as HTMLAudioElement | null;
+    if (player && !player.paused) {
+      player.pause();
+      player.currentTime = 0;
+    }
     if (this.lyriaSourceNode) {
       try {
         this.lyriaSourceNode.stop();
