@@ -11,8 +11,15 @@ import type {
 import { UnifiedPhysicsLabsUI } from './unifiedPhysicsLabsUI';
 import { BlenderSimSuiteUI } from './blenderSimSuiteUI';
 import {
+  buildGemini3DScenePrompt,
+  parseSceneDescription3D,
+  scene3DToPhysicsScenarioJson,
+  type SceneDescription3D,
+} from './procedural3dSceneBuilder';
+import {
   AI_FORMAT_LIST,
   AI_FORMAT_SPECS,
+  analyzeSceneComplexity,
   createArtifactRecord,
   isValidAiFormat,
   mapAiFormatToPolyglot,
@@ -33,6 +40,7 @@ import {
   requestAiCreate,
   requestAiEdit,
   requestAiMerge,
+  requestGeminiScene3D,
   saveAiLibrary,
 } from './aiClient';
 
@@ -172,9 +180,17 @@ export interface WorkspaceEditorsCallbacks {
   onPhysicsWakeAll?: () => void;
   onOpenRedstoneBridge?: () => void;
   onProjectPhysicsTo3D?: (title: string, points: Array<[number, number, number]>, colorHex: string) => void;
+  onExportPhysicsScene3D?: (scene: SceneDescription3D, target: string) => string[];
   onOpenUniversalLabDrawer?: (tab?: 'scenes' | 'scripts' | 'graphs' | 'redstone' | 'sims' | 'physics') => void;
   onSpawnAiSceneBlueprint?: (primitives: AiScenePrimitive[], title: string) => string[];
+  onApplyPhysicsBlueprint?: (
+    scene: SceneDescription3D,
+    primitives: AiScenePrimitive[],
+    rawJson: string,
+    title: string
+  ) => string[];
   onExportSceneToWorkspace?: (target: string, rawJson?: string, title?: string) => string[];
+  onExportedMovieControl?: (action: 'toggle_play' | 'toggle_cam' | 'reset' | 'seek', value?: number) => void;
 }
 
 export class WorkspaceEditorsController {
@@ -461,6 +477,29 @@ export class WorkspaceEditorsController {
               </div>
             </div>
 
+            <div class="ws-paint-controls" id="phys-default-scenarios-box">
+              <div class="prop-section-header" style="margin-bottom:3px;">Default Physics Scenarios</div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px;">
+                <button type="button" class="dock-btn" data-phys-scenario="tower" id="btn-phys-scen-tower" title="4-layer block tower hit by a steel wrecker sphere">Tower Wrecker</button>
+                <button type="button" class="dock-btn" data-phys-scenario="dominoes" id="btn-phys-scen-dominoes" title="8-piece domino chain reaction">Domino Chain</button>
+                <button type="button" class="dock-btn" data-phys-scenario="ramp_bowling" id="btn-phys-scen-ramp" title="Inclined ramp bowling ball into 6 pins">Ramp Bowling</button>
+                <button type="button" class="dock-btn" data-phys-scenario="newton_drop" id="btn-phys-scen-drop" title="Mixed rigid primitives dropping onto an angled anvil">Newton Drop</button>
+                <button type="button" class="dock-btn" data-phys-scenario="pendulum" id="btn-phys-scen-pendulum" title="Swinging steel pendulum bob smashing a crate wall">Pendulum</button>
+                <button type="button" class="dock-btn" data-phys-scenario="cradle" id="btn-phys-scen-cradle" title="5-ball Newton's Cradle with elastic joint constraints">Newton Cradle</button>
+              </div>
+            </div>
+
+            <div class="ws-paint-controls" id="phys-exported-movie-box" style="display:none; border:1px solid #0284c7; background:rgba(15,23,42,0.85);">
+              <div class="prop-section-header" style="margin-bottom:3px; color:#7dd3fc;">Exported AAA Animated Movie</div>
+              <div id="phys-movie-title" style="font-size:10px; color:#e2e8f0; margin-bottom:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Exported AAA Scene</div>
+              <div class="ws-ctrl-row" style="flex-wrap:wrap; gap:4px; margin-bottom:4px;">
+                <button type="button" class="dock-btn btn-primary" id="btn-phys-movie-play" style="flex:1;">Pause Movie</button>
+                <button type="button" class="dock-btn" id="btn-phys-movie-cam" style="flex:1;">Cinema Cam</button>
+                <button type="button" class="dock-btn" id="btn-phys-movie-reset">Reset</button>
+              </div>
+              <div id="phys-movie-status" style="font-size:10px; color:#94a3b8; font-variant-numeric:tabular-nums;">0.0s / 15.0s · Act I: Establishing Sweep</div>
+            </div>
+
             <div class="ws-paint-controls" id="phys-telemetry-box">
               <div class="prop-section-header" style="margin-bottom:2px;">Live Telemetry</div>
               <div class="ws-ctrl-row" style="justify-content:space-between;">
@@ -513,9 +552,9 @@ export class WorkspaceEditorsController {
                 </select>
                 <button type="button" class="dock-btn" id="btn-phys-export-scene" style="background:#0284c7; color:#f0f9ff; border-color:#38bdf8; font-weight:600; white-space:nowrap;" title="Export this physics scene to Blender XR or the selected workspace">Export Scene</button>
               </div>
-              <textarea id="phys-ai-json" spellcheck="false" style="width:100%; box-sizing:border-box; min-height:76px; background:#0f172a; color:#cbd5e1; border:1px solid #334155; border-radius:4px; padding:5px; font-size:10px; font-family:monospace; resize:vertical;" placeholder='{"objects":[{"name":"Tower1","type":"cube","position":[0,1,0],"scale":[1,2,1],"color":"#38bdf8"}]}'></textarea>
+              <textarea id="phys-ai-json" spellcheck="false" style="width:100%; box-sizing:border-box; min-height:76px; background:#0f172a; color:#cbd5e1; border:1px solid #334155; border-radius:4px; padding:5px; font-size:10px; font-family:monospace; resize:vertical;" placeholder='{"title":"Simple Cube","objects":[{"name":"RedCube","type":"box","pos":[0,1,0],"rot":[0,0,0],"scale":[1,1,1],"material":{"colorHex":"#ef4444","metalness":0.15,"roughness":0.45,"texture":"none"},"physics":{"bodyType":"dynamic","mass":1,"friction":0.55,"restitution":0.3}}]}'></textarea>
               <div id="phys-ai-status" style="font-size:10px; color:#94a3b8; line-height:1.35; margin-top:3px;">
-                Generate a 3D physics layout JSON, edit or merge it with Scripting, then Run, Export, or press Play.
+                Unified Mainframe + Physics JSON (1–160 objects). Build, Edit, Merge, Run, or Export in sync.
               </div>
             </div>
           </div>
@@ -1706,16 +1745,21 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
       const promptEl = this.container.querySelector('#phys-ai-prompt') as HTMLInputElement | null;
       const box = this.container.querySelector('#phys-ai-json') as HTMLTextAreaElement | null;
       const req = promptEl?.value.trim() || '5 domino blocks lined up with a heavy launch sphere on the left';
+      const complexity = analyzeSceneComplexity(req);
       setPhysAiBusy(true);
-      setPhysAiStatus('Building physics scene JSON via Gemini...');
-      void requestAiCreate(
-        `Create a Blender XR Studio 3D scene JSON blueprint for a rigid-body physics experiment: "${req}". Output ONLY valid JSON of shape {"objects":[{"name":"...","type":"cube|sphere|cylinder|cone|torus","position":[x,y,z],"scale":[sx,sy,sz],"color":"#hex"}]}. Keep y >= 0.5 so objects drop cleanly.`,
-        'json'
-      )
+      setPhysAiStatus(`Building ${complexity.tier} physics scene JSON via Gemini...`);
+      const seed = Math.max(1, (Date.now() ^ 0x5f3759df) >>> 0);
+      const unifiedPrompt = `${buildGemini3DScenePrompt(req, 'image', seed)}\n\nPHYSICS SIMULATION RULES:\n- Include per-object "physics":{"bodyType":"dynamic"|"fixed","mass":number,"friction":number,"restitution":number}.\n- Set y >= 0.6 for dynamic objects so they drop cleanly onto the ground plane at y=0 without sinking.\n- Do NOT emit a separate huge floor mesh (ground.type handles the floor).`;
+      void requestGeminiScene3D(unifiedPrompt, 'image', seed)
         .then((rec) => {
-          if (box) box.value = rec.content;
+          const parsedScene = parseSceneDescription3D(rec.content, req, seed);
+          const unifiedJson = scene3DToPhysicsScenarioJson(parsedScene);
+          if (box) box.value = unifiedJson;
           if (promptEl) promptEl.value = '';
-          setPhysAiStatus(`Built "${rec.title}" via ${rec.model}. Click Run to spawn & sync.`);
+          const primitives = parseAiSceneBlueprint(unifiedJson);
+          setPhysAiStatus(
+            `Built "${parsedScene.title}" (${primitives.length} bodies, ${complexity.tier}) via ${rec.model}. Click Run to spawn & sync with Mainframe.`
+          );
         })
         .catch((err) => {
           setPhysAiStatus(err instanceof Error ? err.message : 'AI build failed.');
@@ -1734,9 +1778,15 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
       setPhysAiStatus('Editing physics scenario via Gemini...');
       void requestAiEdit(box.value, instruction, 'json', 'Physics Scenario JSON')
         .then((res) => {
-          box.value = res.content;
+          const rawOut = res.content.trim();
+          box.value = rawOut;
           if (promptEl) promptEl.value = '';
-          setPhysAiStatus(`Edited physics scenario via ${res.model}.`);
+          try {
+            const primitives = parseAiSceneBlueprint(rawOut);
+            setPhysAiStatus(`Edited (${primitives.length} bodies) via ${res.model}. Click Run to update 3D & Mainframe.`);
+          } catch (parseErr) {
+            setPhysAiStatus(`Edited via ${res.model}, check JSON: ${parseErr instanceof Error ? parseErr.message : 'invalid JSON'}`);
+          }
         })
         .catch((err) => {
           setPhysAiStatus(err instanceof Error ? err.message : 'AI edit failed.');
@@ -1748,24 +1798,58 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
       const box = this.container.querySelector('#phys-ai-json') as HTMLTextAreaElement | null;
       const physJson = box?.value.trim() || '';
       const scriptBuf = this.mgr.scriptCode?.trim() || '';
-      if (!physJson || !scriptBuf) {
-        setPhysAiStatus('Need JSON in this box and code in the Scripting editor to merge.');
+      const extraPrompt = promptEl?.value.trim() || '';
+      if (!physJson) {
+        setPhysAiStatus('Need JSON in the scenario box first (click AI Build or paste JSON).');
+        return;
+      }
+      if (!scriptBuf && !extraPrompt) {
+        setPhysAiStatus('Need code in the Scripting editor (or an instruction above) to merge.');
         return;
       }
       setPhysAiBusy(true);
+      if (!scriptBuf) {
+        setPhysAiStatus('Merging instruction into scenario JSON...');
+        void requestAiEdit(
+          physJson,
+          `Merge and add the following into the valid unified SceneDescription3D {"objects":[...]} JSON (supporting up to 160 objects): ${extraPrompt}`,
+          'json',
+          'Physics Scenario JSON'
+        )
+          .then((res) => {
+            if (box) box.value = res.content.trim();
+            if (promptEl) promptEl.value = '';
+            try {
+              const primitives = parseAiSceneBlueprint(res.content.trim());
+              setPhysAiStatus(`Merged (${primitives.length} bodies) via ${res.model}. Click Run to spawn & sync.`);
+            } catch {
+              setPhysAiStatus(`Merged instruction via ${res.model}. Click Run to spawn.`);
+            }
+          })
+          .catch((err) => {
+            setPhysAiStatus(err instanceof Error ? err.message : 'AI merge failed.');
+          })
+          .finally(() => setPhysAiBusy(false));
+        return;
+      }
       setPhysAiStatus('Merging scenario with Scripting buffer...');
       void requestAiMerge(
         [
           { title: 'Physics Scenario JSON', format: 'json', content: physJson },
-          { title: 'Scripting Editor Buffer', format: 'javascript', content: scriptBuf.slice(0, 4000) },
+          { title: 'Scripting Editor Buffer', format: 'javascript', content: scriptBuf.slice(0, 6000) },
         ],
         'json',
-        promptEl?.value.trim() || 'Incorporate objects/parameters into valid {"objects":[...]} physics blueprint JSON.'
+        extraPrompt || 'Incorporate objects/parameters into valid unified SceneDescription3D {"objects":[...]} JSON (up to 160 objects).'
       )
         .then((merged) => {
-          if (box) box.value = merged.content;
+          if (box) box.value = merged.content.trim();
           if (promptEl) promptEl.value = '';
-          setPhysAiStatus(`Merged into "${merged.title}" via ${merged.model}.`);
+          try {
+            const primitives = parseAiSceneBlueprint(merged.content.trim());
+            setPhysAiStatus(`Merged into "${merged.title}" (${primitives.length} bodies) via ${merged.model}. Click Run to spawn & sync.`);
+          } catch {
+            setPhysAiStatus(`Merged into "${merged.title}" via ${merged.model}. Click Run to spawn.`);
+          }
         })
         .catch((err) => {
           setPhysAiStatus(err instanceof Error ? err.message : 'AI merge failed.');
@@ -1774,17 +1858,40 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
     });
     this.container.querySelector('#btn-phys-ai-run')?.addEventListener('click', () => {
       const box = this.container.querySelector('#phys-ai-json') as HTMLTextAreaElement | null;
+      const promptEl = this.container.querySelector('#phys-ai-prompt') as HTMLInputElement | null;
       const raw = box?.value.trim() || '';
       if (!raw) {
         setPhysAiStatus('No physics scenario JSON or script to run.');
         return;
       }
-      if (raw.startsWith('{') && raw.includes('"objects"')) {
+      const looksJson =
+        raw.includes('"objects"') ||
+        raw.startsWith('{') ||
+        raw.startsWith('[') ||
+        raw.startsWith('```json');
+      if (looksJson) {
         try {
           const primitives = parseAiSceneBlueprint(raw);
-          const lines = this.cb.onSpawnAiSceneBlueprint?.(primitives, 'AI Physics Scenario') ?? [];
-          this.cb.onPhysicsSyncScene?.();
-          setPhysAiStatus(lines[lines.length - 1] || `Spawned ${primitives.length} objects & synced to physics.`);
+          const titleHint = promptEl?.value.trim() || 'AI Physics Scenario';
+          const parsedScene = parseSceneDescription3D(raw, titleHint);
+          const normalizedJson = scene3DToPhysicsScenarioJson(parsedScene);
+          if (box) box.value = normalizedJson;
+          if (this.cb.onApplyPhysicsBlueprint) {
+            const lines = this.cb.onApplyPhysicsBlueprint(
+              parsedScene,
+              primitives,
+              normalizedJson,
+              parsedScene.title || titleHint
+            );
+            setPhysAiStatus(
+              lines[lines.length - 1] ||
+                `Synced "${parsedScene.title}" (${parsedScene.objects.length} objects) with 3D Physics & Mainframe.`
+            );
+          } else {
+            const lines = this.cb.onSpawnAiSceneBlueprint?.(primitives, parsedScene.title || titleHint) ?? [];
+            this.cb.onPhysicsSyncScene?.();
+            setPhysAiStatus(lines[lines.length - 1] || `Spawned ${primitives.length} objects & synced to physics.`);
+          }
         } catch (err) {
           setPhysAiStatus(err instanceof Error ? err.message : 'Invalid JSON blueprint.');
         }
@@ -1817,6 +1924,15 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
         setPhysAiStatus(logs[logs.length - 1]);
       }
     });
+    this.container.querySelector('#btn-phys-movie-play')?.addEventListener('click', () => {
+      this.cb.onExportedMovieControl?.('toggle_play');
+    });
+    this.container.querySelector('#btn-phys-movie-cam')?.addEventListener('click', () => {
+      this.cb.onExportedMovieControl?.('toggle_cam');
+    });
+    this.container.querySelector('#btn-phys-movie-reset')?.addEventListener('click', () => {
+      this.cb.onExportedMovieControl?.('reset');
+    });
 
     // Mount Classical, Quantum & Latest-Blender Simulation Suite tabs inside Physics Playground
     const cHost = this.container.querySelector('#pg-pane-classical') as HTMLElement | null;
@@ -1827,18 +1943,21 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
       this.blenderSimSuiteUI = new BlenderSimSuiteUI(bHost, {
         idPrefix: 'pg-bsim',
         onSyncTo3D: (title, pts, col) => this.cb.onProjectPhysicsTo3D?.(title, pts, col),
+        onExportScene3D: (scene, target) => this.cb.onExportPhysicsScene3D?.(scene, target) ?? [],
       });
       this.blenderSimSuiteUI.startLoop();
     }
     if (cHost && !this.classicalLabsUI) {
       this.classicalLabsUI = new UnifiedPhysicsLabsUI(cHost, 'classical', {
         onProjectPointsTo3D: (title, pts, col) => this.cb.onProjectPhysicsTo3D?.(title, pts, col),
+        onExportScene3D: (scene, target) => this.cb.onExportPhysicsScene3D?.(scene, target) ?? [],
       });
       this.classicalLabsUI.startLoop();
     }
     if (qHost && !this.quantumLabsUI) {
       this.quantumLabsUI = new UnifiedPhysicsLabsUI(qHost, 'quantum', {
         onProjectPointsTo3D: (title, pts, col) => this.cb.onProjectPhysicsTo3D?.(title, pts, col),
+        onExportScene3D: (scene, target) => this.cb.onExportPhysicsScene3D?.(scene, target) ?? [],
       });
       this.quantumLabsUI.startLoop();
     }
@@ -1913,6 +2032,62 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
     if (impactEl) impactEl.textContent = state.lastImpactSummary;
   }
 
+  public setPhysicsScenarioJson(rawJson: string, statusText?: string): void {
+    const box = this.container.querySelector('#phys-ai-json') as HTMLTextAreaElement | null;
+    if (box) box.value = rawJson;
+    if (statusText) {
+      const statusEl = this.container.querySelector('#phys-ai-status');
+      if (statusEl) statusEl.textContent = statusText;
+    }
+  }
+
+  public setPhysicsExportedScene(desc: SceneDescription3D | null, _previewUrl?: string | null): void {
+    this.classicalLabsUI?.setExportedScene3D(desc);
+    this.quantumLabsUI?.setExportedScene3D(desc);
+    const box = this.container.querySelector('#phys-exported-movie-box') as HTMLElement | null;
+    if (box) {
+      box.style.display = desc ? 'block' : 'none';
+    }
+    const titleEl = this.container.querySelector('#phys-movie-title');
+    if (titleEl && desc) {
+      titleEl.textContent = desc.title;
+    }
+  }
+
+  public updateExportedMovieUI(state: {
+    active: boolean;
+    playing: boolean;
+    cinematicCam: boolean;
+    timeSec: number;
+    durationSec: number;
+    actLabel: string;
+    title: string;
+  }): void {
+    const box = this.container.querySelector('#phys-exported-movie-box') as HTMLElement | null;
+    if (box) {
+      box.style.display = state.active ? 'block' : 'none';
+    }
+    if (!state.active) return;
+    const titleEl = this.container.querySelector('#phys-movie-title');
+    if (titleEl) {
+      titleEl.textContent = state.title || 'Exported AAA Scene';
+    }
+    const playBtn = this.container.querySelector('#btn-phys-movie-play');
+    if (playBtn) {
+      playBtn.textContent = state.playing ? 'Pause Movie' : 'Play Movie';
+      playBtn.classList.toggle('active', state.playing);
+    }
+    const camBtn = this.container.querySelector('#btn-phys-movie-cam');
+    if (camBtn) {
+      camBtn.textContent = state.cinematicCam ? 'Cinema On' : 'Cinema Cam';
+      camBtn.classList.toggle('active', state.cinematicCam);
+    }
+    const statusEl = this.container.querySelector('#phys-movie-status');
+    if (statusEl) {
+      statusEl.textContent = `${state.timeSec.toFixed(1)}s / ${state.durationSec.toFixed(1)}s · ${state.actLabel}`;
+    }
+  }
+
   public showWorkspacePanels(wsKind: string, activeMesh: THREE.Mesh | null) {
     this.currentUvMesh = activeMesh;
     this.boundMeshForPaint = activeMesh;
@@ -1949,6 +2124,7 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
     } else if (wsKind === 'scripting') {
       this.syncTextEditor();
       this.renderInfoLog();
+      this.updateScriptingMiniViewport(this.lastCompositorSourceCanvas);
     } else if (wsKind === 'vfx_tracking') {
       this.drawVfxCanvas();
     }
@@ -2155,12 +2331,43 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
   }
 
   // ==================== SHADING FILE PREVIEW ====================
+  public activeExportedPreviewUrl: string | null = null;
+  private exportedPreviewImg: HTMLImageElement | null = null;
+
+  public setExportedPreviewUrl(url: string | null) {
+    this.activeExportedPreviewUrl = url;
+    if (url && typeof Image !== 'undefined') {
+      const img = new Image();
+      img.onload = () => {
+        if (this.activeExportedPreviewUrl === url) {
+          this.drawShadingPreview('exported');
+        }
+      };
+      img.src = url;
+      this.exportedPreviewImg = img;
+    } else {
+      this.exportedPreviewImg = null;
+    }
+    if (url) this.drawShadingPreview('exported');
+  }
+
   public drawShadingPreview(preset: string) {
     const canvas = this.container.querySelector('#shading-image-preview') as HTMLCanvasElement | null;
     if (!canvas) return;
     const ctx = canvas.getContext('2d')!;
     const w = canvas.width;
     const h = canvas.height;
+    if ((preset === 'exported' || preset === 'procedural_sky') && this.activeExportedPreviewUrl && this.exportedPreviewImg?.complete && this.exportedPreviewImg.naturalWidth > 0) {
+      ctx.fillStyle = '#090d16';
+      ctx.fillRect(0, 0, w, h);
+      const iw = this.exportedPreviewImg.naturalWidth;
+      const ih = this.exportedPreviewImg.naturalHeight;
+      const scale = Math.min(w / iw, h / ih);
+      const dw = Math.round(iw * scale);
+      const dh = Math.round(ih * scale);
+      ctx.drawImage(this.exportedPreviewImg, Math.round((w - dw) / 2), Math.round((h - dh) / 2), dw, dh);
+      return;
+    }
     if (preset === 'checker') {
       const s = 24;
       for (let r = 0; r < h / s + 1; r++) {
@@ -2536,10 +2743,22 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
 
   public updateScriptingMiniViewport(sourceCanvas: HTMLCanvasElement | null) {
     const mini = this.container.querySelector('#scripting-mini-3d-canvas') as HTMLCanvasElement | null;
-    if (!mini || !sourceCanvas) return;
+    if (!mini) return;
     if (this.fullPanels.get('scripting')?.classList.contains('hidden')) return;
     const ctx = mini.getContext('2d');
     if (!ctx) return;
+    if (this.activeExportedPreviewUrl && this.exportedPreviewImg?.complete && this.exportedPreviewImg.naturalWidth > 0) {
+      ctx.fillStyle = '#070b14';
+      ctx.fillRect(0, 0, mini.width, mini.height);
+      const iw = this.exportedPreviewImg.naturalWidth;
+      const ih = this.exportedPreviewImg.naturalHeight;
+      const scale = Math.min(mini.width / iw, mini.height / ih);
+      const dw = Math.round(iw * scale);
+      const dh = Math.round(ih * scale);
+      ctx.drawImage(this.exportedPreviewImg, Math.round((mini.width - dw) / 2), Math.round((mini.height - dh) / 2), dw, dh);
+      return;
+    }
+    if (!sourceCanvas) return;
     try {
       ctx.drawImage(sourceCanvas, 0, 0, mini.width, mini.height);
     } catch {

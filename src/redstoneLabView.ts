@@ -4,6 +4,9 @@ import {
   type UniversalTwinSnapshot,
   type ViewportSceneSnapshot,
 } from './viewportTabSync';
+import type { SceneDescription3D } from './procedural3dSceneBuilder';
+import type { GeometryPipelineMode } from './aaaGeometryPipeline';
+import type { GraphicsQualityStandardId } from './apolloGraphicsStandard';
 import { BlenderSimSuiteUI } from './blenderSimSuiteUI';
 import { setAmbientMacroSynthEnabled } from './worldStations3D';
 import {
@@ -432,6 +435,13 @@ export class RedstoneLabView {
   public liveSync3D: boolean = true;
   private sceneSummaryText: string = '3D Scene Linked';
   private mainSceneSnapshot: ViewportSceneSnapshot | null = null;
+  private exportedScene3D: {
+    desc: SceneDescription3D;
+    pipelineMode: GeometryPipelineMode;
+    qualityStandard: GraphicsQualityStandardId;
+    previewDataUrl: string | null;
+  } | null = null;
+  private exportedMovieUiTimer: number | null = null;
 
   // Multi-Architecture Mode
   private engineMode: SimulatorEngineMode = 'minecraft';
@@ -566,6 +576,7 @@ export class RedstoneLabView {
     overlay: RelicRoadsOverlay
   ) => void;
   private onExportSceneToWorkspace?: (target: string, title?: string) => void;
+  private onExportPhysicsScene3D?: (scene: SceneDescription3D, target: string) => string[];
 
   // 7b. The Relic Roads v56 (Full 150-Level Road Time Offline — Side-by-Side Northeast District)
   public relicRoadsV56Overlay: RelicRoadsV56Overlay | null = null;
@@ -677,6 +688,12 @@ export class RedstoneLabView {
     this.onExportSceneToWorkspace = cb;
   }
 
+  public setOnExportPhysicsScene3D(
+    cb: (scene: SceneDescription3D, target: string) => string[]
+  ): void {
+    this.onExportPhysicsScene3D = cb;
+  }
+
   public setReturnSourceTab(sourceLabel: string | null, onReturn?: () => void): void {
     this.returnSourceLabel = sourceLabel;
     this.onReturnToSourceTab = onReturn;
@@ -751,6 +768,95 @@ export class RedstoneLabView {
     }
   }
 
+  public applyExportedScene3D(
+    desc: SceneDescription3D,
+    pipelineMode: GeometryPipelineMode = 'virtualized_clusters',
+    qualityStandard: GraphicsQualityStandardId = 'aaa_production',
+    previewDataUrl: string | null = null
+  ): { ok: boolean; objectCount: number } {
+    this.exportedScene3D = { desc, pipelineMode, qualityStandard, previewDataUrl };
+    this.updateExportedSceneBar();
+    let res = { ok: false, objectCount: 0 };
+    if (!this.mcViewport && this.shellMounted) {
+      this.ensureMcViewport();
+    }
+    if (this.mcViewport) {
+      res = this.mcViewport.applyExportedScene(desc, pipelineMode, qualityStandard);
+    }
+    this.drawExportedPreviewToMiniCanvas();
+    if (this.exportedMovieUiTimer === null) {
+      this.exportedMovieUiTimer = window.setInterval(() => {
+        if (!this.exportedScene3D || this.root.classList.contains('hidden')) return;
+        const st = this.mcViewport?.getExportedMovieState();
+        const timeEl = this.root.querySelector('#rs-exported-movie-time') as HTMLElement | null;
+        if (timeEl && st) {
+          timeEl.textContent = `${st.timeSec.toFixed(1)}s / ${st.durationSec.toFixed(1)}s`;
+        }
+      }, 250);
+    }
+    this.setStatus(`Exported AAA 3D PBR scene "${desc.title.slice(0, 48)}" into Redstone Lab`);
+    return res;
+  }
+
+  public clearExportedScene3D(): void {
+    this.exportedScene3D = null;
+    if (this.exportedMovieUiTimer !== null) {
+      window.clearInterval(this.exportedMovieUiTimer);
+      this.exportedMovieUiTimer = null;
+    }
+    this.mcViewport?.clearExportedScene();
+    this.updateExportedSceneBar();
+    this.setStatus('Returned to live Redstone Lab world');
+  }
+
+  private drawExportedPreviewToMiniCanvas(): void {
+    const url = this.exportedScene3D?.previewDataUrl;
+    if (!url) return;
+    const mini = document.querySelector('#redstone-mini-3d-canvas') as HTMLCanvasElement | null;
+    if (!mini) return;
+    const ctx = mini.getContext('2d');
+    if (!ctx) return;
+    const img = new Image();
+    img.onload = () => {
+      ctx.fillStyle = '#070b14';
+      ctx.fillRect(0, 0, mini.width, mini.height);
+      const scale = Math.min(mini.width / img.naturalWidth, mini.height / img.naturalHeight);
+      const dw = Math.round(img.naturalWidth * scale);
+      const dh = Math.round(img.naturalHeight * scale);
+      ctx.drawImage(img, Math.round((mini.width - dw) / 2), Math.round((mini.height - dh) / 2), dw, dh);
+    };
+    img.src = url;
+  }
+
+  private updateExportedSceneBar(): void {
+    const bar = this.root.querySelector('#rs-exported-scene-bar') as HTMLElement | null;
+    if (!bar) return;
+    if (!this.exportedScene3D) {
+      bar.classList.add('hidden');
+      bar.style.display = 'none';
+      return;
+    }
+    bar.classList.remove('hidden');
+    bar.style.display = 'flex';
+    const titleEl = bar.querySelector('#rs-exported-scene-title') as HTMLElement | null;
+    if (titleEl) {
+      const t = this.exportedScene3D.desc.title;
+      titleEl.textContent = `Exported AAA Scene: ${t.length > 40 ? `${t.slice(0, 40)}…` : t}`;
+    }
+    const st = this.mcViewport?.getExportedMovieState();
+    const playBtn = bar.querySelector('#btn-rs-movie-play') as HTMLButtonElement | null;
+    if (playBtn && st) playBtn.textContent = st.playing ? 'Pause' : 'Play';
+    const camBtn = bar.querySelector('#btn-rs-movie-cam') as HTMLButtonElement | null;
+    if (camBtn && st) {
+      camBtn.textContent = st.cinematicCam ? 'Cinema On' : 'Cinema Cam';
+      camBtn.classList.toggle('active', st.cinematicCam);
+    }
+    const timeEl = bar.querySelector('#rs-exported-movie-time') as HTMLElement | null;
+    if (timeEl && st) {
+      timeEl.textContent = `${st.timeSec.toFixed(1)}s / ${st.durationSec.toFixed(1)}s`;
+    }
+  }
+
   public pushInitialSyncTo3D(): void {
     if (!this.liveSync3D || this.root.classList.contains('hidden')) return;
     this.onLiveSync3DMatrix?.(this.getActiveColorMatrix(), { createIfMissing: true });
@@ -780,6 +886,10 @@ export class RedstoneLabView {
     if (this.livingActorsTimer !== null) {
       window.clearInterval(this.livingActorsTimer);
       this.livingActorsTimer = null;
+    }
+    if (this.exportedMovieUiTimer !== null) {
+      window.clearInterval(this.exportedMovieUiTimer);
+      this.exportedMovieUiTimer = null;
     }
     this.stopPlayerMicRecognition();
     this.playing = false;
@@ -2244,6 +2354,15 @@ export class RedstoneLabView {
     this.syncViewportOptions();
     this.refreshCurrentEngine(false);
     this.mcViewport?.resize();
+    if (this.exportedScene3D && this.mcViewport && !this.mcViewport.isExportedSceneActive()) {
+      this.mcViewport.applyExportedScene(
+        this.exportedScene3D.desc,
+        this.exportedScene3D.pipelineMode,
+        this.exportedScene3D.qualityStandard
+      );
+    }
+    this.updateExportedSceneBar();
+    this.drawExportedPreviewToMiniCanvas();
   }
 
   private launchHybridGameRun(): void {
@@ -2635,6 +2754,15 @@ export class RedstoneLabView {
               ${escapeHtml(this.statusText)}
             </div>
 
+            <div id="rs-exported-scene-bar" class="hidden" style="position:absolute; bottom:62px; left:50%; transform:translateX(-50%); z-index:42; display:flex; align-items:center; gap:8px; padding:5px 12px; background:rgba(15,23,42,0.88); border:1px solid #38bdf8; border-radius:6px; color:#f0f9ff; font-size:11px; box-shadow:0 6px 20px rgba(0,0,0,0.45); white-space:nowrap;">
+              <span id="rs-exported-scene-title" style="font-weight:600;">Exported AAA Scene</span>
+              <span id="rs-exported-movie-time" style="color:#94a3b8; font-variant-numeric:tabular-nums;">0.0s / 15.0s</span>
+              <button type="button" id="btn-rs-movie-play" class="rs-sim-chip" style="font-weight:600;">Pause</button>
+              <button type="button" id="btn-rs-movie-cam" class="rs-sim-chip">Cinema Cam</button>
+              <button type="button" id="btn-rs-movie-reset" class="rs-sim-chip">Reset</button>
+              <button type="button" id="btn-rs-exit-exported-scene" class="rs-sim-chip" style="background:#0284c7; color:#f0f9ff; border-color:#38bdf8; font-weight:600;">Back to Redstone World</button>
+            </div>
+
             <div id="rs-sim-hotbar" class="rs-sim-hotbar"></div>
 
             <div id="rs-sim-blender-drawer" class="hidden" style="position:absolute; top:42px; right:12px; width:316px; max-height:calc(100% - 62px); overflow-y:auto; z-index:45; background:#0f172a; border:1px solid #334155; border-radius:6px; padding:10px; box-shadow:0 12px 28px rgba(0,0,0,0.55);">
@@ -2773,6 +2901,24 @@ export class RedstoneLabView {
 
     this.ensureMcViewport();
     this.bindShellEvents();
+    this.root.querySelector('#btn-rs-movie-play')?.addEventListener('click', () => {
+      const st = this.mcViewport?.getExportedMovieState();
+      this.mcViewport?.setExportedMoviePlaying(!(st?.playing ?? true));
+      this.updateExportedSceneBar();
+    });
+    this.root.querySelector('#btn-rs-movie-cam')?.addEventListener('click', () => {
+      const st = this.mcViewport?.getExportedMovieState();
+      this.mcViewport?.setExportedMovieCinematicCam(!(st?.cinematicCam ?? false));
+      this.updateExportedSceneBar();
+    });
+    this.root.querySelector('#btn-rs-movie-reset')?.addEventListener('click', () => {
+      this.mcViewport?.resetExportedMovie();
+      this.updateExportedSceneBar();
+    });
+    this.root.querySelector('#btn-rs-exit-exported-scene')?.addEventListener('click', () => {
+      this.clearExportedScene3D();
+    });
+    this.updateExportedSceneBar();
     this.renderFacingButtons();
     this.updateArchitectureUi();
     this.renderLeftPanel();
@@ -3828,6 +3974,9 @@ export class RedstoneLabView {
         this.blenderSimDrawerUI = new BlenderSimSuiteUI(bHost, {
           idPrefix: 'rs-bsim',
           showRedstoneSlider: true,
+          onExportScene3D: this.onExportPhysicsScene3D
+            ? (scene, target) => this.onExportPhysicsScene3D!(scene, target)
+            : undefined,
         });
         this.blenderSimDrawerUI.startLoop();
       }

@@ -248,6 +248,165 @@ export interface AiScenePrimitive {
   opacity?: number;
   transmission?: number;
   clearcoat?: number;
+  /** Optional source object type (e.g. player_character, lighthouse, pine_tree) preserved for lossless round-tripping */
+  sourceType?: string;
+  bodyType?: 'dynamic' | 'fixed';
+  mass?: number;
+  friction?: number;
+  restitution?: number;
+}
+
+export type SceneComplexityTier = 'simple' | 'medium' | 'complex' | 'ultra_complex';
+
+export interface SceneComplexityProfile {
+  tier: SceneComplexityTier;
+  minObjects: number;
+  maxObjects: number;
+  requestedCount: number | null;
+  timeoutMs: number;
+  targetHint: string;
+}
+
+export const AI_MAX_SCENE_OBJECTS = 160;
+export const AI_MAX_WORLD_COORD = 200;
+export const AI_MIN_OBJECT_SCALE = 0.05;
+export const AI_MAX_OBJECT_SCALE = 80;
+
+const WORD_NUMBER_MAP: Record<string, number> = {
+  one: 1,
+  single: 1,
+  solo: 1,
+  two: 2,
+  pair: 2,
+  double: 2,
+  three: 3,
+  triple: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  twelve: 12,
+  dozen: 12,
+  twenty: 20,
+};
+
+/**
+ * Classifies a user's scene or physics prompt so simple prompts stay clean and minimal
+ * (e.g. 1 red cube) while ultra-complex prompts scale cleanly up to 160 objects.
+ */
+export function analyzeSceneComplexity(prompt: string): SceneComplexityProfile {
+  const clean = (prompt || '').trim();
+  const lower = clean.toLowerCase();
+
+  let requestedCount: number | null = null;
+  const digitCountMatch = lower.match(
+    /\b(\d{1,3})\s+(?:[a-z-]+\s+){0,2}(?:cube|cubes|box|boxes|sphere|spheres|ball|balls|cylinder|cylinders|cone|cones|torus|domino|dominoes|block|blocks|pillar|pillars|column|columns|tree|trees|house|houses|building|buildings|tower|towers|rock|rocks|crystal|crystals|vehicle|vehicles|car|cars|robot|robots|character|characters|creature|creatures|animal|animals|plant|plants|mineral|minerals|object|objects|piece|pieces|body|bodies|particle|particles|pendulum|pendulums|gear|gears|ramp|ramps|wall|walls|step|steps|stair|stairs|crate|crates|barrel|barrels|wheel|wheels|lantern|lanterns|lamp|lamps|node|nodes|island|islands|asteroid|asteroids)\b/
+  );
+  if (digitCountMatch) {
+    requestedCount = Math.max(1, Math.min(AI_MAX_SCENE_OBJECTS, parseInt(digitCountMatch[1], 10)));
+  } else {
+    const wordMatch = lower.match(
+      /\b(single|solo|one|pair of|two|three|four|five|six|seven|eight|nine|ten|twelve|dozen|twenty)\s+(?:[a-z-]+\s+){0,2}(?:cube|sphere|ball|cylinder|cone|torus|domino|dominoes|block|blocks|pillar|column|tree|house|building|tower|rock|crystal|robot|character|creature|animal|plant|object|pendulum|ramp|crate|barrel|wheel|car)\b/
+    );
+    if (wordMatch) {
+      const key = wordMatch[1].replace(/\s+of$/, '');
+      if (WORD_NUMBER_MAP[key]) requestedCount = WORD_NUMBER_MAP[key];
+    }
+  }
+
+  const hasSimpleCue =
+    /\b(simple|minimal|minimalist|basic|only|just a|single|lone|solo|empty|clean|sparse|standalone|isolated)\b/.test(
+      lower
+    );
+  const hasUltraCue =
+    /\b(ultra[- ]?complex|hyper[- ]?detailed|massive|epic|sprawling|metropolis|armada|army|battlefield|entire city|megacity|galaxy|civilization|ecosystem|cathedral complex|chain reaction|rube goldberg|hundred|hundreds|thousand|dense forest|vast|colossal|grand panorama|multi[- ]zone|open world|swarm|fleet|squadron)\b/.test(
+      lower
+    );
+
+  // Count distinct clause/subject separators for complex multi-subject prompts
+  const clauses = clean.split(/[,;\n]+|\band\b|\bwith\b|\bplus\b/i).map((s) => s.trim()).filter((s) => s.length > 3);
+  const wordCount = clean.split(/\s+/).filter(Boolean).length;
+
+  if (requestedCount !== null && requestedCount <= 8 && !hasUltraCue && wordCount <= 28) {
+    const minObj = Math.max(1, requestedCount);
+    const maxObj = Math.min(10, Math.max(requestedCount, requestedCount + (/\b(ramp|table|wall|target|sphere|ball|launch|floor|platform|base|pedestal)\b/.test(lower) ? 2 : 0)));
+    return {
+      tier: 'simple',
+      minObjects: minObj,
+      maxObjects: maxObj,
+      requestedCount,
+      timeoutMs: 45_000,
+      targetHint: `SIMPLE prompt: include ONLY ${minObj} to ${maxObj} carefully positioned object(s) matching exactly what the user asked for. Zero unwanted clutter, extra props, or filler structures.`,
+    };
+  }
+
+  if (hasSimpleCue && wordCount <= 18 && !hasUltraCue && (requestedCount === null || requestedCount <= 8)) {
+    return {
+      tier: 'simple',
+      minObjects: 1,
+      maxObjects: 8,
+      requestedCount,
+      timeoutMs: 45_000,
+      targetHint: 'SIMPLE prompt: include ONLY 1 to 8 crisp, well-proportioned object(s) matching exactly what the user asked for. Zero unwanted clutter or extra scenery.',
+    };
+  }
+
+  if (
+    hasUltraCue ||
+    (requestedCount !== null && requestedCount > 64) ||
+    clean.length >= 600 ||
+    clauses.length >= 10
+  ) {
+    const minObj = requestedCount && requestedCount > 40 ? Math.min(AI_MAX_SCENE_OBJECTS, requestedCount) : 48;
+    const maxObj = AI_MAX_SCENE_OBJECTS;
+    return {
+      tier: 'ultra_complex',
+      minObjects: minObj,
+      maxObjects: maxObj,
+      requestedCount,
+      timeoutMs: 90_000,
+      targetHint: `ULTRA-COMPLEX prompt: include ${minObj} to ${maxObj} well-organized, grounded objects (use compact JSON keys/values with minimal whitespace so every requested subject, structure, prop, cluster, physics mechanism, and living entity fits cleanly without truncation). Prefer repeatCount/repeatSpread for repeated identical rows/clusters.`,
+    };
+  }
+
+  if (
+    (requestedCount !== null && requestedCount > 24) ||
+    clean.length >= 220 ||
+    clauses.length >= 5 ||
+    wordCount >= 35
+  ) {
+    return {
+      tier: 'complex',
+      minObjects: Math.max(18, Math.min(48, requestedCount ?? 20)),
+      maxObjects: 72,
+      requestedCount,
+      timeoutMs: 70_000,
+      targetHint: 'COMPLEX prompt: include 18 to 72 richly detailed, grounded objects covering every subject, landmark, prop, terrain detail, physics element, and living entity mentioned.',
+    };
+  }
+
+  if (wordCount <= 10 && clauses.length <= 2 && requestedCount === null) {
+    return {
+      tier: 'simple',
+      minObjects: 1,
+      maxObjects: 10,
+      requestedCount: null,
+      timeoutMs: 45_000,
+      targetHint: 'CONCISE prompt: include 1 to 10 accurately proportioned, grounded objects covering exactly what was requested without unnecessary filler clutter.',
+    };
+  }
+
+  return {
+    tier: 'medium',
+    minObjects: Math.max(4, Math.min(18, requestedCount ?? 6)),
+    maxObjects: 32,
+    requestedCount,
+    timeoutMs: 60_000,
+    targetHint: 'Include 6 to 32 carefully arranged, grounded objects covering every requested subject, prop, and detail.',
+  };
 }
 
 export const AI_LIBRARY_STORAGE_KEY = 'blender_xr_ai_content_library_v1';
@@ -443,41 +602,276 @@ function sanitizeHexColor(v: unknown): string {
 }
 
 /**
+ * Attempts to close unclosed JSON strings/braces/brackets for truncated LLM payloads.
+ */
+export function repairTruncatedJsonText(input: string): string {
+  let s = input.replace(/,\s*([}\]])/g, '$1');
+  const stack: string[] = [];
+  let inStr = false;
+  let escape = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (inStr) {
+      if (escape) {
+        escape = false;
+      } else if (ch === '\\') {
+        escape = true;
+      } else if (ch === '"') {
+        inStr = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+    } else if (ch === '{' || ch === '[') {
+      stack.push(ch);
+    } else if (ch === '}' || ch === ']') {
+      const top = stack[stack.length - 1];
+      if ((ch === '}' && top === '{') || (ch === ']' && top === '[')) {
+        stack.pop();
+      }
+    }
+  }
+  if (inStr) s += '"';
+  s = s.replace(/,\s*"[^"]*"\s*:\s*$/g, '').replace(/,\s*$/g, '');
+  while (stack.length > 0) {
+    const opener = stack.pop();
+    s += opener === '{' ? '}' : ']';
+  }
+  return s.replace(/,\s*([}\]])/g, '$1');
+}
+
+/**
+ * Recovers every complete top-level object inside a truncated `"objects": [...]` JSON array.
+ */
+export function rescueTruncatedObjectsArray(raw: string): Record<string, unknown>[] {
+  const keyIdx = raw.search(/"objects"\s*:\s*\[/);
+  const arrStart = keyIdx >= 0 ? raw.indexOf('[', keyIdx) : raw.indexOf('[');
+  if (arrStart < 0) return [];
+
+  const out: Record<string, unknown>[] = [];
+  let depth = 0;
+  let objStart = -1;
+  let inStr = false;
+  let escape = false;
+
+  for (let i = arrStart + 1; i < raw.length; i++) {
+    const ch = raw[i];
+    if (inStr) {
+      if (escape) {
+        escape = false;
+      } else if (ch === '\\') {
+        escape = true;
+      } else if (ch === '"') {
+        inStr = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+      continue;
+    }
+    if (ch === '{') {
+      if (depth === 0) objStart = i;
+      depth++;
+    } else if (ch === '}') {
+      if (depth > 0) depth--;
+      if (depth === 0 && objStart >= 0) {
+        const candidate = raw.slice(objStart, i + 1);
+        objStart = -1;
+        try {
+          const parsed = JSON.parse(candidate) as unknown;
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            out.push(parsed as Record<string, unknown>);
+          }
+        } catch {
+          // Skip malformed item and keep rescuing remaining complete objects
+        }
+      }
+    } else if (ch === ']' && depth === 0) {
+      break;
+    }
+  }
+  return out;
+}
+
+function extractBlueprintJson(raw: string): string {
+  const stripped = stripMarkdownCodeFence(raw, 'json').trim();
+  if ((stripped.startsWith('{') && stripped.endsWith('}')) || (stripped.startsWith('[') && stripped.endsWith(']'))) {
+    return stripped;
+  }
+  const objStart = stripped.indexOf('{');
+  const objEnd = stripped.lastIndexOf('}');
+  if (objStart >= 0 && objEnd > objStart) {
+    return stripped.slice(objStart, objEnd + 1);
+  }
+  const arrStart = stripped.indexOf('[');
+  const arrEnd = stripped.lastIndexOf(']');
+  if (arrStart >= 0 && arrEnd > arrStart) {
+    return stripped.slice(arrStart, arrEnd + 1);
+  }
+  return stripped;
+}
+
+function mapSceneTypeToPrimitive(rawType: string): AiScenePrimitive['type'] {
+  if (VALID_PRIMITIVES.has(rawType)) return rawType as AiScenePrimitive['type'];
+  if (/^(box|rect|block|domino|crate|slab|wall|building|house|table|chair|bridge|altar|reactor|vehicle|flying_car|water_tower|clockwork_gear|biotech_pod|citrus_sculpture|rock)$/.test(rawType)) {
+    return 'cube';
+  }
+  if (/^(ball|planet|orb|dome|jellyfish|black_hole|icosahedron|dodecahedron|cloud|wildflower_patch|butterfly_swarm|coral_reef|fish_school)$/.test(rawType)) {
+    return 'sphere';
+  }
+  if (/^(capsule|pillar|column|lamp_post|gothic_lantern|tree|cherry_tree|palm_tree|ancient_tree|animated_plant|anthro_plant|player_character|enemy_character|npc_character|anthro_animal|anthro_mineral|anthro_mythical|robot|lighthouse|mystic_statue|dna_helix|airship|animated_animal|mythical_creature|glowing_mushroom)$/.test(rawType)) {
+    return 'cylinder';
+  }
+  if (/^(pyramid|pine_tree|mountain|crystal|prism_crystal|animated_mineral)$/.test(rawType)) {
+    return 'cone';
+  }
+  if (/^(ring|torus_knot|portal_ring|wheel|arch|wormhole)$/.test(rawType)) {
+    return 'torus';
+  }
+  if (/^(ground|floor|water|terrain|slab_flat)$/.test(rawType)) {
+    return 'plane';
+  }
+  return 'cube';
+}
+
+function normalizeBlueprintRotationRad(obj: Record<string, unknown>): [number, number, number] | undefined {
+  const hasRotDeg = Array.isArray(obj.rot);
+  const hasRotation = Array.isArray(obj.rotation);
+  if (!hasRotDeg && !hasRotation) return undefined;
+
+  if (hasRotDeg) {
+    const arr = obj.rot as unknown[];
+    return [
+      clampNum(typeof arr[0] === 'number' ? (arr[0] * Math.PI) / 180 : 0, 0, -Math.PI * 4, Math.PI * 4),
+      clampNum(typeof arr[1] === 'number' ? (arr[1] * Math.PI) / 180 : 0, 0, -Math.PI * 4, Math.PI * 4),
+      clampNum(typeof arr[2] === 'number' ? (arr[2] * Math.PI) / 180 : 0, 0, -Math.PI * 4, Math.PI * 4),
+    ];
+  }
+
+  const arr = (obj.rotation as unknown[]).slice(0, 3).map((v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0));
+  const maxAbs = Math.max(Math.abs(arr[0] ?? 0), Math.abs(arr[1] ?? 0), Math.abs(arr[2] ?? 0));
+  // Values larger than 2π radians are unambiguously degrees
+  const treatAsDeg = obj.rotationUnit === 'deg' || (obj.rotationUnit !== 'rad' && maxAbs > Math.PI * 2 + 0.01);
+  const scale = treatAsDeg ? Math.PI / 180 : 1;
+  return [
+    clampNum((arr[0] ?? 0) * scale, 0, -Math.PI * 4, Math.PI * 4),
+    clampNum((arr[1] ?? 0) * scale, 0, -Math.PI * 4, Math.PI * 4),
+    clampNum((arr[2] ?? 0) * scale, 0, -Math.PI * 4, Math.PI * 4),
+  ];
+}
+
+/**
  * Safely parses an AI-generated JSON 3D Scene Blueprint into validated,
- * clamped primitive spawn instructions for the live Blender 3D viewport.
+ * clamped primitive spawn instructions for the live Blender 3D viewport
+ * and Physics Playground. Supports both legacy Physics Playground JSON
+ * (position/rotation/color) and full SceneDescription3D JSON
+ * (pos/rot/material/physics) up to 160 objects and ±200m bounds, with
+ * truncated-JSON recovery for ultra-complex outputs.
  */
 export function parseAiSceneBlueprint(rawJson: string): AiScenePrimitive[] {
-  const parsed = JSON.parse(rawJson) as { objects?: unknown } | unknown[];
-  const rawList = Array.isArray(parsed)
-    ? parsed
-    : parsed && typeof parsed === 'object' && Array.isArray((parsed as { objects?: unknown }).objects)
-      ? (parsed as { objects: unknown[] }).objects
-      : [];
+  let rawList: unknown[] = [];
+  const candidate = extractBlueprintJson(rawJson);
+  try {
+    const parsed = JSON.parse(candidate) as { objects?: unknown } | unknown[];
+    rawList = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === 'object' && Array.isArray((parsed as { objects?: unknown }).objects)
+        ? (parsed as { objects: unknown[] }).objects
+        : [];
+  } catch {
+    const stripped = stripMarkdownCodeFence(rawJson, 'json').trim();
+    const startIdx = stripped.indexOf('{');
+    const slice = startIdx >= 0 ? stripped.slice(startIdx) : stripped;
+    const rescued = rescueTruncatedObjectsArray(stripped);
+    if (rescued.length > 0) {
+      rawList = rescued;
+    } else {
+      try {
+        const repaired = JSON.parse(repairTruncatedJsonText(slice)) as { objects?: unknown } | unknown[];
+        rawList = Array.isArray(repaired)
+          ? repaired
+          : repaired && typeof repaired === 'object' && Array.isArray((repaired as { objects?: unknown }).objects)
+            ? (repaired as { objects: unknown[] }).objects
+            : [];
+      } catch {
+        throw new Error('Could not parse scene JSON blueprint. Check formatting or shorten the prompt.');
+      }
+    }
+  }
 
   const primitives: AiScenePrimitive[] = [];
-  for (let i = 0; i < Math.min(48, rawList.length); i++) {
+  for (let i = 0; i < Math.min(AI_MAX_SCENE_OBJECTS, rawList.length); i++) {
     const entry = rawList[i];
     if (!entry || typeof entry !== 'object') continue;
     const obj = entry as Record<string, unknown>;
-    const rawType = typeof obj.type === 'string' ? obj.type.toLowerCase() : 'cube';
-    const type = (VALID_PRIMITIVES.has(rawType) ? rawType : 'cube') as AiScenePrimitive['type'];
-    const pos = Array.isArray(obj.position) ? obj.position : [i * 1.4, 0.5, 0];
+    const mat = obj.material && typeof obj.material === 'object' ? (obj.material as Record<string, unknown>) : null;
+    const phys = obj.physics && typeof obj.physics === 'object' ? (obj.physics as Record<string, unknown>) : null;
+    const rawType = typeof obj.type === 'string' ? obj.type.toLowerCase().trim() : 'cube';
+    const type = mapSceneTypeToPrimitive(rawType);
+    const pos = Array.isArray(obj.position)
+      ? obj.position
+      : Array.isArray(obj.pos)
+        ? obj.pos
+        : [i * 1.4, 0.5, 0];
     const scl = Array.isArray(obj.scale) ? obj.scale : [1, 1, 1];
-    primitives.push({
+    const rotation = normalizeBlueprintRotationRad(obj);
+    const rawColor = obj.color ?? mat?.colorHex;
+    const item: AiScenePrimitive = {
       type,
-      name: typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim().slice(0, 40) : `AI_${type}_${i + 1}`,
+      name: typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim().slice(0, 96) : `AI_${type}_${i + 1}`,
       position: [
-        clampNum(pos[0], 0, -25, 25),
-        clampNum(pos[1], 0.5, -10, 25),
-        clampNum(pos[2], 0, -25, 25),
+        clampNum(pos[0], 0, -AI_MAX_WORLD_COORD, AI_MAX_WORLD_COORD),
+        clampNum(pos[1], 0.5, -50, AI_MAX_WORLD_COORD),
+        clampNum(pos[2], 0, -AI_MAX_WORLD_COORD, AI_MAX_WORLD_COORD),
       ],
+      ...(rotation ? { rotation } : {}),
       scale: [
-        clampNum(scl[0], 1, 0.1, 12),
-        clampNum(scl[1], 1, 0.1, 12),
-        clampNum(scl[2], 1, 0.1, 12),
+        clampNum(scl[0], 1, AI_MIN_OBJECT_SCALE, AI_MAX_OBJECT_SCALE),
+        clampNum(scl[1], 1, AI_MIN_OBJECT_SCALE, AI_MAX_OBJECT_SCALE),
+        clampNum(scl[2], 1, AI_MIN_OBJECT_SCALE, AI_MAX_OBJECT_SCALE),
       ],
-      color: sanitizeHexColor(obj.color),
-    });
+      color: sanitizeHexColor(rawColor),
+      ...(rawType && rawType !== type ? { sourceType: rawType } : {}),
+    };
+    const matSrc = mat ?? obj;
+    if (typeof matSrc.metalness === 'number' && Number.isFinite(matSrc.metalness)) {
+      item.metalness = clampNum(matSrc.metalness, 0.15, 0, 1);
+    }
+    if (typeof matSrc.roughness === 'number' && Number.isFinite(matSrc.roughness)) {
+      item.roughness = clampNum(matSrc.roughness, 0.55, 0.04, 1);
+    }
+    if (typeof matSrc.emissiveHex === 'string' && matSrc.emissiveHex.trim()) {
+      item.emissiveHex = sanitizeHexColor(matSrc.emissiveHex);
+    }
+    if (typeof matSrc.emissiveIntensity === 'number' && Number.isFinite(matSrc.emissiveIntensity)) {
+      item.emissiveIntensity = clampNum(matSrc.emissiveIntensity, 0, 0, 12);
+    }
+    if (typeof matSrc.opacity === 'number' && Number.isFinite(matSrc.opacity)) {
+      item.opacity = clampNum(matSrc.opacity, 1, 0.05, 1);
+    }
+    if (typeof matSrc.transmission === 'number' && Number.isFinite(matSrc.transmission)) {
+      item.transmission = clampNum(matSrc.transmission, 0, 0, 0.95);
+    }
+    if (typeof matSrc.clearcoat === 'number' && Number.isFinite(matSrc.clearcoat)) {
+      item.clearcoat = clampNum(matSrc.clearcoat, 0, 0, 1);
+    }
+    const btRaw = phys?.bodyType ?? obj.bodyType;
+    if (btRaw === 'fixed' || btRaw === 'dynamic') item.bodyType = btRaw;
+    const massRaw = phys?.mass ?? obj.mass;
+    if (typeof massRaw === 'number' && Number.isFinite(massRaw) && massRaw > 0) {
+      item.mass = clampNum(massRaw, 1, 0.05, 5000);
+    }
+    const fricRaw = phys?.friction ?? obj.friction;
+    if (typeof fricRaw === 'number' && Number.isFinite(fricRaw)) {
+      item.friction = clampNum(fricRaw, 0.55, 0, 2);
+    }
+    const restRaw = phys?.restitution ?? obj.restitution;
+    if (typeof restRaw === 'number' && Number.isFinite(restRaw)) {
+      item.restitution = clampNum(restRaw, 0.25, 0, 1.5);
+    }
+    primitives.push(item);
   }
   if (primitives.length === 0) {
     throw new Error('Scene JSON must contain an "objects" array with at least one valid primitive.');

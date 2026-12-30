@@ -21,6 +21,12 @@ import {
   type SceneDescription3D,
   type SceneImportTarget,
 } from './procedural3dSceneBuilder';
+import {
+  ensureUniqueSceneProvenance,
+  mintUniqueGenerationSeed,
+} from './sceneUniquenessEngine';
+
+export { mintUniqueGenerationSeed, ensureUniqueSceneProvenance };
 
 export type { GraphicsQualityStandardId, GeometryPipelineMode };
 
@@ -813,8 +819,16 @@ export class VideoPipelineEngine {
     modelLabel = 'Client Three.js PBR 3D',
     scene3d?: SceneDescription3D
   ): AiCacheEntry {
-    const seed = hashPromptSeed(prompt);
-    const activeScene3d = scene3d ?? defaultSceneDescription3D(prompt, seed);
+    const seed =
+      scene3d?.generationSeed && scene3d.generationSeed > 0
+        ? scene3d.generationSeed
+        : mintUniqueGenerationSeed(prompt, 'image');
+    const activeScene3d = scene3d
+      ? scene3d.uniquenessHash
+        ? scene3d
+        : ensureUniqueSceneProvenance(scene3d, seed, scene3d.synthesisMode ?? 'procedural_scratch')
+      : defaultSceneDescription3D(prompt, seed);
+    const activeSeed = activeScene3d.generationSeed ?? seed;
     const activeSpec = spec ?? scene3dToVisualSceneSpec(activeScene3d);
     const useThree = this.activeMode !== 'canvas';
     let renderedCanvas: HTMLCanvasElement | null = null;
@@ -824,7 +838,7 @@ export class VideoPipelineEngine {
         activeScene3d,
         width,
         height,
-        seed,
+        activeSeed,
         this.activeQualityStandard,
         this.activePipelineMode
       );
@@ -834,7 +848,7 @@ export class VideoPipelineEngine {
       renderedCanvas = document.createElement('canvas');
       renderedCanvas.width = width;
       renderedCanvas.height = height;
-      this.renderCanvas2dApolloScene(renderedCanvas, seed, activeSpec);
+      this.renderCanvas2dApolloScene(renderedCanvas, activeSeed, activeSpec);
     }
     const dataUrl = renderedCanvas.toDataURL('image/png');
     const finalModelLabel = usedThree
@@ -851,7 +865,7 @@ export class VideoPipelineEngine {
       metadata: {
         mode: usedThree ? 'threejs' : 'canvas',
         modelOrVersion: finalModelLabel,
-        seed,
+        seed: activeSeed,
         apollo1985Standard: true,
         params: {
           resolution: `${width}x${height}`,
@@ -859,6 +873,8 @@ export class VideoPipelineEngine {
           objectCount: activeScene3d.objects.length,
           summary: activeScene3d.summary,
           sceneTitle: activeScene3d.title,
+          generationId: activeScene3d.generationId,
+          uniquenessHash: activeScene3d.uniquenessHash,
           scene3d: activeScene3d,
         },
       },
@@ -873,6 +889,10 @@ export class VideoPipelineEngine {
     modelOrVersion = 'Raytracer VCM Capture',
     scene3d?: SceneDescription3D
   ): AiCacheEntry {
+    const seed =
+      scene3d?.generationSeed && scene3d.generationSeed > 0
+        ? scene3d.generationSeed
+        : mintUniqueGenerationSeed(prompt, 'image_capture');
     const entry: AiCacheEntry = {
       id: `img_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       kind: 'image',
@@ -882,7 +902,7 @@ export class VideoPipelineEngine {
       metadata: {
         mode: 'webgl',
         modelOrVersion,
-        seed: hashPromptSeed(prompt),
+        seed,
         apollo1985Standard: true,
         params: scene3d
           ? {
@@ -890,6 +910,8 @@ export class VideoPipelineEngine {
               objectCount: scene3d.objects.length,
               summary: scene3d.summary,
               sceneTitle: scene3d.title,
+              generationId: scene3d.generationId,
+              uniquenessHash: scene3d.uniquenessHash,
               scene3d,
             }
           : undefined,
@@ -908,6 +930,10 @@ export class VideoPipelineEngine {
     scene3d?: SceneDescription3D
   ): AiCacheEntry {
     const safeDur = Math.max(MIN_VIDEO_SECONDS, durationSec);
+    const seed =
+      scene3d?.generationSeed && scene3d.generationSeed > 0
+        ? scene3d.generationSeed
+        : mintUniqueGenerationSeed(prompt, 'video_capture');
     const entry: AiCacheEntry = {
       id: `vid_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       kind: 'video',
@@ -919,7 +945,7 @@ export class VideoPipelineEngine {
         modelOrVersion,
         durationSec: safeDur,
         fps,
-        seed: hashPromptSeed(prompt),
+        seed,
         apollo1985Standard: true,
         params: scene3d
           ? {
@@ -927,6 +953,8 @@ export class VideoPipelineEngine {
               objectCount: scene3d.objects.length,
               summary: scene3d.summary,
               sceneTitle: scene3d.title,
+              generationId: scene3d.generationId,
+              uniquenessHash: scene3d.uniquenessHash,
               scene3d,
             }
           : undefined,

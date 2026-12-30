@@ -16,8 +16,60 @@ import {
   resolveGeometryPipelineMode,
   type GeometryPipelineMode,
 } from './aaaGeometryPipeline';
+import {
+  analyzePromptIntelligence,
+  type CorpusArchetypeId,
+  type PromptAspectRatio,
+} from './promptIntelligenceEngine';
+import {
+  attachOpticsEffects,
+  buildCorpusArchetypeScene,
+  buildExtendedCompositeObject,
+  type ExtendedSceneObjectType,
+  type SceneOptics3D,
+} from './corpusSceneArchetypes';
+import {
+  computeBalancedPbrLighting,
+  ensureUniqueSceneProvenance,
+  mintUniqueGenerationSeed,
+} from './sceneUniquenessEngine';
+import {
+  animateLivingEntityRig,
+  buildLivingEntityGroup,
+  detectLivingEntitiesFromPrompt,
+  isLivingEntityType,
+  LIVING_ENTITY_TYPES,
+  type LivingEntityRig,
+  type LivingEntityType,
+} from './livingEntities3D';
+import {
+  enhanceSceneComposition,
+  type SceneQualityAudit,
+} from './sceneCompositionEngine';
+import {
+  buildFullAtmosphereRig,
+  type AtmosphereBiome,
+} from './sceneAtmosphere3D';
+import {
+  AI_MAX_SCENE_OBJECTS,
+  analyzeSceneComplexity,
+  repairTruncatedJsonText,
+  rescueTruncatedObjectsArray,
+} from './aiContentEngine';
 
-export type { GraphicsQualityStandardId, GraphicsQualityProfile, GeometryPipelineMode };
+export type { SceneQualityAudit, AtmosphereBiome };
+
+export type {
+  GraphicsQualityStandardId,
+  GraphicsQualityProfile,
+  GeometryPipelineMode,
+  SceneOptics3D,
+  CorpusArchetypeId,
+  PromptAspectRatio,
+  LivingEntityType,
+  LivingEntityRig,
+};
+export { LIVING_ENTITY_TYPES, isLivingEntityType, detectLivingEntitiesFromPrompt };
 
 let rectAreaLibInitialized = false;
 
@@ -102,7 +154,9 @@ export type SceneObjectType =
   | 'table'
   | 'chair'
   | 'wheel'
-  | 'dome';
+  | 'dome'
+  | ExtendedSceneObjectType
+  | LivingEntityType;
 
 export type SceneObjectAnimation =
   | 'none'
@@ -127,6 +181,13 @@ export interface SceneMaterial3D {
   texture: SceneTextureKind;
 }
 
+export interface SceneObjectPhysics3D {
+  bodyType?: 'dynamic' | 'fixed';
+  mass?: number;
+  friction?: number;
+  restitution?: number;
+}
+
 export interface SceneObject3D {
   name: string;
   type: SceneObjectType;
@@ -139,6 +200,7 @@ export interface SceneObject3D {
   grounded: boolean;
   repeatCount?: number;
   repeatSpread?: number;
+  physics?: SceneObjectPhysics3D;
 }
 
 export interface ScenePointLight3D {
@@ -190,6 +252,18 @@ export interface SceneDescription3D {
     orbitSpeed: number;
   };
   objects: SceneObject3D[];
+  aspectRatio?: PromptAspectRatio;
+  optics?: SceneOptics3D;
+  negativeConstraints?: string[];
+  materialNotes?: string[];
+  sourceKeywords?: string[];
+  archetype?: CorpusArchetypeId;
+  generationId?: string;
+  generationSeed?: number;
+  uniquenessHash?: string;
+  generatedAtIso?: string;
+  synthesisMode?: 'procedural_scratch' | 'gemini_unique';
+  qualityAudit?: SceneQualityAudit;
 }
 
 // ---------- Validation / sanitization helpers ----------
@@ -268,6 +342,39 @@ const VALID_TYPES: ReadonlySet<SceneObjectType> = new Set([
   'chair',
   'wheel',
   'dome',
+  'coral_reef',
+  'fish_school',
+  'jellyfish',
+  'cherry_tree',
+  'palm_tree',
+  'glowing_mushroom',
+  'airship',
+  'black_hole',
+  'wormhole',
+  'flying_car',
+  'altar',
+  'ancient_tree',
+  'wildflower_patch',
+  'butterfly_swarm',
+  'clockwork_gear',
+  'portal_ring',
+  'dna_helix',
+  'gothic_lantern',
+  'biotech_pod',
+  'prism_crystal',
+  'mystic_statue',
+  'citrus_sculpture',
+  'player_character',
+  'enemy_character',
+  'npc_character',
+  'animated_plant',
+  'anthro_plant',
+  'animated_animal',
+  'anthro_animal',
+  'animated_mineral',
+  'anthro_mineral',
+  'mythical_creature',
+  'anthro_mythical',
 ]);
 const VALID_ANIMS: ReadonlySet<SceneObjectAnimation> = new Set([
   'none',
@@ -316,50 +423,17 @@ function safeVec3(
   ];
 }
 
-function repairTruncatedJson(input: string): string {
-  // Remove trailing commas before closing brackets/braces
-  let s = input.replace(/,\s*([}\]])/g, '$1');
-  const stack: string[] = [];
-  let inStr = false;
-  let escape = false;
-  for (let i = 0; i < s.length; i++) {
-    const ch = s[i];
-    if (inStr) {
-      if (escape) {
-        escape = false;
-      } else if (ch === '\\') {
-        escape = true;
-      } else if (ch === '"') {
-        inStr = false;
-      }
-      continue;
-    }
-    if (ch === '"') {
-      inStr = true;
-    } else if (ch === '{' || ch === '[') {
-      stack.push(ch);
-    } else if (ch === '}' || ch === ']') {
-      const top = stack[stack.length - 1];
-      if ((ch === '}' && top === '{') || (ch === ']' && top === '[')) {
-        stack.pop();
-      }
-    }
-  }
-  if (inStr) s += '"';
-  // Strip any dangling trailing comma or key-colon before closing
-  s = s.replace(/,\s*"[^"]*"\s*:\s*$/g, '').replace(/,\s*$/g, '');
-  while (stack.length > 0) {
-    const opener = stack.pop();
-    s += opener === '{' ? '}' : ']';
-  }
-  return s.replace(/,\s*([}\]])/g, '$1');
-}
-
 function extractJson(raw: string): Record<string, unknown> | null {
   const trimmed = (raw || '').trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenced ? fenced[1].trim() : trimmed;
   const start = candidate.indexOf('{');
+  const arrStart = candidate.indexOf('[');
+  if (start === -1 && arrStart >= 0) {
+    const rescuedArr = rescueTruncatedObjectsArray(candidate.slice(arrStart));
+    if (rescuedArr.length > 0) return { objects: rescuedArr };
+    return null;
+  }
   if (start === -1) return null;
   const end = candidate.lastIndexOf('}');
   const slice = end > start ? candidate.slice(start, end + 1) : candidate.slice(start);
@@ -367,13 +441,31 @@ function extractJson(raw: string): Record<string, unknown> | null {
     const parsed = JSON.parse(slice);
     return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
   } catch {
+    const tail = candidate.slice(start);
+    const rescued = rescueTruncatedObjectsArray(tail);
+    if (rescued.length > 0) {
+      // Preserve top-level metadata (title, summary, environment, etc.) when rescuing truncated objects
+      const objArrIdx = tail.search(/"objects"\s*:\s*\[/);
+      let meta: Record<string, unknown> = {};
+      if (objArrIdx > 0) {
+        try {
+          const headJson = `${tail.slice(0, objArrIdx)}"objects":[]}`;
+          const parsedMeta = JSON.parse(repairTruncatedJsonText(headJson));
+          if (parsedMeta && typeof parsedMeta === 'object') meta = parsedMeta as Record<string, unknown>;
+        } catch {
+          // ignore metadata parse error
+        }
+      }
+      return { ...meta, objects: rescued };
+    }
     try {
-      const repaired = repairTruncatedJson(candidate.slice(start));
+      const repaired = repairTruncatedJsonText(tail);
       const parsed = JSON.parse(repaired);
-      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+      if (parsed && typeof parsed === 'object') return parsed as Record<string, unknown>;
     } catch {
       return null;
     }
+    return null;
   }
 }
 
@@ -547,23 +639,58 @@ export function evaluateCinematicTimeline(
 
 // ---------- Gemini Prompt Builder ----------
 
-export function buildGemini3DScenePrompt(userPrompt: string, mediaKind: 'image' | 'video'): string {
+export function buildGemini3DScenePrompt(
+  userPrompt: string,
+  mediaKind: 'image' | 'video',
+  seed?: number
+): string {
   const cleanPrompt = userPrompt.trim() || 'Photorealistic architectural courtyard at golden hour';
+  const intel = analyzePromptIntelligence(cleanPrompt);
+  const detectedLiving = seed ? detectLivingEntitiesFromPrompt(cleanPrompt, seed) : detectLivingEntitiesFromPrompt(cleanPrompt, 42026);
   const cameraHint =
     mediaKind === 'video'
-      ? `Design for a continuous, non-repeating ${MIN_PROCEDURAL_VIDEO_SECONDS}+ second 3-act cinematic sequence (Act I establishing sweep, Act II close hero glide, Act III rising crane reveal). Choose a dynamic camera motion ("orbit", "dolly", "pan", or "crane") and animate relevant objects (sway trees, spin turbines/wheels, float clouds/ships, pulse lights/cores).`
+      ? `Design for a continuous, non-repeating ${MIN_PROCEDURAL_VIDEO_SECONDS}+ second 3-act cinematic sequence (Act I establishing sweep, Act II close hero glide, Act III rising crane reveal). Choose a dynamic camera motion ("orbit", "dolly", "pan", or "crane") and animate relevant objects (sway trees, spin turbines/gears/wheels, float airships/clouds/jellyfish/butterflies, pulse crystals/mushrooms/portals).`
       : 'Frame a dramatic hero composition with strong foreground, midground, and background depth and rule-of-thirds lighting.';
 
+  const intelLines: string[] = [
+    `Detected optics: ${intel.optics.focalMm}mm lens (FOV ${intel.optics.fovDeg}°), aspect ${intel.resolution.aspectRatio}, lighting mood "${intel.lightingMood}", composition "${intel.composition}", imagingMode "${intel.imagingMode}", colorPipeline "${intel.colorPipeline}"${intel.renderEngineHint ? `, engineHint "${intel.renderEngineHint}"` : ''}.`,
+  ];
+  if (seed) {
+    intelLines.push(`Unique generation seed: ${seed}. Vary object arrangement, silhouettes, palette accents, sun angle, and camera vantage uniquely for this seed.`);
+  }
+  if (detectedLiving.length > 0) {
+    intelLines.push(`Detected living entities to include with staggered non-overlapping placement (${detectedLiving.length}): ${detectedLiving.map((e) => `${e.name} (${e.type}, ${e.form})`).join(', ')}.`);
+  }
+  if (intel.blocks.length > 0) {
+    intelLines.push(`Multi-prompt KEYWORDS blocks detected (${intel.blocks.length}): ${intel.blocks.map((b) => b.title).slice(0, 10).join(', ')}. Seamlessly unify ALL of them into one coherent 3D world.`);
+  }
+  if (intel.storyboard.length > 1) {
+    intelLines.push(`Storyboard angles (${intel.storyboard.length} shots): ${intel.storyboard.map((s) => s.title).slice(0, 6).join(' | ')}.`);
+  }
+  if (intel.materialModifiers.length > 0) {
+    intelLines.push(`Explicit material directives ("made of"): ${intel.materialModifiers.slice(0, 10).join(', ')}.`);
+  }
+  if (intel.renderTechniques.length > 0) {
+    intelLines.push(`Requested optical/render techniques: ${intel.renderTechniques.join(', ')}.`);
+  }
+  if (intel.negativeReconciliation.active.length > 0) {
+    intelLines.push(`RECONCILED NEGATIVE CONSTRAINTS (exclude strictly; maintain clean grounded topology, anatomical symmetry, zero deformation, zero washout): ${intel.negativeReconciliation.active.slice(0, 24).join(', ')}.`);
+  }
+
   return [
-    `Convert this user prompt into a rich, physically grounded, photorealistic 3D scene description JSON for a Three.js PBR renderer: "${cleanPrompt}".`,
+    `Convert this user prompt into an ORIGINAL, built-from-scratch, physically grounded, photorealistic 3D scene description JSON for a Three.js PBR renderer: "${intel.cleanedText || cleanPrompt}".`,
+    'Originality requirement: invent a fresh, unique layout, camera vantage, object arrangement, sun angle, and harmonious rich color palette on every generation — never repeat a canned or identical template composition.',
+    'Lighting & color requirement: preserve deep rich shadows, crisp midtone contrast, and saturated natural hues (avoid washed-out whites, blown-out highlights, or dense white fog).',
     cameraHint,
-    'Use concrete multi-part composite object types whenever they match the prompt so the scene looks like a real 3D environment instead of abstract floating shapes.',
+    ...intelLines,
+    'Use concrete multi-part composite object types whenever they match the prompt so the scene looks like a real AAA 3D environment instead of abstract floating shapes.',
     'Keep ground y=0. Place large landmarks near the origin or midground and background elements (mountains, buildings, trees, clouds) further out. Set grounded=true for anything resting on the ground.',
     'Return ONLY a single valid JSON object matching this exact schema (no markdown explanation):',
     JSON.stringify({
       title: 'short scene title',
       summary: '1-sentence visual description of composition and lighting',
       environment: 'outdoor_day | sunset | night | storm | studio | interior | underwater | space',
+      aspectRatio: intel.resolution.aspectRatio,
       sky: { zenithHex: '#hex', horizonHex: '#hex', groundHex: '#hex', cloudDensity: 0.35, stars: false },
       fog: { colorHex: '#hex', density: 0.012 },
       ground: { type: 'grass|sand|water|asphalt|concrete|wood|marble|rock|snow|grid|none', colorHex: '#hex', roughness: 0.85, waveHeight: 0.0, size: 120 },
@@ -582,14 +709,24 @@ export function buildGemini3DScenePrompt(userPrompt: string, mediaKind: 'image' 
       camera: {
         position: [9, 5, 13],
         target: [0, 1.8, 0],
-        fov: 42,
+        fov: intel.optics.fovDeg,
         motion: mediaKind === 'video' ? 'orbit' : 'static',
         orbitSpeed: 0.22,
+      },
+      optics: {
+        focalMm: intel.optics.focalMm,
+        anamorphicFlare: intel.optics.anamorphicFlare,
+        godRays: intel.optics.godRays,
+        caustics: intel.optics.caustics,
+        bokeh: intel.optics.bokeh,
+        sss: intel.optics.sss,
+        bioluminescence: intel.optics.bioluminescence,
+        eclipseHalo: intel.lightingMood === 'eclipse',
       },
       objects: [
         {
           name: 'Hero Subject',
-          type: 'box|sphere|cylinder|cone|torus|torus_knot|capsule|plane|icosahedron|ring|dodecahedron|tree|pine_tree|building|house|column|arch|bridge|mountain|rock|lighthouse|vehicle|reactor|lamp_post|crystal|planet|cloud|water_tower|robot|table|chair|wheel|dome',
+          type: 'box|sphere|cylinder|cone|torus|torus_knot|capsule|plane|icosahedron|ring|dodecahedron|tree|pine_tree|building|house|column|arch|bridge|mountain|rock|lighthouse|vehicle|reactor|lamp_post|crystal|planet|cloud|water_tower|robot|table|chair|wheel|dome|coral_reef|fish_school|jellyfish|cherry_tree|palm_tree|glowing_mushroom|airship|black_hole|wormhole|flying_car|altar|ancient_tree|wildflower_patch|butterfly_swarm|clockwork_gear|portal_ring|dna_helix|gothic_lantern|biotech_pod|prism_crystal|mystic_statue|citrus_sculpture|player_character|enemy_character|npc_character|animated_plant|anthro_plant|animated_animal|anthro_animal|animated_mineral|anthro_mineral|mythical_creature|anthro_mythical',
           pos: [0, 0, 0],
           rot: [0, 0, 0],
           scale: [1, 1, 1],
@@ -609,18 +746,422 @@ export function buildGemini3DScenePrompt(userPrompt: string, mediaKind: 'image' 
           grounded: true,
           repeatCount: 1,
           repeatSpread: 0,
+          physics: { bodyType: 'dynamic', mass: 1, friction: 0.55, restitution: 0.25 },
         },
       ],
     }),
-    'Include 14 to 64 carefully arranged objects with realistic proportions, varied PBR roughness/metalness/transmission/clearcoat/emissive materials, up to 12 practical point lights, and complementary colors covering EVERY subject, building, landmark, prop, vegetation cluster, and terrain detail mentioned in the prompt.',
+    analyzeSceneComplexity(intel.cleanedText || cleanPrompt).targetHint,
+    'Whenever the prompt mentions player/hero characters, enemies/villains, NPCs, animated plants, animals, minerals, or mythical creatures (in either NATURAL or ANTHROPOMORPHIC form), emit the corresponding articulated living types: player_character, enemy_character, npc_character, animated_plant, anthro_plant, animated_animal, anthro_animal, animated_mineral, anthro_mineral, mythical_creature, anthro_mythical. Put the exact subtype/species/role in `name` (e.g. "Vanguard Knight", "Shadow Knight", "Ancient Treant", "Blooming Lotus", "Articulated Wolf", "Wolf Warrior", "Resonant Quartz Cluster", "Crystal Golem", "Winged Dragon", "Dragonborn Knight", "Radiant Seraph"). Ground non-flying living entities at y = 0 with realistic proportions and clear spacing.',
   ].join('\n');
 }
 
 // ---------- Deterministic Offline Keyword Fallback 3D Scene ----------
 
-export function defaultSceneDescription3D(prompt = '', seed = 42026): SceneDescription3D {
-  const lower = (prompt || '').toLowerCase();
+export function defaultSceneDescription3D(prompt = '', seed?: number): SceneDescription3D {
+  const effectiveSeed =
+    typeof seed === 'number' && Number.isFinite(seed) && seed > 0
+      ? Math.floor(seed)
+      : mintUniqueGenerationSeed(prompt);
+  const rawDesc = buildBaseSceneDescription3D(prompt, effectiveSeed);
+  const enriched = enrichSceneWithLivingEntities(rawDesc, prompt, effectiveSeed);
+  const composed = enhanceSceneComposition(enriched, effectiveSeed);
+  const unique = ensureUniqueSceneProvenance(composed.scene, effectiveSeed, 'procedural_scratch');
+  return { ...unique, qualityAudit: { ...composed.audit, uniquenessScore: 100 } };
+}
+
+function enrichSceneWithLivingEntities(
+  desc: SceneDescription3D,
+  prompt: string,
+  seed: number
+): SceneDescription3D {
+  const detected = detectLivingEntitiesFromPrompt(prompt, seed);
+  if (detected.length === 0) return desc;
+
+  const existingTypes = new Set<string>(desc.objects.map((o) => String(o.type)));
+  const existingNames = new Set<string>(desc.objects.map((o) => o.name.toLowerCase()));
+  const toAdd = detected.filter(
+    (d) => !existingNames.has(d.name.toLowerCase()) && !(existingTypes.has(d.type) && desc.objects.some((o) => o.type === d.type && o.name.toLowerCase().includes(d.subtype.replace(/_/g, ' '))))
+  );
+  if (toAdd.length === 0) return desc;
+
+  const newObjs: SceneObject3D[] = toAdd.map((e) => ({
+    name: e.name,
+    type: e.type,
+    pos: e.pos,
+    rot: [0, Number(((e.rotY * 180) / Math.PI).toFixed(1)), 0],
+    scale: [e.scale, e.scale, e.scale],
+    material: {
+      colorHex: e.primaryHex,
+      metalness: e.metalness,
+      roughness: e.roughness,
+      emissiveHex: e.emissiveHex,
+      emissiveIntensity: e.emissiveIntensity,
+      clearcoat: e.clearcoat ?? 0,
+      transmission: e.transmission ?? 0,
+      opacity: 1,
+      texture: e.role === 'mineral' ? 'none' : e.role === 'plant' ? 'bark' : 'none',
+    },
+    secondaryColorHex: e.secondaryHex,
+    animation: e.motionMode === 'fly' ? 'float' : 'none',
+    grounded: e.motionMode !== 'fly' && !(e.motionMode === 'hover' && e.type === 'anthro_mythical'),
+    repeatCount: 1,
+    repeatSpread: 0,
+  }));
+
+  // Frame camera to showcase the full living cast comfortably in front of the backdrop
+  const camSpanX = toAdd.reduce((acc, e) => Math.max(acc, Math.abs(e.pos[0])), 2.4);
+  const wantCamDist = Math.max(9.5, camSpanX * 2.1 + 5.8);
+  const cam = { ...desc.camera };
+  const curDist = Math.hypot(cam.position[0] - cam.target[0], cam.position[2] - cam.target[2]);
+  if (curDist < wantCamDist * 0.85 || cam.position[2] < 4.5) {
+    cam.position = [Math.min(7.5, camSpanX * 0.48 + 2.2), Math.max(3.6, Math.min(6.2, cam.position[1])), wantCamDist];
+    cam.target = [0, 1.55, 0.8];
+  }
+
+  // Add subtle practical rim accents for emissive living entities (max 12 lights total)
+  const extraLights: ScenePointLight3D[] = [];
+  for (const e of toAdd) {
+    if (desc.lighting.pointLights.length + extraLights.length >= 12) break;
+    if (e.emissiveIntensity >= 0.9) {
+      extraLights.push({
+        colorHex: e.emissiveHex,
+        intensity: Math.min(10, 4.5 + e.emissiveIntensity * 2.5),
+        pos: [e.pos[0], Math.max(1.8, e.pos[1] + 2.0), e.pos[2] + 1.4],
+        distance: 14,
+      });
+    }
+  }
+
+  return {
+    ...desc,
+    objects: [...desc.objects, ...newObjs],
+    camera: cam,
+    lighting: {
+      ...desc.lighting,
+      pointLights: [...desc.lighting.pointLights, ...extraLights],
+    },
+  };
+}
+
+function buildLivingEntityStageScene(prompt: string, seed: number, lower: string): SceneDescription3D | null {
+  const detected = detectLivingEntitiesFromPrompt(prompt, seed);
+  if (detected.length === 0) return null;
+  const rand = seededRand(seed + 773);
+
+  const isNight = /\b(night|midnight|moonlight|neon|cyberpunk|starlight|dark|cave|cavern|dungeon|underworld)\b/.test(lower);
+  const isSunset = /\b(sunset|golden|dusk|twilight|sunrise|dawn|amber|crimson|volcan|lava|magma|infernal)\b/.test(lower);
+  const isForest = /\b(forest|jungle|grove|meadow|woods|glade|garden|sanctuary|treant|dryad|fern|lotus|stag|wolf|owl)\b/.test(lower);
+  const isOcean = /\b(ocean|sea|underwater|reef|abyss|lagoon|kraken|whale|dolphin|shark|mermaid|kelp|leviathan)\b/.test(lower);
+  const isSnow = /\b(snow|ice|frost|glacier|tundra|winter|arctic)\b/.test(lower);
+  const isDesert = /\b(desert|dune|sand|canyon|oasis|sphinx)\b/.test(lower);
+
+  const env: SceneEnvironmentType = isNight
+    ? 'night'
+    : isSunset
+    ? 'sunset'
+    : isOcean
+    ? 'outdoor_day'
+    : 'outdoor_day';
+
+  const groundType: SceneGroundType = isOcean
+    ? 'sand'
+    : isSnow
+    ? 'snow'
+    : isDesert
+    ? 'sand'
+    : isNight && /\b(cyber|neon|city|street|arena)\b/.test(lower)
+    ? 'concrete'
+    : isForest || /\b(field|meadow|grass|plains|valley)\b/.test(lower)
+    ? 'grass'
+    : 'concrete';
+
+  const objs: SceneObject3D[] = [];
+
+  // Distant atmospheric mountain ring curving wide across the horizon (eliminates flat ground corner)
+  for (let i = 0; i < 10; i++) {
+    const ang = -Math.PI * 0.96 + (i / 9) * Math.PI * 0.92;
+    const dist = 44 + rand() * 14;
+    const h = 4.6 + rand() * 4.4;
+    objs.push({
+      name: `Stage Peak ${i + 1}`,
+      type: 'mountain',
+      pos: [Math.cos(ang) * dist, 0, Math.sin(ang) * dist - 8],
+      rot: [0, rand() * Math.PI, 0],
+      scale: [3.4 + rand() * 1.6, h * 0.65, 3.4 + rand() * 1.6],
+      material: {
+        colorHex: isNight ? '#1e293b' : isSunset ? '#4c2c3f' : isSnow ? '#cbd5e1' : isDesert ? '#9a6b43' : '#3b4a5e',
+        metalness: 0.04,
+        roughness: 0.92,
+        texture: 'stone',
+      },
+      animation: 'none',
+      grounded: true,
+    });
+  }
+
+  // Grounded flanking props framing the stage cleanly outside the entity semicircle
+  for (let i = 0; i < 6; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const ring = Math.floor(i / 2);
+    const px = side * (9.5 + ring * 3.8 + rand() * 2.0);
+    const pz = -5.5 - ring * 4.5 + (rand() - 0.5) * 2.0;
+    if (isForest || /\b(plant|nature|tree|flora)\b/.test(lower)) {
+      objs.push({
+        name: `Stage Tree ${i + 1}`,
+        type: i % 3 === 0 ? 'ancient_tree' : 'pine_tree',
+        pos: [px, 0, pz],
+        rot: [0, rand() * Math.PI * 2, 0],
+        scale: [1.1 + rand() * 0.45, 1.2 + rand() * 0.6, 1.1 + rand() * 0.45],
+        material: {
+          colorHex: isNight ? '#1e3a5f' : '#1d4d32',
+          metalness: 0.04,
+          roughness: 0.84,
+          texture: 'bark',
+        },
+        animation: 'sway',
+        grounded: true,
+      });
+    } else {
+      objs.push({
+        name: `Stage Pillar ${i + 1}`,
+        type: i % 2 === 0 ? 'column' : 'rock',
+        pos: [px, 0, pz],
+        rot: [0, rand() * Math.PI, 0],
+        scale: [0.95 + rand() * 0.4, 1.1 + rand() * 0.7, 0.95 + rand() * 0.4],
+        material: {
+          colorHex: isNight ? '#334155' : isDesert ? '#b08968' : '#64748b',
+          metalness: 0.08,
+          roughness: 0.82,
+          texture: 'stone',
+        },
+        animation: 'none',
+        grounded: true,
+      });
+    }
+  }
+
+  // Soft flanking lanterns for warm/cool key separation
+  const lanternHex = isNight ? '#38bdf8' : isSunset ? '#fb923c' : '#fde68a';
+  for (const s of [-1, 1]) {
+    objs.push({
+      name: s < 0 ? 'Stage Lantern Left' : 'Stage Lantern Right',
+      type: isNight ? 'gothic_lantern' : 'lamp_post',
+      pos: [s * 7.8, 0, -2.2],
+      rot: [0, 0, 0],
+      scale: [1.05, 1.15, 1.05],
+      material: {
+        colorHex: lanternHex,
+        metalness: 0.72,
+        roughness: 0.28,
+        emissiveHex: lanternHex,
+        emissiveIntensity: 1.65,
+        texture: 'metal',
+      },
+      animation: 'none',
+      grounded: true,
+    });
+  }
+
+  const camSpanX = detected.reduce((acc, e) => Math.max(acc, Math.abs(e.pos[0])), 2.4);
+  const camDist = Math.max(10.0, camSpanX * 2.15 + 5.8);
+
+  return {
+    title: prompt.trim().slice(0, 120) || 'Animated Living Entities Stage',
+    summary: `Custom AAA stage featuring ${detected.length} fully animated living entity rigs built uniquely from scratch.`,
+    environment: env,
+    sky: {
+      zenithHex: isNight ? '#070c1e' : isSunset ? '#27173a' : isOcean ? '#0c4a6e' : '#1e4fa3',
+      horizonHex: isNight ? '#1e293b' : isSunset ? '#ea580c' : isOcean ? '#0e7490' : '#b7d7f2',
+      groundHex: isNight ? '#0f172a' : isSunset ? '#3b1d2a' : '#26342a',
+      cloudDensity: isNight ? 0.28 : 0.42,
+      stars: isNight,
+    },
+    fog: {
+      colorHex: isNight ? '#1e293b' : isSunset ? '#c2542b' : isOcean ? '#0e7490' : '#b7d7f2',
+      density: isNight ? 0.015 : 0.0115,
+    },
+    ground: {
+      type: groundType,
+      colorHex:
+        groundType === 'snow'
+          ? '#cbd5e1'
+          : groundType === 'sand'
+          ? isOcean ? '#164e63' : '#b89464'
+          : groundType === 'concrete'
+          ? '#27313f'
+          : groundType === 'grass'
+          ? '#2b4d33'
+          : '#3d4552',
+      roughness: groundType === 'snow' ? 0.62 : groundType === 'concrete' ? 0.82 : 0.88,
+      waveHeight: 0,
+      size: 260,
+    },
+    lighting: {
+      sunColorHex: isSunset ? '#ffad66' : isNight ? '#93c5fd' : '#fff5df',
+      sunIntensity: isNight ? 1.2 : 2.9,
+      sunElevationDeg: isSunset ? 16 : isNight ? 36 : 32,
+      sunAzimuthDeg: 38,
+      hemiSkyHex: isNight ? '#334155' : isSunset ? '#fb923c' : '#93c5fd',
+      hemiGroundHex: isNight ? '#0f172a' : '#334155',
+      hemiIntensity: isNight ? 0.45 : 0.62,
+      ambientIntensity: isNight ? 0.16 : 0.22,
+      exposure: 1.0,
+      pointLights: [
+        { colorHex: lanternHex, intensity: 12, pos: [-7.8, 3.2, -1.6], distance: 20 },
+        { colorHex: lanternHex, intensity: 12, pos: [7.8, 3.2, -1.6], distance: 20 },
+      ],
+    },
+    camera: {
+      position: [Math.min(6.2, camSpanX * 0.42 + 1.8), 3.6, camDist],
+      target: [0, 1.55, 0.8],
+      fov: 46,
+      motion: 'orbit',
+      orbitSpeed: 0.18,
+    },
+    objects: objs,
+  };
+}
+
+function buildBaseSceneDescription3D(prompt = '', seed = 42026): SceneDescription3D {
+  const intel = analyzePromptIntelligence(prompt || '');
+  const lower = (intel.cleanedText || prompt || '').toLowerCase();
   const rand = seededRand(seed);
+
+  // Use rich corpus archetype composer directly when the prompt strongly matches one of
+  // the 12 recurring themes extracted from all 14 attached prompt files (unless it also
+  // explicitly mixes many unrelated architectural landmarks like lighthouse + bridge + reactor).
+  const hasExplicitLandmarkCombo =
+    [
+      /\b(lighthouse|beacon)\b/.test(lower),
+      /\b(reactor|reactors|fusion)\b/.test(lower),
+      /\b(geodesic|observatory|dome)\b/.test(lower),
+      /\b(viaduct|bridge)\b/.test(lower),
+    ].filter(Boolean).length >= 3;
+  if (!hasExplicitLandmarkCombo && intel.primaryArchetype) {
+    const archetypeScene = buildCorpusArchetypeScene(intel, seed);
+    if (archetypeScene) return archetypeScene;
+  }
+
+  // Dedicated AAA stage for prompts centered around living animated entities
+  // (players, enemies, NPCs, natural/anthro plants, animals, minerals, mythical creatures)
+  const detectedLiving = detectLivingEntitiesFromPrompt(prompt, seed);
+  if (detectedLiving.length > 0 && !hasExplicitLandmarkCombo) {
+    const hasHeavyArch = [
+      /\b(lighthouse|beacon)\b/.test(lower),
+      /\b(bridge|viaduct|aqueduct)\b/.test(lower),
+      /\b(reactor|fusion|data center)\b/.test(lower),
+      /\b(skyscraper|metropolis|citadel)\b/.test(lower),
+    ].filter(Boolean).length >= 2;
+    if (!hasHeavyArch) {
+      const stage = buildLivingEntityStageScene(prompt, seed, lower);
+      if (stage) return stage;
+    }
+  }
+
+  // Clean minimal fast-path for simple explicit primitive prompts (e.g. "a single red cube", "5 dominoes")
+  const simpleComplexity = analyzeSceneComplexity(prompt);
+  if (simpleComplexity.tier === 'simple' && detectedLiving.length === 0) {
+    const colorMap: Record<string, string> = {
+      red: '#ef4444', crimson: '#dc2626', blue: '#3b82f6', cyan: '#06b6d4', green: '#22c55e',
+      emerald: '#10b981', yellow: '#eab308', gold: '#f59e0b', amber: '#f59e0b', orange: '#f97316',
+      purple: '#a855f7', violet: '#8b5cf6', pink: '#ec4899', white: '#e2e8f0', black: '#1e293b',
+      silver: '#cbd5e1', gray: '#64748b', grey: '#64748b', bronze: '#b45309', copper: '#c2410c',
+    };
+    const foundColorKey = Object.keys(colorMap).find((k) => new RegExp(`\\b${k}\\b`).test(lower));
+    const primColor = foundColorKey ? colorMap[foundColorKey] : '#38bdf8';
+    const isDomino = /\bdomino(?:es)?\b/.test(lower);
+    const primTypeMatch = lower.match(/\b(cube|box|block|sphere|ball|cylinder|pillar|column|cone|pyramid|torus|ring)\b/);
+    const matchedShape = isDomino
+      ? 'box'
+      : primTypeMatch
+        ? (primTypeMatch[1] === 'cube' || primTypeMatch[1] === 'block'
+            ? 'box'
+            : primTypeMatch[1] === 'ball'
+              ? 'sphere'
+              : primTypeMatch[1] === 'pillar'
+                ? 'column'
+                : primTypeMatch[1] === 'pyramid'
+                  ? 'cone'
+                  : primTypeMatch[1] === 'ring'
+                    ? 'torus'
+                    : (primTypeMatch[1] as SceneObjectType))
+        : null;
+    const hasSceneLandmark =
+      /\b(lighthouse|beacon|bridge|viaduct|aqueduct|dome|observatory|planetarium|biosphere|geodesic|house|houses|cottage|cabin|village|citadel|castle|city|skyline|cathedral|fortress|skyscraper|metropolis|building|temple|palace|forest|pine|tree|trees|woods|jungle|reactor|fusion|mountain|mountains|peak|peaks|cliff|canyon|volcano)\b/.test(
+        lower
+      );
+    if (matchedShape && !hasSceneLandmark) {
+      const count = Math.min(12, Math.max(1, simpleComplexity.requestedCount ?? 1));
+      const objs: SceneObject3D[] = [];
+      const isGlass = /\b(glass|crystal|transparent|clear)\b/.test(lower);
+      const isMetal = /\b(metal|metallic|chrome|steel|gold|silver|copper|bronze)\b/.test(lower);
+      for (let i = 0; i < count; i++) {
+        const spacing = isDomino ? 1.15 : 2.3;
+        const offsetX = (i - (count - 1) * 0.5) * spacing;
+        const scale: [number, number, number] = isDomino ? [0.32, 2.0, 1.0] : [1.2, 1.2, 1.2];
+        objs.push({
+          name: `${foundColorKey ? foundColorKey.charAt(0).toUpperCase() + foundColorKey.slice(1) + '_' : ''}${isDomino ? 'Domino' : matchedShape}_${i + 1}`,
+          type: matchedShape,
+          pos: [Number(offsetX.toFixed(2)), isDomino ? 1.0 : 0.6, 0],
+          rot: [0, 0, 0],
+          scale,
+          material: {
+            colorHex: primColor,
+            metalness: isMetal ? 0.88 : isGlass ? 0.05 : 0.12,
+            roughness: isGlass ? 0.08 : isMetal ? 0.22 : 0.45,
+            transmission: isGlass ? 0.82 : 0,
+            opacity: isGlass ? 0.88 : 1,
+            clearcoat: isGlass || isMetal ? 0.5 : 0.15,
+            texture: isMetal ? 'metal' : isGlass ? 'glass' : 'none',
+          },
+          animation: 'none',
+          grounded: true,
+          physics: { bodyType: 'dynamic', mass: isDomino ? 0.8 : 1.0, friction: 0.55, restitution: matchedShape === 'sphere' ? 0.72 : 0.25 },
+        });
+      }
+      if (/\b(launch|rolling)\s+(sphere|ball)\b/.test(lower) && isDomino) {
+        objs.push({
+          name: 'Launch_Sphere',
+          type: 'sphere',
+          pos: [Number((-(count * 0.65 + 1.8)).toFixed(2)), 0.75, 0],
+          rot: [0, 0, 0],
+          scale: [1.1, 1.1, 1.1],
+          material: { colorHex: '#f59e0b', metalness: 0.82, roughness: 0.22, texture: 'metal' },
+          animation: 'none',
+          grounded: false,
+          physics: { bodyType: 'dynamic', mass: 3.5, friction: 0.4, restitution: 0.45 },
+        });
+      }
+      return {
+        title: (prompt.trim() || 'Minimal 3D Studio Scene').slice(0, 72),
+        summary: `Clean studio setup with ${objs.length} ${isDomino ? 'domino' : matchedShape} object(s).`,
+        environment: 'studio',
+        sky: { zenithHex: '#0f172a', horizonHex: '#1e293b', groundHex: '#0b1120', cloudDensity: 0, stars: false },
+        fog: { colorHex: '#1e293b', density: 0.004 },
+        ground: { type: 'grid', colorHex: '#1e293b', roughness: 0.62, waveHeight: 0, size: 80 },
+        lighting: {
+          sunColorHex: '#fff5e4',
+          sunIntensity: 2.6,
+          sunElevationDeg: 42,
+          sunAzimuthDeg: 38,
+          hemiSkyHex: '#cbd5e1',
+          hemiGroundHex: '#334155',
+          hemiIntensity: 0.75,
+          ambientIntensity: 0.28,
+          exposure: 1.05,
+          pointLights: [{ colorHex: '#93c5fd', intensity: 14, pos: [-5, 5, 4], distance: 26 }],
+        },
+        camera: {
+          position: [Math.max(5.5, count * 0.9), Math.max(3.6, 2.8 + count * 0.15), Math.max(7.2, count * 1.1)],
+          target: [0, 0.85, 0],
+          fov: 40,
+          motion: 'static',
+          orbitSpeed: 0.18,
+        },
+        objects: objs,
+      };
+    }
+  }
 
   // Additive multi-subject AAA scene composer for long or complex prompts
   // so no mentioned landmark/feature is discarded by a single-keyword early return.
@@ -1693,10 +2234,20 @@ export function defaultSceneDescription3D(prompt = '', seed = 42026): SceneDescr
 
 // ---------- Parser from Gemini Raw Output ----------
 
-export function parseSceneDescription3D(raw: string, prompt = '', seed = 42026): SceneDescription3D {
-  const base = defaultSceneDescription3D(prompt, seed);
+export function parseSceneDescription3D(raw: string, prompt = '', seed?: number): SceneDescription3D {
+  const effectiveSeed =
+    typeof seed === 'number' && Number.isFinite(seed) && seed > 0
+      ? Math.floor(seed)
+      : mintUniqueGenerationSeed(prompt);
+  const base = buildBaseSceneDescription3D(prompt, effectiveSeed);
   const obj = extractJson(raw);
-  if (!obj) return base;
+  if (!obj) {
+    return ensureUniqueSceneProvenance(
+      enrichSceneWithLivingEntities(base, prompt, effectiveSeed),
+      effectiveSeed,
+      'procedural_scratch'
+    );
+  }
 
   const envRaw = typeof obj.environment === 'string' ? obj.environment.toLowerCase().trim() : base.environment;
   const environment: SceneEnvironmentType = VALID_ENVS.has(envRaw as SceneEnvironmentType)
@@ -1732,11 +2283,13 @@ export function parseSceneDescription3D(raw: string, prompt = '', seed = 42026):
 
   const rawObjs = Array.isArray(obj.objects) ? obj.objects : [];
   const parsedObjs: SceneObject3D[] = rawObjs
-    .slice(0, 160)
+    .slice(0, AI_MAX_SCENE_OBJECTS)
     .map((entry, idx) => {
       const o = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
       const m = (o.material && typeof o.material === 'object' ? o.material : {}) as Record<string, unknown>;
-      const typeRaw = typeof o.type === 'string' ? o.type.toLowerCase().trim() : 'box';
+      const ph = (o.physics && typeof o.physics === 'object' ? o.physics : {}) as Record<string, unknown>;
+      const rawTypeIn = typeof o.type === 'string' ? o.type.toLowerCase().trim() : 'box';
+      const typeRaw = rawTypeIn === 'cube' ? 'box' : rawTypeIn === 'ball' ? 'sphere' : rawTypeIn;
       const type: SceneObjectType = VALID_TYPES.has(typeRaw as SceneObjectType)
         ? (typeRaw as SceneObjectType)
         : 'box';
@@ -1748,21 +2301,59 @@ export function parseSceneDescription3D(raw: string, prompt = '', seed = 42026):
       const animation: SceneObjectAnimation = VALID_ANIMS.has(animRaw as SceneObjectAnimation)
         ? (animRaw as SceneObjectAnimation)
         : 'none';
+      const rawScale = safeVec3(o.scale, [1, 1, 1], 0.05, 80);
+      const scale: [number, number, number] =
+        type === 'plane'
+          ? [Math.min(8, rawScale[0]), Math.min(8, rawScale[1]), Math.min(8, rawScale[2])]
+          : rawScale;
+      const rawPos = o.pos !== undefined ? o.pos : o.position;
+      const hasDegRot = Array.isArray(o.rot);
+      const rawRotVec = hasDegRot
+        ? safeVec3(o.rot, [0, 0, 0], -360, 360)
+        : (() => {
+            const rv = safeVec3(o.rotation, [0, 0, 0], -360, 360);
+            const maxAbs = Math.max(Math.abs(rv[0]), Math.abs(rv[1]), Math.abs(rv[2]));
+            // Convert unambiguous radians (explicit rotationUnit==='rad' or fractional values <= 2π) to degrees
+            const hasFraction = rv.some((v) => Math.abs(v - Math.round(v)) > 0.001);
+            const looksRad =
+              o.rotationUnit === 'rad' ||
+              (o.rotationUnit !== 'deg' && maxAbs > 0 && maxAbs <= Math.PI * 2 + 0.01 && hasFraction);
+            if (!looksRad) return rv;
+            const r2d = 180 / Math.PI;
+            return [r2(rv[0] * r2d), r2(rv[1] * r2d), r2(rv[2] * r2d)] as [number, number, number];
+          })();
+      const rawColorHex = m.colorHex !== undefined ? m.colorHex : o.color;
+      const bt = ph.bodyType ?? o.bodyType;
+      const massVal = ph.mass ?? o.mass;
+      const fricVal = ph.friction ?? o.friction;
+      const restVal = ph.restitution ?? o.restitution;
+      const physics: SceneObjectPhysics3D | undefined =
+        bt === 'fixed' || bt === 'dynamic' || typeof massVal === 'number' || typeof fricVal === 'number' || typeof restVal === 'number'
+          ? {
+              ...(bt === 'fixed' || bt === 'dynamic' ? { bodyType: bt } : {}),
+              ...(typeof massVal === 'number' && Number.isFinite(massVal) && massVal > 0 ? { mass: clamp(massVal, 0.05, 5000, 1) } : {}),
+              ...(typeof fricVal === 'number' && Number.isFinite(fricVal) ? { friction: clamp(fricVal, 0, 2, 0.55) } : {}),
+              ...(typeof restVal === 'number' && Number.isFinite(restVal) ? { restitution: clamp(restVal, 0, 1.5, 0.25) } : {}),
+            }
+          : undefined;
       return {
         name: typeof o.name === 'string' && o.name.trim() ? o.name.trim().slice(0, 96) : `Object_${idx + 1}`,
         type,
-        pos: safeVec3(o.pos, [0, 0, 0], -200, 200),
-        rot: safeVec3(o.rot, [0, 0, 0], -360, 360),
-        scale: safeVec3(o.scale, [1, 1, 1], 0.08, 80),
+        pos: safeVec3(rawPos, [0, 0, 0], -200, 200),
+        rot: rawRotVec,
+        scale,
         material: {
-          colorHex: safeHex(m.colorHex, '#94a3b8'),
-          metalness: clamp(m.metalness, 0, 1, 0.15),
-          roughness: clamp(m.roughness, 0.04, 1, 0.65),
-          emissiveHex: typeof m.emissiveHex === 'string' ? safeHex(m.emissiveHex, '#000000') : '#000000',
-          emissiveIntensity: clamp(m.emissiveIntensity, 0, 12, 0),
-          clearcoat: clamp(m.clearcoat, 0, 1, 0),
-          transmission: clamp(m.transmission, 0, 0.95, 0),
-          opacity: clamp(m.opacity, 0.05, 1, 1),
+          colorHex: safeHex(rawColorHex, '#94a3b8'),
+          metalness: clamp(m.metalness ?? o.metalness, 0, 1, 0.15),
+          roughness: clamp(m.roughness ?? o.roughness, 0.04, 1, 0.65),
+          emissiveHex:
+            typeof (m.emissiveHex ?? o.emissiveHex) === 'string'
+              ? safeHex(m.emissiveHex ?? o.emissiveHex, '#000000')
+              : '#000000',
+          emissiveIntensity: clamp(m.emissiveIntensity ?? o.emissiveIntensity, 0, 12, 0),
+          clearcoat: clamp(m.clearcoat ?? o.clearcoat, 0, 1, 0),
+          transmission: clamp(m.transmission ?? o.transmission, 0, 0.95, 0),
+          opacity: clamp(m.opacity ?? o.opacity, 0.05, 1, 1),
           texture,
         },
         secondaryColorHex: typeof o.secondaryColorHex === 'string' ? safeHex(o.secondaryColorHex, '#334155') : undefined,
@@ -1770,10 +2361,12 @@ export function parseSceneDescription3D(raw: string, prompt = '', seed = 42026):
         grounded: typeof o.grounded === 'boolean' ? o.grounded : true,
         repeatCount: Math.round(clamp(o.repeatCount, 1, 48, 1)),
         repeatSpread: clamp(o.repeatSpread, 0, 120, 0),
+        ...(physics ? { physics } : {}),
       };
     });
+  const filteredObjs = parsedObjs.filter((o) => !(o.type === 'plane' && Math.max(o.scale[0], o.scale[1], o.scale[2]) > 8));
 
-  return {
+  const parsedDesc: SceneDescription3D = {
     title: typeof obj.title === 'string' && obj.title.trim() ? obj.title.trim().slice(0, 160) : base.title,
     summary: typeof obj.summary === 'string' && obj.summary.trim() ? obj.summary.trim().slice(0, 800) : base.summary,
     environment,
@@ -1814,8 +2407,52 @@ export function parseSceneDescription3D(raw: string, prompt = '', seed = 42026):
       motion,
       orbitSpeed: clamp(camObj.orbitSpeed, 0.05, 1.2, base.camera.orbitSpeed),
     },
-    objects: parsedObjs.length > 0 ? parsedObjs : base.objects,
+    objects: filteredObjs.length > 0 ? filteredObjs : parsedObjs.length > 0 ? parsedObjs : base.objects,
+    aspectRatio:
+      obj.aspectRatio === '9:16' || obj.aspectRatio === '1:1' || obj.aspectRatio === '2:1' || obj.aspectRatio === '16:9'
+        ? obj.aspectRatio
+        : base.aspectRatio,
+    optics:
+      obj.optics && typeof obj.optics === 'object'
+        ? {
+            focalMm: clamp((obj.optics as Record<string, unknown>).focalMm, 14, 240, base.optics?.focalMm ?? 42),
+            apertureFStop:
+              typeof (obj.optics as Record<string, unknown>).apertureFStop === 'number'
+                ? clamp((obj.optics as Record<string, unknown>).apertureFStop, 1.2, 22, 8)
+                : base.optics?.apertureFStop,
+            anamorphicFlare: Boolean((obj.optics as Record<string, unknown>).anamorphicFlare ?? base.optics?.anamorphicFlare),
+            godRays: Boolean((obj.optics as Record<string, unknown>).godRays ?? base.optics?.godRays),
+            caustics: Boolean((obj.optics as Record<string, unknown>).caustics ?? base.optics?.caustics),
+            bokeh: Boolean((obj.optics as Record<string, unknown>).bokeh ?? base.optics?.bokeh),
+            sss: Boolean((obj.optics as Record<string, unknown>).sss ?? base.optics?.sss),
+            chromaticAberration: Boolean((obj.optics as Record<string, unknown>).chromaticAberration ?? base.optics?.chromaticAberration),
+            bioluminescence: Boolean((obj.optics as Record<string, unknown>).bioluminescence ?? base.optics?.bioluminescence),
+            eclipseHalo: Boolean((obj.optics as Record<string, unknown>).eclipseHalo ?? base.optics?.eclipseHalo),
+            panorama360: Boolean((obj.optics as Record<string, unknown>).panorama360 ?? base.optics?.panorama360),
+          }
+        : base.optics,
+    negativeConstraints: Array.isArray(obj.negativeConstraints)
+      ? obj.negativeConstraints.filter((x): x is string => typeof x === 'string').slice(0, 32)
+      : base.negativeConstraints,
+    materialNotes: Array.isArray(obj.materialNotes)
+      ? obj.materialNotes.filter((x): x is string => typeof x === 'string').slice(0, 16)
+      : base.materialNotes,
+    sourceKeywords: Array.isArray(obj.sourceKeywords)
+      ? obj.sourceKeywords.filter((x): x is string => typeof x === 'string').slice(0, 12)
+      : base.sourceKeywords,
+    archetype: typeof obj.archetype === 'string' ? (obj.archetype as CorpusArchetypeId) : base.archetype,
+    generationId: typeof obj.generationId === 'string' ? obj.generationId : undefined,
+    generationSeed: typeof obj.generationSeed === 'number' && obj.generationSeed > 0 ? Math.floor(obj.generationSeed) : undefined,
+    uniquenessHash: typeof obj.uniquenessHash === 'string' ? obj.uniquenessHash : undefined,
+    generatedAtIso: typeof obj.generatedAtIso === 'string' ? obj.generatedAtIso : undefined,
+    synthesisMode:
+      obj.synthesisMode === 'procedural_scratch' || obj.synthesisMode === 'gemini_unique'
+        ? obj.synthesisMode
+        : undefined,
   };
+  const enriched = enrichSceneWithLivingEntities(parsedDesc, prompt, effectiveSeed);
+  const composed = enhanceSceneComposition(enriched, effectiveSeed);
+  return { ...composed.scene, qualityAudit: composed.audit };
 }
 
 // ---------- Software WebGL Detection (threejs/SKILL.md) ----------
@@ -2180,17 +2817,17 @@ function createSkyDomeTexture(
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle Mie scattering glow + solar disk aligned to directional sun light
+  // Tightened Mie scattering glow + solar disk aligned to directional sun light (preserves saturated sky contrast)
   if (!sky.stars && lighting) {
     const az = ((lighting.sunAzimuthDeg + 180) % 360) / 360;
     const el = Math.max(0.05, Math.min(0.45, (lighting.sunElevationDeg / 90) * 0.48));
     const sx = az * w;
     const sy = (0.5 - el) * h;
-    const corona = ctx.createRadialGradient(sx, sy, h * 0.01, sx, sy, h * 0.42);
-    corona.addColorStop(0.0, '#fff9eb');
-    corona.addColorStop(0.045, `${lighting.sunColorHex}ee`);
-    corona.addColorStop(0.18, `${lighting.sunColorHex}58`);
-    corona.addColorStop(0.45, `${sky.horizonHex}22`);
+    const corona = ctx.createRadialGradient(sx, sy, h * 0.008, sx, sy, h * 0.24);
+    corona.addColorStop(0.0, '#fff3d6');
+    corona.addColorStop(0.045, `${lighting.sunColorHex}cc`);
+    corona.addColorStop(0.22, `${lighting.sunColorHex}36`);
+    corona.addColorStop(0.55, `${sky.horizonHex}14`);
     corona.addColorStop(1.0, 'rgba(255,255,255,0)');
     ctx.fillStyle = corona;
     ctx.fillRect(0, 0, w, h);
@@ -2216,14 +2853,14 @@ function createSkyDomeTexture(
       const cw = (48 + rand() * 140) * (w / 512);
       const ch = (3 + rand() * 8) * (h / 256);
       const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, cw * 0.55);
-      g.addColorStop(0, `rgba(255,250,242,${0.08 + sky.cloudDensity * 0.1})`);
+      g.addColorStop(0, `rgba(248,238,224,${0.06 + sky.cloudDensity * 0.08})`);
       g.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.ellipse(cx, cy, cw * 0.72, ch * 0.7, (rand() - 0.5) * 0.12, 0, Math.PI * 2);
       ctx.fill();
     }
-    // Warm-lit cumulus puffs near horizon
+    // Warm-lit cumulus puffs near horizon (restrained opacity to avoid white-wash)
     const cloudCount = Math.round(sky.cloudDensity * 52);
     for (let i = 0; i < cloudCount; i++) {
       const cx = rand() * w;
@@ -2231,8 +2868,8 @@ function createSkyDomeTexture(
       const cw = (30 + rand() * 80) * (w / 512);
       const ch = (6 + rand() * 16) * (h / 256);
       const g = ctx.createRadialGradient(cx, cy - ch * 0.25, 2, cx, cy, cw * 0.58);
-      g.addColorStop(0, `rgba(255,248,236,${0.18 + sky.cloudDensity * 0.2})`);
-      g.addColorStop(0.65, `rgba(235,212,198,${0.08 + sky.cloudDensity * 0.08})`);
+      g.addColorStop(0, `rgba(242,226,210,${0.12 + sky.cloudDensity * 0.14})`);
+      g.addColorStop(0.65, `rgba(182,162,158,${0.07 + sky.cloudDensity * 0.08})`);
       g.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = g;
       ctx.beginPath();
@@ -2291,7 +2928,8 @@ function createMaterial3D(
     const eLum = 0.2126 * emissive.r + 0.7152 * emissive.g + 0.0722 * emissive.b;
     emissive.setRGB(eLum, eLum * 1.02, eLum * 0.96);
   }
-  const envMapIntensity = matSpec.metalness > 0.5 || hasTransmission ? 1.55 : 0.95;
+  // Restrained IBL intensity so RoomEnvironment provides crisp highlights without white-washing matte albedos
+  const envMapIntensity = matSpec.metalness > 0.5 || hasTransmission ? 0.52 : 0.24;
 
   if (hasAdvanced && profile.enablePhysicalMaterials) {
     const allowRealTransmission = hasTransmission && !isSoftwareGl;
@@ -2456,6 +3094,41 @@ function buildCompositeObject(
     }
     return m;
   };
+
+  // Delegate the 16 corpus-derived sculpted multi-part asset types
+  const extendedGroup = buildExtendedCompositeObject(
+    spec,
+    mainMat,
+    secondaryMat,
+    seed,
+    isSoftwareGl,
+    monochrome,
+    (m) => addShadow(m),
+  );
+  if (extendedGroup) {
+    extendedGroup.name = spec.name;
+    return extendedGroup;
+  }
+
+  // Delegate the 11 articulated living animated entity types (natural & anthropomorphic)
+  if (isLivingEntityType(spec.type)) {
+    const livingGroup = buildLivingEntityGroup(
+      {
+        name: spec.name,
+        type: spec.type,
+        secondaryColorHex: spec.secondaryColorHex,
+        material: spec.material,
+      },
+      seed,
+      isSoftwareGl,
+      monochrome,
+      (m) => addShadow(m)
+    );
+    if (livingGroup) {
+      livingGroup.name = spec.name;
+      return livingGroup;
+    }
+  }
 
   switch (spec.type) {
     case 'tree': {
@@ -3041,7 +3714,10 @@ function buildCompositeObject(
       else if (spec.type === 'torus') geom = new THREE.TorusGeometry(0.8, 0.24, 18, 36);
       else if (spec.type === 'torus_knot') geom = new THREE.TorusKnotGeometry(0.7, 0.22, 80, 14);
       else if (spec.type === 'capsule') geom = new THREE.CapsuleGeometry(0.5, 0.9, 12, 20);
-      else if (spec.type === 'plane') geom = new THREE.PlaneGeometry(2.5, 2.5);
+      else if (spec.type === 'plane') {
+        geom = new THREE.PlaneGeometry(2.5, 2.5);
+        if (spec.grounded) geom.rotateX(-Math.PI / 2);
+      }
       else if (spec.type === 'icosahedron') geom = new THREE.IcosahedronGeometry(0.9, 1);
       else if (spec.type === 'ring') geom = new THREE.RingGeometry(0.6, 1.1, 32);
       else if (spec.type === 'dodecahedron') geom = new THREE.DodecahedronGeometry(0.85, 0);
@@ -3070,71 +3746,197 @@ export interface BuiltProceduralScene {
  * bridges, geodesic ribbed glass domes, finned reactors, and volumetric cloud banks) for direct
  * spawning into the main Blender XR 3D viewport.
  */
+export interface ViewportAnimationOptions {
+  sun?: THREE.DirectionalLight;
+  rim?: THREE.DirectionalLight;
+  animateWaterVerts?: boolean;
+  onCamera?: (position: [number, number, number], target: [number, number, number], fov: number) => void;
+}
+
+export interface DetailedViewportSceneBundle {
+  groups: THREE.Group[];
+  ground: THREE.Mesh | null;
+  opticsGroup: THREE.Group;
+  skyTexture: THREE.CanvasTexture | null;
+  fogColor: THREE.Color | null;
+  fogDensity: number;
+  balanced: ReturnType<typeof computeBalancedPbrLighting>;
+  texturesToDispose: THREE.Texture[];
+  durationSec: number;
+  updateAnimation: (timeSec: number, opts?: ViewportAnimationOptions) => CinematicFrameState;
+}
+
 export function buildDetailedSceneObjectsForViewport(
   desc: SceneDescription3D,
   seed: number = 42026,
   qualityStandard: GraphicsQualityStandardId = 'aaa_production',
   pipelineMode: GeometryPipelineMode = 'virtualized_clusters',
   isSoftwareGl: boolean = false
-): { groups: THREE.Group[]; ground: THREE.Mesh | null; texturesToDispose: THREE.Texture[] } {
+): DetailedViewportSceneBundle {
+  const effectiveSeed = desc.generationSeed && desc.generationSeed > 0 ? desc.generationSeed : seed;
   const profile = resolveGraphicsProfile(qualityStandard);
   const texturesToDispose: THREE.Texture[] = [];
   const groups: THREE.Group[] = [];
-  const rand = seededRand(seed + 413);
+  const rand = seededRand(effectiveSeed + 413);
+  const maxAnisotropy = isSoftwareGl ? 1 : 4;
+
+  const balanced = computeBalancedPbrLighting(
+    desc.environment,
+    {
+      exposure: desc.lighting.exposure,
+      sunIntensity: desc.lighting.sunIntensity,
+      hemiIntensity: desc.lighting.hemiIntensity,
+      ambientIntensity: desc.lighting.ambientIntensity,
+      fogDensity: desc.fog.density,
+    },
+    profile.exposureBoost
+  );
+
+  const skyTexture = createSkyDomeTexture(
+    desc.sky,
+    effectiveSeed,
+    desc.lighting,
+    profile.skyWidth,
+    profile.skyHeight,
+    profile.monochrome
+  );
+  if (skyTexture) texturesToDispose.push(skyTexture);
+
+  let fogColor: THREE.Color | null = null;
+  if (balanced.fogDensity > 0.0005) {
+    fogColor = new THREE.Color(desc.fog.colorHex);
+    if (profile.monochrome) {
+      const lum = 0.2126 * fogColor.r + 0.7152 * fogColor.g + 0.0722 * fogColor.b;
+      fogColor.setRGB(lum, lum * 1.02, lum * 0.96);
+    }
+  }
 
   let ground: THREE.Mesh | null = null;
-  if (desc.ground.type !== 'none') {
-    const gSize = Math.min(96, Math.max(24, desc.ground.size * 0.45));
-    const gSeg = Math.min(isSoftwareGl ? 24 : 48, Math.max(12, Math.round(profile.waterSegments * 0.45)));
-    const gGeom = new THREE.PlaneGeometry(gSize, gSize, gSeg, gSeg);
+  let waterMesh: THREE.Mesh | null = null;
+  let waterBaseY: Float32Array | null = null;
+  let waterNormalMap: THREE.DataTexture | null = null;
+  if (desc.ground.type !== 'none' && desc.ground.size > 0) {
+    const segs =
+      desc.ground.type === 'water' && desc.ground.waveHeight > 0.02
+        ? Math.min(isSoftwareGl ? 36 : profile.waterSegments, profile.waterSegments)
+        : 2;
+    const gGeom = new THREE.PlaneGeometry(desc.ground.size, desc.ground.size, segs, segs);
     gGeom.rotateX(-Math.PI / 2);
-    if (desc.ground.type === 'water' && desc.ground.waveHeight > 0.01) {
-      const gp = gGeom.attributes.position as THREE.BufferAttribute;
-      for (let i = 0; i < gp.count; i++) {
-        const vx = gp.getX(i);
-        const vz = gp.getZ(i);
-        const wh = desc.ground.waveHeight * 0.06;
-        gp.setY(i, Math.sin(vx * 0.45 + vz * 0.25) * wh + Math.cos(vz * 0.65 - vx * 0.3) * wh * 0.55);
-      }
-      gGeom.computeVertexNormals();
-    }
-    const gMat = createMaterial3D(
-      {
-        colorHex: desc.ground.colorHex,
-        metalness: desc.ground.type === 'water' ? 0.58 : 0.06,
-        roughness: desc.ground.type === 'water' ? Math.max(0.08, desc.ground.roughness) : desc.ground.roughness,
-        clearcoat: desc.ground.type === 'water' ? 0.8 : 0,
-        texture:
-          desc.ground.type === 'water'
-            ? 'water'
-            : desc.ground.type === 'grass'
-            ? 'grass'
-            : desc.ground.type === 'sand'
-            ? 'sand'
-            : desc.ground.type === 'marble'
-            ? 'marble'
-            : 'stone',
-      },
-      seed + 7,
-      isSoftwareGl,
-      texturesToDispose,
-      profile,
-      4
+    const texKind: SceneTextureKind =
+      desc.ground.type === 'asphalt'
+        ? 'concrete'
+        : desc.ground.type === 'snow'
+        ? 'sand'
+        : desc.ground.type === 'rock'
+        ? 'stone'
+        : desc.ground.type;
+    const groundBundle = createProceduralTextures(
+      texKind,
+      desc.ground.colorHex,
+      effectiveSeed + 17,
+      desc.ground.type === 'water' ? 8 : 16,
+      profile.textureSize,
+      maxAnisotropy,
+      profile.enableNormalMaps,
+      profile.enableRoughnessMaps,
+      profile.monochrome
     );
+    if (groundBundle.map) texturesToDispose.push(groundBundle.map);
+    if (groundBundle.bumpMap) texturesToDispose.push(groundBundle.bumpMap);
+    if (groundBundle.normalMap) texturesToDispose.push(groundBundle.normalMap);
+    if (groundBundle.roughnessMap) texturesToDispose.push(groundBundle.roughnessMap);
+
+    const gColor = new THREE.Color(desc.ground.colorHex);
+    if (profile.monochrome) {
+      const lum = 0.2126 * gColor.r + 0.7152 * gColor.g + 0.0722 * gColor.b;
+      gColor.setRGB(lum, lum * 1.02, lum * 0.96);
+    }
+
+    const isWater = desc.ground.type === 'water';
+    const deepWaterTint = new THREE.Color(profile.monochrome ? 0xb8b8b8 : 0xa8c4dd);
+    const gMat =
+      isWater && profile.enablePhysicalMaterials
+        ? new THREE.MeshPhysicalMaterial({
+            color: groundBundle.map ? deepWaterTint : gColor,
+            roughness: Math.max(0.11, Math.min(0.24, desc.ground.roughness + 0.03)),
+            metalness: 0.38,
+            clearcoat: 0.42,
+            clearcoatRoughness: 0.14,
+            reflectivity: 0.65,
+            ior: 1.333,
+            envMapIntensity: 0.46,
+            map: groundBundle.map,
+            normalMap: groundBundle.normalMap,
+            normalScale: new THREE.Vector2(0.32, 0.32),
+            bumpMap: groundBundle.normalMap ? null : groundBundle.bumpMap,
+            bumpScale: 0.045,
+          })
+        : new THREE.MeshStandardMaterial({
+            color: groundBundle.map ? new THREE.Color(isWater ? 0xbfd8f0 : 0xffffff) : gColor,
+            roughness: isWater ? Math.max(0.14, desc.ground.roughness) : desc.ground.roughness,
+            metalness: isWater ? 0.35 : desc.ground.type === 'marble' ? 0.16 : 0.04,
+            envMapIntensity: isWater ? 0.4 : 0.24,
+            map: groundBundle.map,
+            normalMap: groundBundle.normalMap,
+            normalScale: new THREE.Vector2(isWater ? 0.32 : 0.75, isWater ? 0.32 : 0.75),
+            bumpMap: groundBundle.normalMap ? null : groundBundle.bumpMap,
+            bumpScale: isWater ? 0.04 : 0.06,
+            roughnessMap: groundBundle.roughnessMap,
+          });
     ground = new THREE.Mesh(gGeom, gMat);
     ground.name = `${desc.title.slice(0, 28)}_Ground`;
+    ground.userData.aiStaticEnv = true;
+    ground.userData.aiType = desc.ground.type;
     if (!isSoftwareGl) ground.receiveShadow = true;
+    if (isWater) {
+      waterMesh = ground;
+      waterNormalMap = groundBundle.normalMap;
+      if (desc.ground.waveHeight > 0.02) {
+        const posAttr = gGeom.attributes.position as THREE.BufferAttribute;
+        waterBaseY = new Float32Array(posAttr.count);
+        for (let vi = 0; vi < posAttr.count; vi++) {
+          waterBaseY[vi] = posAttr.getY(vi);
+        }
+      }
+    }
   }
+
+  const animated: Array<{
+    obj: THREE.Object3D;
+    anim: SceneObjectAnimation;
+    basePos: THREE.Vector3;
+    baseRot: THREE.Euler;
+    baseScale: THREE.Vector3;
+    phase: number;
+  }> = [];
+  const driftingClouds: Array<{
+    obj: THREE.Object3D;
+    baseX: number;
+    baseZ: number;
+    speedX: number;
+    speedZ: number;
+  }> = [];
+  const livingRigGroups: THREE.Object3D[] = [];
+
+  const contactShadowTex = profile.enableContactShadows ? createContactShadowTexture() : null;
+  if (contactShadowTex) texturesToDispose.push(contactShadowTex);
+  const contactShadowsGroup = new THREE.Group();
+  contactShadowsGroup.name = `${desc.title.slice(0, 20)}_ContactShadows`;
+  contactShadowsGroup.userData.isOpticsEffect = true;
+  contactShadowsGroup.userData.isContactShadow = true;
+  const NO_CONTACT_SHADOW_TYPES = new Set<string>([
+    'cloud', 'planet', 'mountain', 'island', 'black_hole', 'wormhole', 'portal_ring', 'plane', 'ring',
+  ]);
 
   for (let i = 0; i < desc.objects.length; i++) {
     const spec = desc.objects[i];
     const mainMat = createMaterial3D(
       spec.material,
-      seed + i * 31,
+      effectiveSeed + i * 31,
       isSoftwareGl,
       texturesToDispose,
       profile,
-      4
+      maxAnisotropy
     );
     const secColor = new THREE.Color(spec.secondaryColorHex || '#334155');
     if (profile.monochrome) {
@@ -3145,9 +3947,10 @@ export function buildDetailedSceneObjectsForViewport(
       color: secColor,
       metalness: Math.max(0, Math.min(1, spec.material.metalness * 0.65)),
       roughness: Math.max(0.14, Math.min(0.95, 1 - spec.material.roughness * 0.35)),
+      envMapIntensity: 0.34,
     });
 
-    const count = Math.min(8, Math.max(1, spec.repeatCount ?? 1));
+    const count = Math.max(1, spec.repeatCount ?? 1);
     const spread = spec.repeatSpread ?? 0;
 
     for (let r = 0; r < count; r++) {
@@ -3155,7 +3958,7 @@ export function buildDetailedSceneObjectsForViewport(
         spec,
         mainMat,
         secMat,
-        seed + i * 97 + r * 17,
+        effectiveSeed + i * 97 + r * 17,
         isSoftwareGl,
         pipelineMode,
         profile.monochrome
@@ -3184,13 +3987,241 @@ export function buildDetailedSceneObjectsForViewport(
         const box = new THREE.Box3().setFromObject(grp);
         if (Number.isFinite(box.min.y)) {
           grp.position.y -= box.min.y;
+          grp.updateMatrixWorld(true);
         }
+        const sx = Math.max(0.8, box.max.x - box.min.x);
+        const sz = Math.max(0.8, box.max.z - box.min.z);
+        // Place contact shadows in unscaled world space so they never double-scale, tilt, or inflate colliders
+        if (
+          contactShadowTex &&
+          desc.ground.type !== 'none' &&
+          !NO_CONTACT_SHADOW_TYPES.has(String(spec.type)) &&
+          Math.max(sx, sz) <= 14
+        ) {
+          const center = new THREE.Vector3();
+          box.getCenter(center);
+          const radius = Math.min(4.8, Math.max(sx, sz) * 0.46);
+          const shadowDisc = new THREE.Mesh(
+            new THREE.CircleGeometry(radius, 20),
+            new THREE.MeshBasicMaterial({
+              map: contactShadowTex,
+              transparent: true,
+              depthWrite: false,
+              opacity: desc.ground.type === 'water' ? 0.2 : 0.34,
+              polygonOffset: true,
+              polygonOffsetFactor: -1,
+              polygonOffsetUnits: -1,
+            })
+          );
+          shadowDisc.rotation.x = -Math.PI / 2;
+          shadowDisc.position.set(center.x, 0.015, center.z);
+          shadowDisc.castShadow = false;
+          shadowDisc.receiveShadow = false;
+          shadowDisc.renderOrder = 1;
+          shadowDisc.raycast = () => {};
+          shadowDisc.userData.isContactShadow = true;
+          shadowDisc.userData.isOpticsEffect = true;
+          contactShadowsGroup.add(shadowDisc);
+        }
+      }
+      const STATIC_ENV_TYPES = new Set<string>([
+        'mountain', 'tree', 'pine_tree', 'cloud', 'house', 'tower', 'water_tower',
+        'lighthouse', 'bridge', 'arch', 'dome', 'planet', 'building', 'rock',
+        'flower_cluster', 'coral', 'crystal', 'island', 'ring', 'temple',
+        'gothic_lantern', 'prism_crystal', 'mystic_statue', 'citrus_sculpture',
+      ]);
+      const isStaticEnvType = STATIC_ENV_TYPES.has(String(spec.type));
+      const isLivingEntity = grp.userData?.isLivingEntity === true;
+      grp.userData.aiType = spec.type;
+      grp.userData.aiAnim = spec.animation;
+      const explicitBodyType = spec.physics?.bodyType;
+      if (spec.physics) {
+        grp.userData.physicsBodyType = spec.physics.bodyType;
+        if (typeof spec.physics.mass === 'number') grp.userData.physicsMass = spec.physics.mass;
+        if (typeof spec.physics.friction === 'number') grp.userData.physicsFriction = spec.physics.friction;
+        if (typeof spec.physics.restitution === 'number') grp.userData.physicsRestitution = spec.physics.restitution;
+      }
+      grp.userData.aiStaticEnv =
+        explicitBodyType === 'dynamic'
+          ? false
+          : explicitBodyType === 'fixed'
+            ? true
+            : isLivingEntity || isStaticEnvType || spec.animation === 'sway';
+
+      if (grp.userData?.livingRig) {
+        livingRigGroups.push(grp);
+      }
+
+      if (spec.type === 'cloud') {
+        driftingClouds.push({
+          obj: grp,
+          baseX: grp.position.x,
+          baseZ: grp.position.z,
+          speedX: 0.42 + rand() * 0.35,
+          speedZ: (rand() - 0.5) * 0.14,
+        });
+      }
+      if (spec.animation && spec.animation !== 'none') {
+        animated.push({
+          obj: grp,
+          anim: spec.animation,
+          basePos: grp.position.clone(),
+          baseRot: grp.rotation.clone(),
+          baseScale: grp.scale.clone(),
+          phase: rand() * Math.PI * 2,
+        });
       }
       groups.push(grp);
     }
   }
 
-  return { groups, ground, texturesToDispose };
+  const tempOpticsScene = new THREE.Scene();
+  const opticsRig = attachOpticsEffects(tempOpticsScene, desc, texturesToDispose, profile.monochrome, isSoftwareGl);
+  const t0Timeline = evaluateCinematicTimeline(0, MIN_PROCEDURAL_VIDEO_SECONDS, desc.camera, desc.lighting);
+  const sunElevRad = (t0Timeline.sunElevationDeg * Math.PI) / 180;
+  const sunAzimRad = (t0Timeline.sunAzimuthDeg * Math.PI) / 180;
+  const sunDist = 34;
+  const initialSunPos = new THREE.Vector3(
+    Math.cos(sunElevRad) * Math.sin(sunAzimRad) * sunDist,
+    Math.sin(sunElevRad) * sunDist,
+    Math.cos(sunElevRad) * Math.cos(sunAzimRad) * sunDist
+  );
+  opticsRig.update(0, initialSunPos);
+  const atmosphereRig = buildFullAtmosphereRig(desc, effectiveSeed, {
+    includeSkyDome: true,
+    skyRadius: 105,
+    monochrome: profile.monochrome,
+    isSoftwareGl,
+  });
+  atmosphereRig.update(0, initialSunPos);
+
+  const opticsGroup = new THREE.Group();
+  opticsGroup.name = `${desc.title.slice(0, 24)}_Optics`;
+  opticsGroup.userData.isOpticsEffect = true;
+  opticsGroup.add(atmosphereRig.group);
+  if (contactShadowsGroup.children.length > 0) {
+    opticsGroup.add(contactShadowsGroup);
+  }
+  while (tempOpticsScene.children.length > 0) {
+    const ch = tempOpticsScene.children[0];
+    tempOpticsScene.remove(ch);
+    opticsGroup.add(ch);
+  }
+
+  const safeDuration = MIN_PROCEDURAL_VIDEO_SECONDS;
+  const baseSunColor = new THREE.Color(desc.lighting.sunColorHex);
+  const warmSunsetTint = new THREE.Color('#ffaa66');
+  const tmpSunColor = new THREE.Color();
+  const liveSunPos = initialSunPos.clone();
+
+  const updateAnimation = (
+    timeSec: number,
+    opts?: ViewportAnimationOptions
+  ): CinematicFrameState => {
+    const timeline = evaluateCinematicTimeline(timeSec, safeDuration, desc.camera, desc.lighting);
+
+    const curElevRad = (timeline.sunElevationDeg * Math.PI) / 180;
+    const curAzimRad = (timeline.sunAzimuthDeg * Math.PI) / 180;
+    liveSunPos.set(
+      Math.cos(curElevRad) * Math.sin(curAzimRad) * sunDist,
+      Math.sin(curElevRad) * sunDist,
+      Math.cos(curElevRad) * Math.cos(curAzimRad) * sunDist
+    );
+
+    if (opts?.sun) {
+      opts.sun.position.copy(liveSunPos);
+      tmpSunColor.copy(baseSunColor).lerp(warmSunsetTint, timeline.sunWarmth * 0.38);
+      opts.sun.color.copy(tmpSunColor);
+    }
+    if (opts?.rim) {
+      opts.rim.position.set(
+        -Math.cos(curElevRad) * Math.sin(curAzimRad) * 28,
+        Math.max(8, Math.sin(curElevRad) * 22 + 6),
+        -Math.cos(curElevRad) * Math.cos(curAzimRad) * 28
+      );
+    }
+
+    if (waterNormalMap) {
+      waterNormalMap.offset.set(timeSec * 0.035, timeSec * 0.022);
+    }
+
+    for (const c of driftingClouds) {
+      const wrapSpan = 48;
+      const dx = (timeSec * c.speedX) % (wrapSpan * 2);
+      const dz = (timeSec * c.speedZ) % (wrapSpan * 2);
+      c.obj.position.x = c.baseX + (dx > wrapSpan ? dx - wrapSpan * 2 : dx);
+      c.obj.position.z = c.baseZ + (dz > wrapSpan ? dz - wrapSpan * 2 : dz);
+    }
+
+    for (const a of animated) {
+      if (a.anim === 'spin_y') {
+        a.obj.rotation.y = a.baseRot.y + timeSec * 0.53 + Math.sin(timeSec * 0.19 + a.phase) * 0.25;
+      } else if (a.anim === 'spin_x') {
+        a.obj.rotation.x = a.baseRot.x + timeSec * 0.47 + Math.cos(timeSec * 0.17 + a.phase) * 0.22;
+      } else if (a.anim === 'float') {
+        a.obj.position.y =
+          a.basePos.y +
+          Math.sin(timeSec * 0.61 + a.phase) * 0.36 +
+          Math.cos(timeSec * 0.27 + a.phase * 1.7) * 0.2;
+        a.obj.position.x = a.basePos.x + Math.sin(timeSec * 0.19 + a.phase) * 0.28;
+      } else if (a.anim === 'sway') {
+        a.obj.rotation.z =
+          a.baseRot.z +
+          Math.sin(timeSec * 0.89 + a.phase) * 0.045 +
+          Math.sin(timeSec * 0.31 + a.phase * 0.7) * 0.025;
+      } else if (a.anim === 'pulse') {
+        const s = 1 + Math.sin(timeSec * 1.37 + a.phase) * 0.045 + Math.cos(timeSec * 0.43 + a.phase) * 0.02;
+        a.obj.scale.set(a.baseScale.x * s, a.baseScale.y * s, a.baseScale.z * s);
+      } else if (a.anim === 'orbit_origin') {
+        const rad = Math.max(1, Math.hypot(a.basePos.x, a.basePos.z));
+        const ang0 = Math.atan2(a.basePos.z, a.basePos.x);
+        const ang = ang0 + timeSec * 0.29;
+        a.obj.position.x = Math.cos(ang) * rad;
+        a.obj.position.z = Math.sin(ang) * rad;
+        a.obj.position.y = a.basePos.y + Math.sin(timeSec * 0.37 + a.phase) * 0.3;
+      }
+    }
+
+    for (const lg of livingRigGroups) {
+      animateLivingEntityRig(lg, timeSec);
+    }
+
+    if (opts?.animateWaterVerts !== false && waterMesh && waterBaseY && desc.ground.waveHeight > 0.02) {
+      const posAttr = waterMesh.geometry.attributes.position as THREE.BufferAttribute;
+      const wh = desc.ground.waveHeight;
+      for (let i = 0; i < posAttr.count; i++) {
+        const x = posAttr.getX(i);
+        const z = posAttr.getZ(i);
+        const w =
+          Math.sin(x * 0.16 + timeSec * 1.13) * wh * 0.48 +
+          Math.cos(z * 0.14 - timeSec * 0.83) * wh * 0.34 +
+          Math.sin(x * 0.09 + z * 0.11 + timeSec * 0.59) * wh * 0.24;
+        posAttr.setY(i, waterBaseY[i] + w);
+      }
+      posAttr.needsUpdate = true;
+      waterMesh.geometry.computeVertexNormals();
+    }
+
+    atmosphereRig.update(timeSec, liveSunPos);
+    opticsRig.update(timeSec, liveSunPos);
+    if (opts?.onCamera) {
+      opts.onCamera(timeline.position, timeline.target, desc.camera.fov);
+    }
+    return timeline;
+  };
+
+  return {
+    groups,
+    ground,
+    opticsGroup,
+    skyTexture,
+    fogColor,
+    fogDensity: balanced.fogDensity,
+    balanced,
+    texturesToDispose,
+    durationSec: safeDuration,
+    updateAnimation,
+  };
 }
 
 export function buildThreeSceneFromDescription(
@@ -3207,9 +4238,21 @@ export function buildThreeSceneFromDescription(
   const profile = resolveGraphicsProfile(qualityStandard);
   const maxAnisotropy = Math.min(8, renderer.capabilities?.getMaxAnisotropy?.() || 1);
 
+  const balanced = computeBalancedPbrLighting(
+    desc.environment,
+    {
+      exposure: desc.lighting.exposure,
+      sunIntensity: desc.lighting.sunIntensity,
+      hemiIntensity: desc.lighting.hemiIntensity,
+      ambientIntensity: desc.lighting.ambientIntensity,
+      fogDensity: desc.fog.density,
+    },
+    profile.exposureBoost
+  );
+
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = desc.lighting.exposure * profile.exposureBoost;
+  renderer.toneMappingExposure = balanced.exposure;
   renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = !isSoftwareGl;
   if (!isSoftwareGl) {
@@ -3219,12 +4262,15 @@ export function buildThreeSceneFromDescription(
   const scene = new THREE.Scene();
   const texturesToDispose: THREE.Texture[] = [];
 
-  // Mandatory procedural RoomEnvironment for PBR metals/clearcoat/glass
+  // Mandatory procedural RoomEnvironment for PBR metals/clearcoat/glass (clamped to prevent white-wash)
   let envRT: THREE.WebGLRenderTarget | null = null;
   try {
     const pmrem = new THREE.PMREMGenerator(renderer);
     envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envRT.texture;
+    if ('environmentIntensity' in scene) {
+      (scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = balanced.environmentIntensity;
+    }
     pmrem.dispose();
   } catch {
     // Continue safely without env map if WebGL context restricts PMREM
@@ -3251,13 +4297,13 @@ export function buildThreeSceneFromDescription(
     scene.background = bgColor;
   }
 
-  if (desc.fog.density > 0.0005) {
+  if (balanced.fogDensity > 0.0005) {
     const fogColor = new THREE.Color(desc.fog.colorHex);
     if (profile.monochrome) {
       const lum = 0.2126 * fogColor.r + 0.7152 * fogColor.g + 0.0722 * fogColor.b;
       fogColor.setRGB(lum, lum * 1.02, lum * 0.96);
     }
-    scene.fog = new THREE.FogExp2(fogColor, desc.fog.density);
+    scene.fog = new THREE.FogExp2(fogColor, balanced.fogDensity);
   }
 
   // Ground plane (optical reflective water with normal/roughness maps when type === 'water')
@@ -3302,31 +4348,32 @@ export function buildThreeSceneFromDescription(
     }
 
     const isWater = desc.ground.type === 'water';
+    const deepWaterTint = new THREE.Color(profile.monochrome ? 0xb8b8b8 : 0xa8c4dd);
     const gMat =
       isWater && profile.enablePhysicalMaterials
         ? new THREE.MeshPhysicalMaterial({
-            color: groundBundle.map ? new THREE.Color(0xffffff) : gColor,
-            roughness: Math.max(0.07, Math.min(0.18, desc.ground.roughness)),
-            metalness: 0.78,
-            clearcoat: 0.9,
-            clearcoatRoughness: 0.08,
-            reflectivity: 0.95,
+            color: groundBundle.map ? deepWaterTint : gColor,
+            roughness: Math.max(0.11, Math.min(0.24, desc.ground.roughness + 0.03)),
+            metalness: 0.38,
+            clearcoat: 0.42,
+            clearcoatRoughness: 0.14,
+            reflectivity: 0.65,
             ior: 1.333,
-            envMapIntensity: 1.35,
+            envMapIntensity: 0.46,
             map: groundBundle.map,
             normalMap: groundBundle.normalMap,
-            normalScale: new THREE.Vector2(0.28, 0.28),
+            normalScale: new THREE.Vector2(0.32, 0.32),
             bumpMap: groundBundle.normalMap ? null : groundBundle.bumpMap,
-            bumpScale: 0.04,
+            bumpScale: 0.045,
           })
         : new THREE.MeshStandardMaterial({
-            color: groundBundle.map ? new THREE.Color(0xffffff) : gColor,
-            roughness: desc.ground.roughness,
-            metalness: isWater ? 0.65 : desc.ground.type === 'marble' ? 0.18 : 0.04,
-            envMapIntensity: isWater ? 1.25 : 0.85,
+            color: groundBundle.map ? new THREE.Color(isWater ? 0xbfd8f0 : 0xffffff) : gColor,
+            roughness: isWater ? Math.max(0.14, desc.ground.roughness) : desc.ground.roughness,
+            metalness: isWater ? 0.35 : desc.ground.type === 'marble' ? 0.16 : 0.04,
+            envMapIntensity: isWater ? 0.4 : 0.24,
             map: groundBundle.map,
             normalMap: groundBundle.normalMap,
-            normalScale: new THREE.Vector2(isWater ? 0.3 : 0.75, isWater ? 0.3 : 0.75),
+            normalScale: new THREE.Vector2(isWater ? 0.32 : 0.75, isWater ? 0.32 : 0.75),
             bumpMap: groundBundle.normalMap ? null : groundBundle.bumpMap,
             bumpScale: isWater ? 0.04 : 0.06,
             roughnessMap: groundBundle.roughnessMap,
@@ -3352,11 +4399,11 @@ export function buildThreeSceneFromDescription(
     return c;
   };
 
-  // 3-Point + Softbox Lighting Rig
+  // 3-Point + Softbox Lighting Rig (governed by computeBalancedPbrLighting)
   const elevRad = (desc.lighting.sunElevationDeg * Math.PI) / 180;
   const azimRad = (desc.lighting.sunAzimuthDeg * Math.PI) / 180;
   const sunDist = 34;
-  const sun = new THREE.DirectionalLight(monoLightColor(desc.lighting.sunColorHex), desc.lighting.sunIntensity);
+  const sun = new THREE.DirectionalLight(monoLightColor(desc.lighting.sunColorHex), balanced.sunIntensity);
   sun.position.set(
     Math.cos(elevRad) * Math.sin(azimRad) * sunDist,
     Math.sin(elevRad) * sunDist,
@@ -3378,7 +4425,7 @@ export function buildThreeSceneFromDescription(
 
   // Cool rim/backlight for AAA silhouette separation
   if (profile.enableRimLight) {
-    const rim = new THREE.DirectionalLight(monoLightColor(desc.lighting.hemiSkyHex || '#93c5fd'), Math.max(0.65, desc.lighting.sunIntensity * 0.3));
+    const rim = new THREE.DirectionalLight(monoLightColor(desc.lighting.hemiSkyHex || '#93c5fd'), balanced.rimIntensity);
     rim.position.set(
       -Math.cos(elevRad) * Math.sin(azimRad) * 28,
       Math.max(8, Math.sin(elevRad) * 22 + 6),
@@ -3387,18 +4434,18 @@ export function buildThreeSceneFromDescription(
     scene.add(rim);
   }
 
-  // Elongated studio softbox specular panels on GPU (AAA target)
+  // Elongated studio softbox specular panels on GPU (clamped so shadows stay deep)
   if (profile.enableSoftboxLights && !isSoftwareGl) {
     try {
       if (!rectAreaLibInitialized) {
         RectAreaLightUniformsLib.init();
         rectAreaLibInitialized = true;
       }
-      const softKey = new THREE.RectAreaLight(monoLightColor(desc.lighting.sunColorHex), 2.4, 12, 5);
+      const softKey = new THREE.RectAreaLight(monoLightColor(desc.lighting.sunColorHex), balanced.softKeyIntensity, 12, 5);
       softKey.position.set(10, 11, 10);
       softKey.lookAt(0, 2, 0);
       scene.add(softKey);
-      const softFill = new THREE.RectAreaLight(monoLightColor(desc.lighting.hemiSkyHex), 1.4, 10, 4);
+      const softFill = new THREE.RectAreaLight(monoLightColor(desc.lighting.hemiSkyHex), balanced.softFillIntensity, 10, 4);
       softFill.position.set(-12, 7, 6);
       softFill.lookAt(0, 1.5, 0);
       scene.add(softFill);
@@ -3410,10 +4457,10 @@ export function buildThreeSceneFromDescription(
   const hemi = new THREE.HemisphereLight(
     monoLightColor(desc.lighting.hemiSkyHex),
     monoLightColor(desc.lighting.hemiGroundHex),
-    desc.lighting.hemiIntensity
+    balanced.hemiIntensity
   );
   scene.add(hemi);
-  scene.add(new THREE.AmbientLight(0xffffff, desc.lighting.ambientIntensity));
+  scene.add(new THREE.AmbientLight(0xffffff, balanced.ambientIntensity));
 
   for (const pl of desc.lighting.pointLights) {
     const pt = new THREE.PointLight(monoLightColor(pl.colorHex), pl.intensity, pl.distance, 2);
@@ -3434,6 +4481,7 @@ export function buildThreeSceneFromDescription(
     phase: number;
   }
   const animated: AnimatedEntry[] = [];
+  const livingRigGroups: THREE.Object3D[] = [];
   const rand = seededRand(seed + 413);
 
   for (let i = 0; i < desc.objects.length; i++) {
@@ -3454,8 +4502,8 @@ export function buildThreeSceneFromDescription(
     const secMat = new THREE.MeshStandardMaterial({
       color: secColor,
       metalness: Math.max(0, Math.min(1, spec.material.metalness * 0.65)),
-      roughness: Math.max(0.12, Math.min(0.95, 1 - spec.material.roughness * 0.35)),
-      envMapIntensity: 1.1,
+      roughness: Math.max(0.14, Math.min(0.95, 1 - spec.material.roughness * 0.35)),
+      envMapIntensity: 0.34,
     });
 
     const count = Math.max(1, spec.repeatCount ?? 1);
@@ -3496,27 +4544,42 @@ export function buildThreeSceneFromDescription(
         if (Number.isFinite(box.min.y)) {
           grp.position.y -= box.min.y;
         }
-        // Soft contact shadow disc grounding every non-cloud prop
-        if (contactShadowTex && desc.ground.type !== 'none' && spec.type !== 'cloud' && spec.type !== 'planet') {
-          const sx = Math.max(1.2, box.max.x - box.min.x);
-          const sz = Math.max(1.2, box.max.z - box.min.z);
-          const radius = Math.min(8.5, Math.max(sx, sz) * 0.62);
+        // Soft contact shadow disc grounding props only (skip giant terrain/backdrop/portal elements)
+        const sx = Math.max(0.8, box.max.x - box.min.x);
+        const sz = Math.max(0.8, box.max.z - box.min.z);
+        const skipShadowTypes = new Set<string>([
+          'cloud', 'planet', 'mountain', 'island', 'black_hole', 'wormhole', 'portal_ring', 'plane', 'ring',
+        ]);
+        const skipShadow = skipShadowTypes.has(String(spec.type)) || Math.max(sx, sz) > 14;
+        if (contactShadowTex && desc.ground.type !== 'none' && !skipShadow) {
+          const center = new THREE.Vector3();
+          box.getCenter(center);
+          const radius = Math.min(4.8, Math.max(sx, sz) * 0.46);
           const shadowDisc = new THREE.Mesh(
             new THREE.CircleGeometry(radius, 20),
             new THREE.MeshBasicMaterial({
               map: contactShadowTex,
               transparent: true,
               depthWrite: false,
-              opacity: desc.ground.type === 'water' ? 0.3 : 0.45,
+              opacity: desc.ground.type === 'water' ? 0.2 : 0.34,
+              polygonOffset: true,
+              polygonOffsetFactor: -1,
+              polygonOffsetUnits: -1,
             })
           );
           shadowDisc.rotation.x = -Math.PI / 2;
-          shadowDisc.position.set(grp.position.x, 0.02, grp.position.z);
+          shadowDisc.position.set(center.x, 0.015, center.z);
+          shadowDisc.castShadow = false;
+          shadowDisc.receiveShadow = false;
+          shadowDisc.renderOrder = 1;
           scene.add(shadowDisc);
         }
       }
 
       scene.add(grp);
+      if (grp.userData?.livingRig) {
+        livingRigGroups.push(grp);
+      }
       if (spec.animation !== 'none') {
         animated.push({
           obj: grp,
@@ -3550,6 +4613,16 @@ export function buildThreeSceneFromDescription(
     }
   }
 
+  const atmosphereRig = buildFullAtmosphereRig(desc, seed, {
+    includeSkyDome: true,
+    skyRadius: 185,
+    monochrome: profile.monochrome,
+    isSoftwareGl,
+  });
+  scene.add(atmosphereRig.group);
+
+  const opticsRig = attachOpticsEffects(scene, desc, texturesToDispose, profile.monochrome, isSoftwareGl);
+
   const baseSunColor = new THREE.Color(desc.lighting.sunColorHex);
   const warmSunsetTint = new THREE.Color('#ffaa66');
   const tmpSunColor = new THREE.Color();
@@ -3569,7 +4642,7 @@ export function buildThreeSceneFromDescription(
       composer = new EffectComposer(renderer);
       composer.setSize(width, height);
       composer.addPass(new RenderPass(scene, camera));
-      composer.addPass(new UnrealBloomPass(new THREE.Vector2(Math.max(2, width / 2), Math.max(2, height / 2)), 0.28, 0.42, 0.88));
+      composer.addPass(new UnrealBloomPass(new THREE.Vector2(Math.max(2, width / 2), Math.max(2, height / 2)), 0.16, 0.32, 0.92));
       composer.addPass(new OutputPass());
     } catch {
       composer = null;
@@ -3631,6 +4704,10 @@ export function buildThreeSceneFromDescription(
       }
     }
 
+    for (const lg of livingRigGroups) {
+      animateLivingEntityRig(lg, timeSec);
+    }
+
     // Evolving 3-wave non-harmonic ocean surface
     if (waterMesh && waterBaseY && desc.ground.waveHeight > 0.02) {
       const posAttr = waterMesh.geometry.attributes.position as THREE.BufferAttribute;
@@ -3648,6 +4725,10 @@ export function buildThreeSceneFromDescription(
       waterMesh.geometry.computeVertexNormals();
     }
 
+    // Update GLSL sky dome, biome particles & optical FX rig
+    atmosphereRig.update(timeSec, sun.position);
+    opticsRig.update(timeSec, sun.position);
+
     // Continuous multi-act camera choreography (zero 4-second looping)
     camera.position.set(timeline.position[0], timeline.position[1], timeline.position[2]);
     camera.lookAt(timeline.target[0], timeline.target[1], timeline.target[2]);
@@ -3660,6 +4741,7 @@ export function buildThreeSceneFromDescription(
 
   const dispose = () => {
     composer?.dispose();
+    atmosphereRig.dispose();
     for (const tex of texturesToDispose) tex.dispose();
     if (envRT) envRT.dispose();
     scene.traverse((obj) => {
@@ -3954,6 +5036,135 @@ export function scene3DToAiPrimitives(
         case 'plane':
           push('plane', nm, [px, Math.max(0.1, y), pz], [sx * 2.0, 1, sz * 2.0], c, basePbr);
           break;
+        case 'cherry_tree':
+        case 'palm_tree':
+        case 'ancient_tree':
+          push('cylinder', `${nm}_Trunk`, [px, y + sy * 1.1, pz], [sx * 0.42, sy * 2.2, sz * 0.42], '#5c3a21', basePbr);
+          push('sphere', `${nm}_Canopy`, [px, y + sy * 2.6, pz], [sx * 1.6, sy * 1.1, sz * 1.6], c, basePbr);
+          break;
+        case 'glowing_mushroom':
+          push('cylinder', `${nm}_Stem`, [px, y + sy * 0.65, pz], [sx * 0.25, sy * 1.3, sz * 0.25], '#cbd5e1', basePbr);
+          push('sphere', `${nm}_Cap`, [px, y + sy * 1.4, pz], [sx * 1.2, sy * 0.55, sz * 1.2], c, basePbr);
+          break;
+        case 'airship':
+          push('sphere', `${nm}_Hull`, [px, y + sy * 1.8, pz], [sx * 2.4, sy * 0.95, sz * 0.95], c, basePbr);
+          push('cube', `${nm}_Gondola`, [px, y + sy * 0.6, pz], [sx * 1.2, sy * 0.45, sz * 0.45], '#5c3a21', basePbr);
+          break;
+        case 'black_hole':
+          push('sphere', `${nm}_Horizon`, [px, y + sy * 1.6, pz], [sx * 1.3, sy * 1.3, sz * 1.3], '#05070d', basePbr);
+          push('torus', `${nm}_Disk`, [px, y + sy * 1.6, pz], [sx * 2.6, sy * 2.6, sz * 0.5], '#f97316', basePbr);
+          break;
+        case 'wormhole':
+        case 'portal_ring':
+        case 'clockwork_gear':
+          push('torus', nm, [px, y + sy * 1.6, pz], [sx * 1.6, sy * 1.6, sz * 1.6], c, basePbr);
+          break;
+        case 'coral_reef':
+        case 'wildflower_patch':
+        case 'butterfly_swarm':
+        case 'fish_school':
+          push('sphere', nm, [px, y + Math.max(0.5, sy * 0.8), pz], [sx * 1.2, sy * 0.9, sz * 1.2], c, basePbr);
+          break;
+        case 'jellyfish':
+          push('sphere', nm, [px, y + Math.max(1.2, sy * 1.4), pz], [sx * 0.9, sy * 0.7, sz * 0.9], c, { ...basePbr, opacity: 0.75, transmission: 0.5 });
+          break;
+        case 'flying_car':
+          push('cube', nm, [px, y + sy * 0.5, pz], [sx * 1.9, sy * 0.48, sz * 0.92], c, basePbr);
+          break;
+        case 'altar':
+          push('cube', nm, [px, y + sy * 0.65, pz], [sx * 2.2, sy * 1.0, sz * 1.2], c, basePbr);
+          break;
+        case 'dna_helix':
+          push('cylinder', `${nm}_Column`, [px, y + sy * 1.8, pz], [sx * 0.7, sy * 3.6, sz * 0.7], c, basePbr);
+          push('torus', `${nm}_Ring`, [px, y + sy * 2.0, pz], [sx * 1.2, sy * 1.2, sz * 0.2], '#38bdf8', basePbr);
+          break;
+        case 'gothic_lantern':
+          push('cylinder', `${nm}_Post`, [px, y + sy * 1.1, pz], [sx * 0.18, sy * 2.2, sz * 0.18], '#1f2937', basePbr);
+          push('sphere', `${nm}_Glow`, [px, y + sy * 2.5, pz], [sx * 0.42, sy * 0.42, sz * 0.42], c, basePbr);
+          break;
+        case 'biotech_pod':
+          push('cylinder', nm, [px, y + sy * 1.5, pz], [sx * 1.1, sy * 3.0, sz * 1.1], c, { ...basePbr, opacity: 0.55, transmission: 0.5 });
+          break;
+        case 'prism_crystal':
+          push('cone', nm, [px, y + sy * 1.2, pz], [sx * 0.9, sy * 2.4, sz * 0.9], c, { ...basePbr, transmission: 0.45 });
+          break;
+        case 'mystic_statue':
+          push('cube', `${nm}_Plinth`, [px, y + sy * 0.4, pz], [sx * 1.5, sy * 0.8, sz * 1.5], c, basePbr);
+          push('cylinder', `${nm}_Body`, [px, y + sy * 1.8, pz], [sx * 0.7, sy * 2.1, sz * 0.7], c, basePbr);
+          break;
+        case 'citrus_sculpture':
+          push('sphere', `${nm}_Orange`, [px, y + sy * 1.5, pz], [sx * 1.1, sy * 1.1, sz * 1.1], '#f97316', basePbr);
+          push('sphere', `${nm}_Lemon`, [px, y + sy * 2.3, pz], [sx * 0.75, sy * 0.95, sz * 0.75], '#facc15', basePbr);
+          break;
+        case 'player_character':
+        case 'enemy_character':
+        case 'npc_character':
+        case 'anthro_plant':
+        case 'anthro_animal':
+        case 'anthro_mythical': {
+          const isWingedAnthro =
+            obj.type === 'anthro_mythical' &&
+            /angel|seraph|phoenix|demon|dragon|griffin|gargoyle|fae|valkyrie/i.test(nm);
+          const isTreantLike = obj.type === 'anthro_plant' && /treant|tree|oak|willow|elder/i.test(nm);
+          push('cylinder', `${nm}_Legs`, [px, y + sy * 0.45, pz], [sx * 0.42, sy * 0.9, sz * 0.32], sec, secPbr);
+          push('cylinder', `${nm}_Torso`, [px, y + sy * 1.25, pz], [sx * 0.56, sy * 0.85, sz * 0.38], c, basePbr);
+          push('cylinder', `${nm}_ArmL`, [px - sx * 0.46, y + sy * 1.22, pz], [sx * 0.18, sy * 0.72, sz * 0.18], c, basePbr);
+          push('cylinder', `${nm}_ArmR`, [px + sx * 0.46, y + sy * 1.22, pz], [sx * 0.18, sy * 0.72, sz * 0.18], c, basePbr);
+          push('sphere', `${nm}_Head`, [px, y + sy * 1.92, pz], [sx * 0.4, sy * 0.4, sz * 0.4], sec, basePbr);
+          if (isWingedAnthro) {
+            push('cube', `${nm}_WingL`, [px - sx * 0.95, y + sy * 1.55, pz - sz * 0.25], [sx * 1.35, sy * 0.75, sz * 0.12], sec, secPbr);
+            push('cube', `${nm}_WingR`, [px + sx * 0.95, y + sy * 1.55, pz - sz * 0.25], [sx * 1.35, sy * 0.75, sz * 0.12], sec, secPbr);
+          }
+          if (isTreantLike) {
+            push('sphere', `${nm}_Canopy`, [px, y + sy * 2.35, pz], [sx * 1.25, sy * 0.85, sz * 1.15], sec, secPbr);
+          }
+          break;
+        }
+        case 'anthro_mineral':
+          push('cube', `${nm}_Legs`, [px, y + sy * 0.52, pz], [sx * 0.65, sy * 1.05, sz * 0.45], c, basePbr);
+          push('cube', `${nm}_Torso`, [px, y + sy * 1.52, pz], [sx * 1.1, sy * 1.05, sz * 0.78], c, basePbr);
+          push('cube', `${nm}_ArmL`, [px - sx * 0.84, y + sy * 1.48, pz], [sx * 0.36, sy * 0.92, sz * 0.36], c, basePbr);
+          push('cube', `${nm}_ArmR`, [px + sx * 0.84, y + sy * 1.48, pz], [sx * 0.36, sy * 0.92, sz * 0.36], c, basePbr);
+          push('sphere', `${nm}_Core`, [px, y + sy * 1.55, pz + sz * 0.32], [sx * 0.32, sy * 0.32, sz * 0.32], sec, {
+            ...secPbr,
+            emissiveHex: m.emissiveHex || sec,
+            emissiveIntensity: Math.max(1.2, m.emissiveIntensity ?? 1.4),
+          });
+          push('cube', `${nm}_Head`, [px, y + sy * 2.28, pz], [sx * 0.45, sy * 0.45, sz * 0.45], c, basePbr);
+          break;
+        case 'animated_plant':
+          push('cylinder', `${nm}_Stem`, [px, y + sy * 0.55, pz], [sx * 0.16, sy * 1.1, sz * 0.16], '#15803d', basePbr);
+          push('sphere', `${nm}_Blossom`, [px, y + sy * 1.15, pz], [sx * 0.95, sy * 0.42, sz * 0.95], c, basePbr);
+          push('sphere', `${nm}_Core`, [px, y + sy * 1.28, pz], [sx * 0.36, sy * 0.28, sz * 0.36], sec, secPbr);
+          break;
+        case 'animated_animal':
+        case 'mythical_creature':
+          push('cube', `${nm}_Body`, [px, y + sy * 0.85, pz], [sx * 0.78, sy * 0.65, sz * 1.45], c, basePbr);
+          push('cylinder', `${nm}_LegsF`, [px, y + sy * 0.42, pz + sz * 0.45], [sx * 0.56, sy * 0.72, sz * 0.28], c, basePbr);
+          push('cylinder', `${nm}_LegsB`, [px, y + sy * 0.42, pz - sz * 0.45], [sx * 0.56, sy * 0.72, sz * 0.28], c, basePbr);
+          push('sphere', `${nm}_Head`, [px, y + sy * 1.25, pz + sz * 0.85], [sx * 0.46, sy * 0.42, sz * 0.55], c, basePbr);
+          if (obj.type === 'mythical_creature') {
+            push('cube', `${nm}_Wings`, [px, y + sy * 1.35, pz], [sx * 2.8, sy * 0.14, sz * 0.85], sec, secPbr);
+          }
+          break;
+        case 'animated_mineral':
+          push('sphere', `${nm}_Base`, [px, y + sy * 0.32, pz], [sx * 1.35, sy * 0.58, sz * 1.25], sec, secPbr);
+          push('cone', `${nm}_Spire`, [px, y + sy * 1.25, pz], [sx * 0.75, sy * 2.2, sz * 0.75], c, {
+            ...basePbr,
+            transmission: Math.max(0.42, m.transmission ?? 0.5),
+            roughness: Math.min(0.2, m.roughness),
+          });
+          push('cone', `${nm}_ShardL`, [px - sx * 0.52, y + sy * 0.88, pz + sz * 0.2], [sx * 0.38, sy * 1.35, sz * 0.38], c, {
+            ...basePbr,
+            transmission: Math.max(0.42, m.transmission ?? 0.5),
+            roughness: Math.min(0.2, m.roughness),
+          });
+          push('cone', `${nm}_ShardR`, [px + sx * 0.52, y + sy * 0.88, pz - sz * 0.18], [sx * 0.38, sy * 1.45, sz * 0.38], c, {
+            ...basePbr,
+            transmission: Math.max(0.42, m.transmission ?? 0.5),
+            roughness: Math.min(0.2, m.roughness),
+          });
+          break;
         default:
           push('cube', nm, [px, y + sy * 0.9, pz], [sx * 1.4, sy * 1.4, sz * 1.4], c, basePbr);
           break;
@@ -3964,26 +5175,57 @@ export function scene3DToAiPrimitives(
 }
 
 /**
- * Generates a valid Physics Playground JSON blueprint (`{"objects":[...]}`) with safe y >= 0.6 clearance.
+ * Generates a unified, lossless Physics Playground / SceneDescription3D JSON blueprint
+ * preserving all objects (up to 160), living entities, rotations (degrees), PBR materials,
+ * physics metadata, and scene atmosphere so Mainframe and Physics Playground stay in sync.
  */
 export function scene3DToPhysicsScenarioJson(desc: SceneDescription3D): string {
-  const primitives = scene3DToAiPrimitives(desc, 64).filter((p) => p.type !== 'plane');
-  const objects = primitives.map((p, idx) => ({
-    name: p.name,
-    type: p.type,
-    position: [p.position[0], r2(Math.max(0.7, p.position[1] + (idx % 3) * 0.25)), p.position[2]],
-    scale: [
-      r2(Math.min(3.5, Math.max(0.35, p.scale[0] * 0.65))),
-      r2(Math.min(4.0, Math.max(0.35, p.scale[1] * 0.65))),
-      r2(Math.min(3.5, Math.max(0.35, p.scale[2] * 0.65))),
-    ],
-    color: p.color,
-  }));
+  const objects = desc.objects
+    .filter((o) => o.type !== 'plane')
+    .slice(0, AI_MAX_SCENE_OBJECTS)
+    .map((o) => {
+      const isDynamic =
+        o.physics?.bodyType
+          ? o.physics.bodyType === 'dynamic'
+          : !isLivingEntityType(o.type) &&
+            !/^(mountain|building|house|lighthouse|bridge|arch|dome|tree|pine_tree|cherry_tree|palm_tree|ancient_tree|column|water_tower|cloud|planet|black_hole|wormhole|plane)$/.test(
+              o.type
+            );
+      const exactY = r2(isDynamic && o.pos[1] < 0.05 ? 0.6 : o.pos[1]);
+      const safePhysicsY = r2(Math.max(0.7, o.pos[1]));
+      return {
+        name: o.name,
+        type: o.type,
+        pos: [r2(o.pos[0]), exactY, r2(o.pos[2])],
+        position: [r2(o.pos[0]), safePhysicsY, r2(o.pos[2])],
+        rot: [r2(o.rot[0]), r2(o.rot[1]), r2(o.rot[2])],
+        scale: [r2(o.scale[0]), r2(o.scale[1]), r2(o.scale[2])],
+        material: { ...o.material },
+        ...(o.secondaryColorHex ? { secondaryColorHex: o.secondaryColorHex } : {}),
+        animation: o.animation,
+        grounded: o.grounded,
+        ...(o.repeatCount && o.repeatCount > 1 ? { repeatCount: o.repeatCount } : {}),
+        ...(o.repeatSpread && o.repeatSpread > 0 ? { repeatSpread: o.repeatSpread } : {}),
+        physics: {
+          bodyType: o.physics?.bodyType ?? (isDynamic ? 'dynamic' : 'fixed'),
+          mass: o.physics?.mass ?? 1.0,
+          friction: o.physics?.friction ?? 0.55,
+          restitution: o.physics?.restitution ?? 0.25,
+        },
+      };
+    });
   return JSON.stringify(
     {
       title: desc.title,
-      environment: desc.environment,
       summary: desc.summary,
+      environment: desc.environment,
+      ...(desc.aspectRatio ? { aspectRatio: desc.aspectRatio } : {}),
+      sky: desc.sky,
+      fog: desc.fog,
+      ground: desc.ground,
+      lighting: desc.lighting,
+      camera: desc.camera,
+      ...(desc.optics ? { optics: desc.optics } : {}),
       objects,
     },
     null,
@@ -4162,6 +5404,11 @@ export function scene3DToComfyNodePayload(desc: SceneDescription3D): Record<stri
     sceneTitle: desc.title,
     prompt: `${desc.title}: ${desc.summary}`,
     environment: desc.environment,
+    aspectRatio: desc.aspectRatio || '16:9',
+    focalMm: desc.optics?.focalMm ?? 42,
+    optics: desc.optics || {},
+    archetype: desc.archetype || null,
+    negativeConstraints: desc.negativeConstraints || [],
     groundType: desc.ground.type,
     objectCount: desc.objects.length,
     cameraMotion: desc.camera.motion,

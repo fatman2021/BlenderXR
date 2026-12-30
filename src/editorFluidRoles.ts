@@ -295,7 +295,7 @@ export function buildEditorMaterialFromShader(
       opacity: Math.max(0.2, opts.alpha ?? 0.96),
       ior,
       thickness: 0.08,
-      envMapIntensity: 1.4,
+      envMapIntensity: 0.58,
       side: THREE.DoubleSide,
     });
   }

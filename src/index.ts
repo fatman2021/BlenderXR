@@ -31,14 +31,18 @@ import {
 } from './renderVisibility';
 
 import {
+  MIN_PROCEDURAL_VIDEO_SECONDS,
   buildDetailedSceneObjectsForViewport,
   defaultSceneDescription3D,
   detectSoftwareWebGl,
+  evaluateCinematicTimeline,
+  type DetailedViewportSceneBundle,
   type SceneDescription3D,
   type SceneObject3D,
   type SceneObjectType,
   type ScenePointLight3D,
 } from './procedural3dSceneBuilder';
+import { mintUniqueGenerationSeed } from './sceneUniquenessEngine';
 import {
   GEOMETRY_PIPELINE_PROFILES,
   evaluateSceneGeometryBudget,
@@ -104,6 +108,13 @@ import {
   computeChshBell,
   computeRelativity,
 } from './unifiedPhysicsEngine';
+import {
+  exportBlenderSimToScene3D,
+  exportClassicalLabToScene3D,
+  exportQuantumLabToScene3D,
+  type AllClassicalLabId,
+  type AllQuantumLabId,
+} from './physicsSceneExporter';
 import { getPlaceableRedstoneBlocks } from './blenderRedstoneTools';
 import {
   generate16x16FacePixels,
@@ -543,6 +554,18 @@ class BlenderXRScene extends xb.Script {
   private renderMotionBlur: boolean = false;
   private worldBgColor: string = '#1e1e24';
   private worldBgStrength: number = 1.0;
+  private exportedSkyTexture: THREE.CanvasTexture | null = null;
+  private exportedOpticsGroup: THREE.Group | null = null;
+  private exportedPointLights: THREE.PointLight[] = [];
+  private exportedTexturesToDispose: THREE.Texture[] = [];
+  private exportedSceneActive: boolean = false;
+  private exportedSceneBundle: DetailedViewportSceneBundle | null = null;
+  private exportedMoviePlaying: boolean = true;
+  private exportedMovieTimeSec: number = 0;
+  private exportedMovieCinematicCam: boolean = false;
+  private exportedMovieLastDirtyMs: number = 0;
+  private exportedMovieLastUiMs: number = 0;
+  private exportedCameraFov: number | null = null;
   private rendererContextLost: boolean = false;
 
   // Camera & Viewport Navigation
@@ -997,18 +1020,144 @@ class BlenderXRScene extends xb.Script {
           onSpawnDetailedScene3D: (desc, pipelineMode, qualityStandard) => {
             this.activeGeometryPipeline = pipelineMode;
             const isSwGl = detectSoftwareWebGl();
+            const effectiveSeed =
+              desc.generationSeed && desc.generationSeed > 0
+                ? desc.generationSeed
+                : mintUniqueGenerationSeed(desc.title, 'export');
+
+            // Remove previous AI-exported scene objects, optics, lights & sky cleanly
+            const prevAiRefs = this.sceneObjects
+              .filter((item) => item.meshRef?.userData?.aiImported)
+              .map((item) => item.meshRef);
+            if (prevAiRefs.length > 0) {
+              this.deleteSceneObjects(prevAiRefs);
+            }
+            this.clearExportedSceneAtmosphere();
+
+            // Hide studio default cube/camera visual/floor grid while exported scene is active
+            if (this.defaultCube) this.defaultCube.visible = false;
+            if (this.sceneCameraVisual) this.sceneCameraVisual.visible = false;
+            if (this.floorGridGroup) this.floorGridGroup.visible = false;
+            if (this.contactShadow) this.contactShadow.visible = false;
+
             const built = buildDetailedSceneObjectsForViewport(
               desc,
-              desc.objects.length * 137 + desc.title.length * 31,
+              effectiveSeed,
               qualityStandard,
               pipelineMode,
               isSwGl
             );
+            this.exportedSceneActive = true;
+            this.exportedSceneBundle = built;
+            this.exportedMovieTimeSec = 0;
+            this.exportedMoviePlaying = true;
+            this.exportedMovieCinematicCam = false;
+            this.exportedMovieLastDirtyMs = performance.now();
+            this.exportedMovieLastUiMs = 0;
+            this.exportedTexturesToDispose = built.texturesToDispose;
+            this.exportedSkyTexture = built.skyTexture;
+
+            const renderer = xb.core.renderer as unknown as THREE.WebGLRenderer | undefined;
+            if (renderer) {
+              renderer.outputColorSpace = THREE.SRGBColorSpace;
+              renderer.toneMapping = THREE.ACESFilmicToneMapping;
+              renderer.toneMappingExposure = built.balanced.exposure;
+            }
+            // Align post-processor bloom with preview so rendered output does not white-wash
+            this.postProcessor.updateConfig({
+              bloomEnabled: true,
+              bloomStrength: 0.16,
+              bloomRadius: 0.32,
+              bloomThreshold: 0.92,
+            });
+            this.ui?.syncPostFxUI(this.postProcessor.getConfig());
+
+            if (xb.core.scene) {
+              xb.core.scene.background = built.skyTexture ?? new THREE.Color(desc.sky.horizonHex);
+              xb.core.scene.fog = built.fogColor
+                ? new THREE.FogExp2(built.fogColor, built.fogDensity)
+                : null;
+              const envTex = this.getOrCreateRoomEnvTexture();
+              if (envTex) {
+                xb.core.scene.environment = envTex;
+                if ('environmentIntensity' in xb.core.scene) {
+                  (xb.core.scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity =
+                    built.balanced.environmentIntensity;
+                }
+              }
+            }
+
+            // Apply exact balanced lighting rig from exported scene description at t=0
+            const t0 = evaluateCinematicTimeline(0, MIN_PROCEDURAL_VIDEO_SECONDS, desc.camera, desc.lighting);
+            const elevRad = (t0.sunElevationDeg * Math.PI) / 180;
+            const azimRad = (t0.sunAzimuthDeg * Math.PI) / 180;
+            const sunDist = 34;
+            this.keyLight.color.set(desc.lighting.sunColorHex);
+            this.keyLight.intensity = built.balanced.sunIntensity;
+            this.keyLight.position.set(
+              Math.cos(elevRad) * Math.sin(azimRad) * sunDist,
+              Math.sin(elevRad) * sunDist,
+              Math.cos(elevRad) * Math.cos(azimRad) * sunDist
+            );
+            this.keyLight.target.position.set(0, 0, 0);
+            if (!this.keyLight.target.parent) this.add(this.keyLight.target);
+            this.keyLight.lookAt(0, 0, 0);
+            if (!this.keyLight.parent) this.add(this.keyLight);
+
+            this.hemiLight.color.set(desc.lighting.hemiSkyHex);
+            this.hemiLight.groundColor.set(desc.lighting.hemiGroundHex);
+            this.hemiLight.intensity = built.balanced.hemiIntensity;
+            if (!this.hemiLight.parent) this.add(this.hemiLight);
+
+            this.rimLight.color.set(desc.lighting.hemiSkyHex || '#93c5fd');
+            this.rimLight.intensity = built.balanced.rimIntensity;
+            this.rimLight.position.set(
+              -Math.cos(elevRad) * Math.sin(azimRad) * 28,
+              Math.max(8, Math.sin(elevRad) * 22 + 6),
+              -Math.cos(elevRad) * Math.cos(azimRad) * 28
+            );
+            this.rimLight.target.position.set(0, 0, 0);
+            if (!this.rimLight.target.parent) this.add(this.rimLight.target);
+            if (!this.rimLight.parent) this.add(this.rimLight);
+
+            if (this.worldAmbientLight) {
+              this.worldAmbientLight.color.set('#ffffff');
+              this.worldAmbientLight.intensity = built.balanced.ambientIntensity;
+              if (!this.worldAmbientLight.parent) this.add(this.worldAmbientLight);
+            }
+
+            this.exportedPointLights = [];
+            for (const pl of desc.lighting.pointLights) {
+              const pt = new THREE.PointLight(pl.colorHex, pl.intensity, pl.distance, 2);
+              pt.position.set(pl.pos[0], pl.pos[1], pl.pos[2]);
+              pt.userData.isExportedSceneLight = true;
+              xb.core.scene?.add(pt);
+              this.exportedPointLights.push(pt);
+            }
+
+            if (built.opticsGroup && xb.core.scene) {
+              built.opticsGroup.userData.isExportedSceneOptics = true;
+              built.opticsGroup.traverse((child) => {
+                child.userData.isOpticsEffect = true;
+                if (child instanceof THREE.Mesh) {
+                  child.castShadow = false;
+                  child.receiveShadow = false;
+                }
+              });
+              xb.core.scene.add(built.opticsGroup);
+              this.exportedOpticsGroup = built.opticsGroup;
+            }
+
             const spawnedNames: string[] = [];
             const ts = Date.now();
             const addSpawned = (obj: THREE.Object3D, suffix: string, isGround = false) => {
               obj.traverse((child) => {
                 if (child instanceof THREE.Mesh) {
+                  if (child.userData?.isContactShadow || child.userData?.isOpticsEffect) {
+                    child.castShadow = false;
+                    child.receiveShadow = false;
+                    return;
+                  }
                   child.userData.isSceneObject = true;
                   if (!isSwGl) {
                     child.castShadow = !isGround;
@@ -1040,6 +1189,7 @@ class BlenderXRScene extends xb.Script {
             built.groups.forEach((grp, idx) => {
               addSpawned(grp, `Obj${idx}`);
             });
+
             this.collectionsMgr.syncWithSceneObjects(this.sceneObjects);
             this.applyEffectiveObjectStates();
             this.syncActiveMeshFromSelection();
@@ -1047,24 +1197,96 @@ class BlenderXRScene extends xb.Script {
             this.updateSelectionBox();
             this.syncSelectedToUI();
             this.updateSceneStats();
-            this.handleFrameAll();
+
+            // Match exact preview camera position, target & FOV from t=0 of the cinematic timeline
+            const camPos = new THREE.Vector3(...t0.position);
+            const camTgt = new THREE.Vector3(...t0.target);
+            const offset = camPos.clone().sub(camTgt);
+            const dist = Math.max(0.5, offset.length());
+            this.cameraTarget.copy(camTgt);
+            this.cameraDistance = dist;
+            this.cameraPhi = THREE.MathUtils.clamp(Math.acos(THREE.MathUtils.clamp(offset.y / dist, -1, 1)), 0.05, Math.PI - 0.05);
+            this.cameraTheta = Math.atan2(offset.x, offset.z);
+            this.exportedCameraFov = desc.camera.fov;
+            this.isOrtho = false;
+            this.isInCameraView = false;
+            if (xb.core.camera) {
+              xb.core.camera.position.copy(camPos);
+              xb.core.camera.lookAt(camTgt);
+              if (xb.core.camera instanceof THREE.PerspectiveCamera) {
+                xb.core.camera.fov = desc.camera.fov;
+                xb.core.camera.far = Math.max(xb.core.camera.far, 400);
+                xb.core.camera.updateProjectionMatrix();
+              }
+            }
             this.lastStageProjectionSig = '';
             this.applyStageProjection();
+            this.ui?.setViewportShading('rendered');
             this.startupFramesRemaining = Math.max(this.startupFramesRemaining, 2);
             this.markSceneDirty();
-            if (this.isMainRendererContextSafe() && xb.core.renderer && xb.core.scene && xb.core.camera) {
-              this.renderViewportScene(
-                xb.core.renderer as unknown as THREE.WebGLRenderer,
-                xb.core.scene,
-                xb.core.camera
-              );
+
+            // Render a clean frame immediately and push it into Rendering, Compositing, Scripting & mini-viewports
+            if (this.isMainRendererContextSafe() && renderer && xb.core.scene && xb.core.camera) {
+              this.withCleanRenderScene(xb.core.scene, () => {
+                this.postProcessor.render(renderer, xb.core.scene, xb.core.camera, {
+                  filmTransparent: false,
+                });
+              });
+              const glCanvas = renderer.domElement;
+              const activeVl = this.collectionsMgr.getActiveViewLayer()?.name || 'ViewLayer';
+              this.ui?.workspaceEditors?.captureRenderToActiveSlot(glCanvas, activeVl);
+              this.ui?.workspaceEditors?.updateCompositorPreview(glCanvas, Math.round(this.animEngine.state.currentFrame));
+              this.ui?.workspaceEditors?.updateScriptingMiniViewport(glCanvas);
+              for (const wsKey of ['mainframe', 'comfy', 'raytracer', 'worcester', 'redstone'] as const) {
+                this.ui?.updateSecondaryMiniViewport(wsKey, glCanvas);
+              }
             }
+            this.ui?.updateExportedMovieUI({
+              active: true,
+              playing: this.exportedMoviePlaying,
+              cinematicCam: this.exportedMovieCinematicCam,
+              timeSec: 0,
+              durationSec: built.durationSec,
+              actLabel: 'Act I: Establishing Sweep',
+              title: desc.title,
+            });
             this.ui?.workspacesMgr?.logInfoOperation(
-              `ai.spawn_aaa_scene(title="${desc.title.slice(0, 64)}", pipeline="${pipelineMode}")`,
-              `Spawned ${spawnedNames.length} detailed AAA objects into 3D viewport`
+              `ai.spawn_aaa_scene(title="${desc.title.slice(0, 64)}", pipeline="${pipelineMode}", seed=${effectiveSeed})`,
+              `Spawned ${spawnedNames.length} detailed AAA objects with live movie animation, matching sky, optics, lighting & camera`
             );
             this.ui?.workspaceEditors?.renderInfoLog();
             return spawnedNames;
+          },
+          onExportedMovieControl: (action, value) => {
+            if (!this.exportedSceneActive || !this.exportedSceneBundle) return;
+            if (action === 'toggle_play') {
+              this.exportedMoviePlaying = !this.exportedMoviePlaying;
+            } else if (action === 'toggle_cam') {
+              this.exportedMovieCinematicCam = !this.exportedMovieCinematicCam;
+            } else if (action === 'reset') {
+              this.exportedMovieTimeSec = 0;
+            } else if (action === 'seek' && typeof value === 'number' && Number.isFinite(value)) {
+              this.exportedMovieTimeSec = Math.max(0, value);
+            }
+            this.exportedMovieLastDirtyMs = performance.now();
+            const st = this.exportedSceneBundle.updateAnimation(this.exportedMovieTimeSec, {
+              sun: this.keyLight,
+              rim: this.rimLight,
+              animateWaterVerts: !this.isSoftwareGL,
+              onCamera: this.exportedMovieCinematicCam
+                ? (pos, tgt, fov) => this.applyExportedMovieCameraPose(pos, tgt, fov)
+                : undefined,
+            });
+            this.markSceneDirty();
+            this.ui?.updateExportedMovieUI({
+              active: true,
+              playing: this.exportedMoviePlaying,
+              cinematicCam: this.exportedMovieCinematicCam,
+              timeSec: this.exportedMovieTimeSec,
+              durationSec: this.exportedSceneBundle.durationSec,
+              actLabel: st.actLabel,
+              title: this.exportedSceneBundle.ground?.name?.replace(/_Ground$/, '') || 'Exported AAA Scene',
+            });
           },
           onGeometryPipelineChange: (mode) => {
             this.activeGeometryPipeline = mode;
@@ -1301,10 +1523,77 @@ class BlenderXRScene extends xb.Script {
     }
   }
 
+  private applyExportedMovieCameraPose(
+    pos: [number, number, number],
+    tgt: [number, number, number],
+    fov: number
+  ) {
+    const camPos = new THREE.Vector3(...pos);
+    const camTgt = new THREE.Vector3(...tgt);
+    const offset = camPos.clone().sub(camTgt);
+    const dist = Math.max(0.5, offset.length());
+    this.cameraTarget.copy(camTgt);
+    this.cameraDistance = dist;
+    this.cameraPhi = THREE.MathUtils.clamp(
+      Math.acos(THREE.MathUtils.clamp(offset.y / dist, -1, 1)),
+      0.05,
+      Math.PI - 0.05
+    );
+    this.cameraTheta = Math.atan2(offset.x, offset.z);
+    this.exportedCameraFov = fov;
+    if (xb.core.camera) {
+      xb.core.camera.position.copy(camPos);
+      xb.core.camera.lookAt(camTgt);
+      if (xb.core.camera instanceof THREE.PerspectiveCamera) {
+        xb.core.camera.fov = fov;
+        xb.core.camera.updateProjectionMatrix();
+      }
+    }
+  }
+
+  private clearExportedSceneAtmosphere() {
+    this.exportedSceneActive = false;
+    this.exportedSceneBundle = null;
+    this.exportedMovieTimeSec = 0;
+    this.exportedMovieCinematicCam = false;
+    this.exportedCameraFov = null;
+    this.ui?.updateExportedMovieUI({
+      active: false,
+      playing: false,
+      cinematicCam: false,
+      timeSec: 0,
+      durationSec: MIN_PROCEDURAL_VIDEO_SECONDS,
+      actLabel: '',
+      title: '',
+    });
+    if (this.exportedOpticsGroup) {
+      this.exportedOpticsGroup.removeFromParent();
+      this.exportedOpticsGroup = null;
+    }
+    for (const pt of this.exportedPointLights) {
+      pt.removeFromParent();
+    }
+    this.exportedPointLights = [];
+    for (const tex of this.exportedTexturesToDispose) {
+      try { tex.dispose(); } catch { /* ignore */ }
+    }
+    this.exportedTexturesToDispose = [];
+    this.exportedSkyTexture = null;
+    if (xb.core.scene) {
+      xb.core.scene.fog = null;
+      xb.core.scene.background = new THREE.Color(this.worldBgColor);
+      xb.core.scene.environment = null;
+    }
+    const renderer = xb.core.renderer as unknown as THREE.WebGLRenderer | undefined;
+    if (renderer) {
+      renderer.toneMappingExposure = 1.0;
+    }
+  }
+
   private getOrCreateRoomEnvTexture(): THREE.Texture | null {
     if (this.roomEnvTexture) return this.roomEnvTexture;
     const renderer = xb.core.renderer as unknown as THREE.WebGLRenderer | undefined;
-    if (renderer && !this.isSoftwareGL && this.isMainRendererContextSafe()) {
+    if (renderer && this.isMainRendererContextSafe()) {
       let pmremGenerator: THREE.PMREMGenerator | null = null;
       let envScene: RoomEnvironment | null = null;
       try {
@@ -1757,7 +2046,7 @@ class BlenderXRScene extends xb.Script {
       this.applyEffectiveObjectStates();
     }
 
-    if (xb.core.scene) {
+    if (xb.core.scene && !(this.exportedSceneActive && this.exportedSkyTexture && !showRoom)) {
       xb.core.scene.background = showRoom ? null : new THREE.Color(this.worldBgColor);
     }
 
@@ -5273,13 +5562,14 @@ class BlenderXRScene extends xb.Script {
       cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
     } else {
       const dynamicFar = Math.max(1500, Math.ceil(this.cameraDistance * 12));
-      const sig = `persp|${canvasW}x${canvasH}|${offsetX},${offsetY}|${Math.round(dynamicFar / 100)}`;
+      const targetFov = this.exportedSceneActive && this.exportedCameraFov ? this.exportedCameraFov : 50;
+      const sig = `persp|${canvasW}x${canvasH}|${offsetX},${offsetY}|${Math.round(dynamicFar / 100)}|${targetFov}`;
       if (sig === this.lastStageProjectionSig) return;
       this.lastStageProjectionSig = sig;
       cam.aspect = aspect;
       cam.near = this.cameraDistance > 80 ? 0.25 : 0.05;
       cam.far = dynamicFar;
-      cam.fov = 50;
+      cam.fov = targetFov;
       cam.setViewOffset(canvasW, canvasH, offsetX, offsetY, canvasW, canvasH);
       cam.updateProjectionMatrix();
     }
@@ -5636,6 +5926,38 @@ class BlenderXRScene extends xb.Script {
     // Advance timeline animation & evaluate per-object Track To constraints
     this.animEngine.update(dt);
     this.evaluateAllConstraints();
+    // Advance live movie-production animation for exported AAA 3D scenes
+    if (this.exportedSceneActive && this.exportedSceneBundle && this.exportedMoviePlaying) {
+      const minIntervalMs = this.isSoftwareGL ? 110 : 16;
+      if (this.exportedMovieLastDirtyMs === 0) {
+        this.exportedMovieLastDirtyMs = nowMs;
+      } else if (nowMs - this.exportedMovieLastDirtyMs >= minIntervalMs) {
+        const wallDt = Math.min(0.5, Math.max(0.001, (nowMs - this.exportedMovieLastDirtyMs) * 0.001));
+        this.exportedMovieTimeSec += wallDt;
+        this.exportedMovieLastDirtyMs = nowMs;
+        const st = this.exportedSceneBundle.updateAnimation(this.exportedMovieTimeSec, {
+          sun: this.keyLight,
+          rim: this.rimLight,
+          animateWaterVerts: !this.isSoftwareGL,
+          onCamera: this.exportedMovieCinematicCam
+            ? (pos, tgt, fov) => this.applyExportedMovieCameraPose(pos, tgt, fov)
+            : undefined,
+        });
+        this.markSceneDirty();
+        if (nowMs - this.exportedMovieLastUiMs >= 200) {
+          this.exportedMovieLastUiMs = nowMs;
+          this.ui?.updateExportedMovieUI({
+            active: true,
+            playing: this.exportedMoviePlaying,
+            cinematicCam: this.exportedMovieCinematicCam,
+            timeSec: this.exportedMovieTimeSec,
+            durationSec: this.exportedSceneBundle.durationSec,
+            actLabel: st.actLabel,
+            title: this.exportedSceneBundle.ground?.name?.replace(/_Ground$/, '') || 'Exported AAA Scene',
+          });
+        }
+      }
+    }
     // Advance animated GLSL ShaderMaterials
     if (this.polyglotEngine.getAnimatedShaders().length > 0) {
       this.polyglotEngine.updateAnimatedShaders((nowMs - this.shaderStartTimeMs) * 0.001);
@@ -5800,11 +6122,33 @@ class BlenderXRScene extends xb.Script {
         continue;
       }
       const lower = item.name.toLowerCase();
+      const ud = item.meshRef.userData ?? {};
+      const explicitBody = ud.physicsBodyType === 'dynamic' || ud.physicsBodyType === 'fixed' ? ud.physicsBodyType : undefined;
       const isStaticSurface =
-        lower.includes('floor') ||
-        lower.includes('ground') ||
-        lower.includes('plane') ||
-        lower.includes('worcester_exascale');
+        explicitBody === 'fixed'
+          ? true
+          : explicitBody === 'dynamic'
+            ? false
+            : ud.aiStaticEnv === true ||
+              ud.isLivingEntity === true ||
+              lower.includes('floor') ||
+              lower.includes('ground') ||
+              lower.includes('plane') ||
+              lower.includes('water') ||
+              lower.includes('mountain') ||
+              lower.includes('cloud') ||
+              lower.includes('island') ||
+              lower.includes('tree') ||
+              lower.includes('house') ||
+              lower.includes('tower') ||
+              lower.includes('lighthouse') ||
+              lower.includes('bridge') ||
+              lower.includes('arch') ||
+              lower.includes('dome') ||
+              lower.includes('temple') ||
+              lower.includes('planet') ||
+              lower.includes('optics') ||
+              lower.includes('worcester_exascale');
       const shape = inferDefaultColliderShape(item.name);
       this.physicsEngine.registerObject(
         item.id,
@@ -5812,9 +6156,9 @@ class BlenderXRScene extends xb.Script {
         {
           bodyType: isStaticSurface ? 'fixed' : 'dynamic',
           shape,
-          mass: 1.0,
-          friction: 0.55,
-          restitution: 0.25,
+          mass: typeof ud.physicsMass === 'number' && Number.isFinite(ud.physicsMass) && ud.physicsMass > 0 ? ud.physicsMass : 1.0,
+          friction: typeof ud.physicsFriction === 'number' && Number.isFinite(ud.physicsFriction) ? ud.physicsFriction : 0.55,
+          restitution: typeof ud.physicsRestitution === 'number' && Number.isFinite(ud.physicsRestitution) ? ud.physicsRestitution : 0.25,
         },
         { isPlaygroundSpawned: false }
       );
@@ -6847,6 +7191,10 @@ class BlenderXRScene extends xb.Script {
       const impactGroup = this.physicsEngine.createOrGetImpactVisuals();
       if (!impactGroup.parent) this.add(impactGroup);
       this.syncSceneMeshesWithPhysics(false);
+      this.lastStageProjectionSig = '';
+      this.applyStageProjection();
+      this.startupFramesRemaining = Math.max(this.startupFramesRemaining, 2);
+      this.markSceneDirty();
     }
     if (ws === 'rendering') {
       const activeSlot = this.ui.workspacesMgr?.activeRenderSlot ?? 1;
@@ -7891,34 +8239,36 @@ class BlenderXRScene extends xb.Script {
           if (opts?.redstonePower !== undefined) sim.applyRedstoneSignal(opts.redstonePower);
           const n = Math.max(1, Math.min(120, Math.round(steps)));
           for (let i = 0; i < n; i++) sim.step(0.018);
-          const exp = sim.exportTo3DPoints();
-          this.handleProjectPhysicsTo3D(exp.title, exp.points, exp.colorHex);
-          return { title: exp.title, telemetry: sim.getTelemetry(), pointsCount: exp.points.length };
+          const scene = exportBlenderSimToScene3D(sim);
+          if (this.ui) {
+            this.ui.importSceneIntoWorkspaces('blender', scene, false);
+          } else {
+            const exp = sim.exportTo3DPoints();
+            this.handleProjectPhysicsTo3D(exp.title, exp.points, exp.colorHex);
+          }
+          return { title: scene.title, telemetry: sim.getTelemetry(), pointsCount: scene.objects.length };
         },
         runClassicalLab: (labId, steps = 40) => {
           const n = Math.max(1, Math.min(200, Math.round(steps)));
           if (labId === 'lorentz') {
             const lor = new LorentzParticleSim();
-            const pts: Array<[number, number, number]> = [];
-            for (let i = 0; i < n; i++) {
-              lor.step(0.025);
-              pts.push([lor.pos[0] * 0.25, lor.pos[1] * 0.25 + 0.6, lor.pos[2] * 0.25]);
-            }
-            this.handleProjectPhysicsTo3D('Classical_Lorentz_Helix', pts, '#34d399');
-            return { summary: `Lorentz helix (${n} steps)`, pointsCount: pts.length };
+            for (let i = 0; i < n; i++) lor.step(0.025);
+            const scene = exportClassicalLabToScene3D({ labId: 'lorentz', lorentz: lor });
+            if (this.ui) this.ui.importSceneIntoWorkspaces('blender', scene, false);
+            return { summary: `Lorentz helix (${n} steps, ${scene.objects.length} PBR objs)`, pointsCount: scene.objects.length };
           }
           if (labId === 'relativity') {
             const rel = computeRelativity(0.8);
-            return { summary: `γ=${rel.gamma.toFixed(3)} · t'=${rel.dilatedTimeS.toFixed(3)}s`, pointsCount: 0 };
+            const scene = exportClassicalLabToScene3D({ labId: 'relativity', beta: 0.8 });
+            if (this.ui) this.ui.importSceneIntoWorkspaces('blender', scene, false);
+            return { summary: `γ=${rel.gamma.toFixed(3)} · t'=${rel.dilatedTimeS.toFixed(3)}s (${scene.objects.length} PBR objs)`, pointsCount: scene.objects.length };
           }
           const nb = new NBodyGravitationSim();
-          const pts: Array<[number, number, number]> = [];
-          for (let i = 0; i < n; i++) {
-            nb.step(0.015);
-            for (const b of nb.bodies) pts.push([b.x * 0.45, b.y * 0.45 + 0.3, b.z * 0.45]);
-          }
-          this.handleProjectPhysicsTo3D('Classical_NBody_Orrery', pts, '#fbbf24');
-          return { summary: `N-Body (${n} steps, E=${nb.getTelemetry().totalEnergy.toFixed(3)})`, pointsCount: pts.length };
+          for (let i = 0; i < n; i++) nb.step(0.015);
+          const validLab = (labId as AllClassicalLabId) || 'nbody';
+          const scene = exportClassicalLabToScene3D({ labId: validLab, nbody: nb });
+          if (this.ui) this.ui.importSceneIntoWorkspaces('blender', scene, false);
+          return { summary: `${validLab} (${n} steps, E=${nb.getTelemetry().totalEnergy.toFixed(3)}, ${scene.objects.length} PBR objs)`, pointsCount: scene.objects.length };
         },
         runQuantumLab: (labId, steps = 28) => {
           if (labId === 'bell' || labId === 'circuit') {
@@ -7926,23 +8276,20 @@ class BlenderXRScene extends xb.Script {
             qc.applySingleGate(0, 'H');
             qc.applyCNOT(0, 1);
             const s = qc.getQubitEntanglementEntropy(0);
-            return { summary: `Bell |Φ+⟩ S=${s.toFixed(3)} bits`, pointsCount: 0 };
+            const scene = exportQuantumLabToScene3D({ labId: 'circuit', circuit: qc });
+            if (this.ui) this.ui.importSceneIntoWorkspaces('blender', scene, false);
+            return { summary: `Bell |Φ+⟩ S=${s.toFixed(3)} bits (${scene.objects.length} PBR objs)`, pointsCount: scene.objects.length };
           }
           const n = Math.max(1, Math.min(120, Math.round(steps)));
           const tdse = new Schrodinger1DSim(120, -8, 8);
           tdse.potentialKind = 'barrier_tunneling';
           tdse.resetWavepacket(-3.0, 0.75, 5.2);
           for (let i = 0; i < n; i++) tdse.step(0.015);
-          const pts: Array<[number, number, number]> = [];
-          for (let i = 0; i < tdse.n; i++) {
-            const x = tdse.xMin + i * tdse.dx;
-            const re = tdse.psiRe[i];
-            const im = tdse.psiIm[i];
-            pts.push([x * 0.22, (re * re + im * im) * 1.4, Math.atan2(im, re) * 0.08]);
-          }
-          this.handleProjectPhysicsTo3D('Quantum_TDSE_Barrier', pts, '#a855f7');
+          const validLab = (labId === 'tdse' ? 'schrodinger' : (labId as AllQuantumLabId)) || 'schrodinger';
+          const scene = exportQuantumLabToScene3D({ labId: validLab, schrodinger: tdse });
+          if (this.ui) this.ui.importSceneIntoWorkspaces('blender', scene, false);
           const tel = tdse.getTelemetry();
-          return { summary: `TDSE norm=${tel.norm.toFixed(4)} T=${(tel.transmissionProb * 100).toFixed(1)}%`, pointsCount: pts.length };
+          return { summary: `TDSE norm=${tel.norm.toFixed(4)} T=${(tel.transmissionProb * 100).toFixed(1)}% (${scene.objects.length} PBR objs)`, pointsCount: scene.objects.length };
         },
         prepareBellState: () => {
           const qc = new QuantumCircuitSim(2);
@@ -8789,7 +9136,7 @@ class BlenderXRScene extends xb.Script {
     };
 
     const applyToMeshes = (obj: THREE.Object3D) => {
-      if (obj.userData?.isHitProxy || obj.userData?.isGizmoVisual) return;
+      if (obj.userData?.isHitProxy || obj.userData?.isGizmoVisual || obj.userData?.isContactShadow || obj.userData?.isOpticsEffect) return;
       if (isDayNightInternalOverlayMesh(obj)) return;
       if (obj instanceof THREE.Mesh && (obj as THREE.Object3D) !== this.gridFloor && obj !== this.contactShadow) {
         if (Array.isArray(obj.material)) {
@@ -10635,6 +10982,7 @@ class BlenderXRScene extends xb.Script {
   }
 
   private async handleNewScene() {
+    this.clearExportedSceneAtmosphere();
     this.deleteSceneObjects(this.sceneObjects.map((s) => s.meshRef));
     this.linkedRedstoneGroup = null;
     this.linkedRedstoneItemId = null;
@@ -13704,6 +14052,34 @@ class BlenderXRScene extends xb.Script {
         this.blenderRedstoneBridge.step(plan.redstoneSteps);
       }
       this.handleRedstoneSyncTo3D();
+    }
+    if (this.ui && sceneId !== 'rs_logic_lamp') {
+      let exportedScene: SceneDescription3D | null = null;
+      if (sceneId === 'cloth_wind_collider' || sceneId === 'ocean_gerstner_foam' || sceneId === 'gas_fire_plume') {
+        const sim = new BlenderSimSuiteController();
+        sim.activeKind = sceneId === 'cloth_wind_collider' ? 'cloth' : sceneId === 'ocean_gerstner_foam' ? 'ocean' : 'fluid_gas';
+        sim.applyRedstoneSignal(sceneId === 'cloth_wind_collider' ? 9 : sceneId === 'ocean_gerstner_foam' ? 11 : 12);
+        const steps = sceneId === 'cloth_wind_collider' ? 36 : sceneId === 'ocean_gerstner_foam' ? 28 : 32;
+        for (let i = 0; i < steps; i++) sim.step(0.018);
+        exportedScene = exportBlenderSimToScene3D(sim);
+      } else if (sceneId === 'quantum_bell_tunnel') {
+        const tdse = new Schrodinger1DSim(120, -8, 8);
+        tdse.potentialKind = 'barrier_tunneling';
+        tdse.resetWavepacket(-3.0, 0.75, 5.2);
+        for (let i = 0; i < 24; i++) tdse.step(0.015);
+        exportedScene = exportQuantumLabToScene3D({ labId: 'schrodinger', schrodinger: tdse });
+      } else if (sceneId === 'classical_nbody_orrery') {
+        const nb = new NBodyGravitationSim();
+        for (let i = 0; i < 60; i++) nb.step(0.015);
+        exportedScene = exportClassicalLabToScene3D({ labId: 'nbody', nbody: nb });
+      }
+      if (exportedScene) {
+        this.ui.importSceneIntoWorkspaces('blender', exportedScene, true);
+        const msg = `Built 3D PBR scene: ${plan.label} (${exportedScene.objects.length} objs · ${plan.summary})`;
+        this.viewportGizmo?.showFramedNotification(msg);
+        this.markSceneDirty();
+        return { ok: true, summary: msg };
+      }
     }
     for (const proj of plan.projections) {
       this.handleProjectPhysicsTo3D(proj.title, proj.points, proj.colorHex);

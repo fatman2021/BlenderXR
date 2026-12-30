@@ -16,6 +16,9 @@
  * 11. collision_deflector— Permeability, stickiness, damping, friction & kill-particles response
  * 12. ocean              — Multi-octave Gerstner wave spectrum, choppiness, wind & foam crest mask
  * 13. geo_nodes_sim      — Geometry Nodes Simulation Zone iterative attribute/velocity/curl solver
+ * 14. fracture_destruction — Pre-fractured Voronoi monolith with breakable strain/glue constraints
+ * 15. granular_mpm       — Granular MPM/DEM sand/snow/mud particles with cohesion & Coulomb friction
+ * 16. articulated_robotics — 3-link reduced-coordinate revolute arm (zero joint drift) + PD control
  */
 
 export type BlenderSimKind =
@@ -31,7 +34,10 @@ export type BlenderSimKind =
   | 'force_fields'
   | 'collision_deflector'
   | 'ocean'
-  | 'geo_nodes_sim';
+  | 'geo_nodes_sim'
+  | 'fracture_destruction'
+  | 'granular_mpm'
+  | 'articulated_robotics';
 
 export const BLENDER_SIM_CATALOG: Array<{
   id: BlenderSimKind;
@@ -52,6 +58,9 @@ export const BLENDER_SIM_CATALOG: Array<{
   { id: 'collision_deflector', label: 'Collision / Deflector', category: 'Fields', color: '#f43f5e' },
   { id: 'ocean', label: 'Ocean (Gerstner Spectrum)', category: 'Surface', color: '#0284c7' },
   { id: 'geo_nodes_sim', label: 'Geometry Nodes Sim Zone', category: 'Nodes', color: '#4ade80' },
+  { id: 'fracture_destruction', label: 'Fracture & Destruction (Voronoi)', category: 'Solid', color: '#fb7185' },
+  { id: 'granular_mpm', label: 'Granular / MPM (Sand & Snow)', category: 'Continuum', color: '#eab308' },
+  { id: 'articulated_robotics', label: 'Articulated Robotics (Reduced)', category: 'Robotics', color: '#14b8a6' },
 ];
 
 export type ForceFieldType =
@@ -1505,6 +1514,438 @@ export class GeoNodesSimZone {
 }
 
 // =============================================================================
+// 14. FRACTURE & DESTRUCTION (Pre-Fractured Voronoi Chunks + Glue Constraints)
+// =============================================================================
+
+export interface FractureChunk {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  wx: number;
+  wy: number;
+  wz: number;
+  size: number;
+  broken: boolean;
+}
+
+export interface GlueConstraint {
+  a: number;
+  b: number;
+  restDist: number;
+  strain: number;
+  intact: boolean;
+}
+
+export class FractureDestructionSim {
+  public chunks: FractureChunk[] = [];
+  public glue: GlueConstraint[] = [];
+  public impactForce = 6.5;
+  public breakThreshold = 0.22;
+  public gravity = -9.81;
+  public restitution = 0.34;
+  public time = 0;
+  public detonated = false;
+
+  constructor() {
+    this.reset();
+  }
+
+  public reset() {
+    this.time = 0;
+    this.detonated = false;
+    this.chunks = [];
+    this.glue = [];
+    const nx = 3, ny = 3, nz = 2;
+    const dx = 0.36, dy = 0.36, dz = 0.36;
+    let id = 0;
+    for (let iy = 0; iy < ny; iy++) {
+      for (let ix = 0; ix < nx; ix++) {
+        for (let iz = 0; iz < nz; iz++) {
+          const jitterX = (hash3(ix, iy, iz) - 0.5) * 0.05;
+          const jitterZ = (hash3(iz, ix, iy) - 0.5) * 0.05;
+          this.chunks.push({
+            id: id++,
+            x: (ix - 1) * dx + jitterX,
+            y: 0.22 + iy * dy,
+            z: (iz - 0.5) * dz + jitterZ,
+            vx: 0,
+            vy: 0,
+            vz: 0,
+            rx: 0,
+            ry: 0,
+            rz: 0,
+            wx: 0,
+            wy: 0,
+            wz: 0,
+            size: 0.16,
+            broken: false,
+          });
+        }
+      }
+    }
+    for (let i = 0; i < this.chunks.length; i++) {
+      for (let j = i + 1; j < this.chunks.length; j++) {
+        const a = this.chunks[i];
+        const b = this.chunks[j];
+        const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+        if (d < 0.5) {
+          this.glue.push({ a: i, b: j, restDist: d, strain: 0, intact: true });
+        }
+      }
+    }
+  }
+
+  public triggerImpact(forceOverride?: number) {
+    const f = forceOverride ?? this.impactForce;
+    this.detonated = true;
+    const cx = 0, cy = 0.56, cz = 0;
+    for (const c of this.chunks) {
+      const dx = c.x - cx;
+      const dy = c.y - cy;
+      const dz = c.z - cz;
+      const d = Math.max(0.18, Math.hypot(dx, dy, dz));
+      const impulse = f / (0.65 + d * 1.15);
+      c.vx += (dx / d) * impulse * 0.65 + (hash3(c.id, 1, this.time) - 0.5) * impulse * 0.2;
+      c.vy += Math.abs(dy / d) * impulse * 0.55 + impulse * 0.28;
+      c.vz += (dz / d) * impulse * 0.65 + (hash3(c.id, 2, this.time) - 0.5) * impulse * 0.2;
+      c.wx += (hash3(c.id, 3, 1) - 0.5) * impulse * 1.5;
+      c.wy += (hash3(c.id, 4, 1) - 0.5) * impulse * 1.5;
+      c.wz += (hash3(c.id, 5, 1) - 0.5) * impulse * 1.5;
+    }
+  }
+
+  public get brokenCount(): number {
+    let n = 0;
+    for (const g of this.glue) if (!g.intact) n++;
+    return n;
+  }
+
+  public step(dt = 0.016) {
+    const h = Math.max(1e-4, Math.min(0.03, dt));
+    // Auto-detonate slightly after start only if impulse is clearly above break threshold
+    if (!this.detonated && this.time > 0.35 && this.impactForce > this.breakThreshold * 18) {
+      this.triggerImpact();
+    }
+
+    for (const c of this.chunks) {
+      // Only fall freely if at least one adjacent glue constraint snapped or chunk is free
+      const isBound = this.glue.some((g) => g.intact && (g.a === c.id || g.b === c.id));
+      if (!isBound || this.detonated) {
+        c.vy += this.gravity * h;
+      }
+      c.x += c.vx * h;
+      c.y += c.vy * h;
+      c.z += c.vz * h;
+      c.rx += c.wx * h;
+      c.ry += c.wy * h;
+      c.rz += c.wz * h;
+
+      // Floor collision & Coulomb-like friction
+      const floorY = c.size;
+      if (c.y < floorY) {
+        c.y = floorY;
+        if (Math.abs(c.vy) > 0.15) {
+          c.vy = -c.vy * this.restitution;
+        } else {
+          c.vy = 0;
+        }
+        c.vx *= 0.86;
+        c.vz *= 0.86;
+        c.wx *= 0.84;
+        c.wy *= 0.84;
+        c.wz *= 0.84;
+      }
+
+      // Loose containment bounds so fragments stay in camera frame
+      if (Math.abs(c.x) > 1.75) {
+        c.x = Math.sign(c.x) * 1.75;
+        c.vx *= -0.4;
+      }
+      if (Math.abs(c.z) > 1.75) {
+        c.z = Math.sign(c.z) * 1.75;
+        c.vz *= -0.4;
+      }
+    }
+
+    // Evaluate glue / strain constraints & break above threshold
+    for (const g of this.glue) {
+      if (!g.intact) continue;
+      const a = this.chunks[g.a];
+      const b = this.chunks[g.b];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const dz = b.z - a.z;
+      const d = Math.max(1e-5, Math.hypot(dx, dy, dz));
+      const strain = Math.abs(d - g.restDist) / Math.max(0.1, g.restDist);
+      g.strain = strain;
+      if (strain > this.breakThreshold) {
+        g.intact = false;
+        a.broken = true;
+        b.broken = true;
+      } else {
+        const corr = (d - g.restDist) * 0.35;
+        const nx = dx / d, ny = dy / d, nz = dz / d;
+        a.x += nx * corr; a.y += ny * corr; a.z += nz * corr;
+        b.x -= nx * corr; b.y -= ny * corr; b.z -= nz * corr;
+        const dvx = (b.vx - a.vx) * 0.12;
+        const dvy = (b.vy - a.vy) * 0.12;
+        const dvz = (b.vz - a.vz) * 0.12;
+        a.vx += dvx; a.vy += dvy; a.vz += dvz;
+        b.vx -= dvx; b.vy -= dvy; b.vz -= dvz;
+      }
+    }
+
+    // Light chunk-chunk separation collision
+    for (let i = 0; i < this.chunks.length; i++) {
+      for (let j = i + 1; j < this.chunks.length; j++) {
+        const a = this.chunks[i];
+        const b = this.chunks[j];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dz = b.z - a.z;
+        const d = Math.hypot(dx, dy, dz);
+        const minD = (a.size + b.size) * 0.92;
+        if (d > 1e-5 && d < minD) {
+          const push = (minD - d) * 0.5;
+          const nx = dx / d, ny = dy / d, nz = dz / d;
+          a.x -= nx * push; a.y -= ny * push; a.z -= nz * push;
+          b.x += nx * push; b.y += ny * push; b.z += nz * push;
+        }
+      }
+    }
+
+    this.time += h;
+  }
+
+  public getTelemetry(): string {
+    return `Voronoi · Chunks=${this.chunks.length} · Glue=${this.glue.length - this.brokenCount}/${this.glue.length} · Broken=${this.brokenCount} · Imp=${this.impactForce.toFixed(1)}`;
+  }
+}
+
+// =============================================================================
+// 15. GRANULAR / MPM / DEM (Sand, Snow & Mud with Cohesion & Friction Angle)
+// =============================================================================
+
+export interface GranularGrain {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  radius: number;
+}
+
+export class GranularMpmSim {
+  public grains: GranularGrain[] = [];
+  public cohesion = 0.25;
+  public friction = 0.62;
+  public gravity = -9.81;
+  public time = 0;
+
+  constructor(count = 64) {
+    this.reset(count);
+  }
+
+  public reset(count = 64) {
+    this.time = 0;
+    this.grains = [];
+    for (let i = 0; i < count; i++) {
+      const layer = Math.floor(i / 16);
+      const idx = i % 16;
+      const gx = idx % 4;
+      const gz = Math.floor(idx / 4);
+      const jx = (hash3(i, 1, 7) - 0.5) * 0.08;
+      const jz = (hash3(i, 2, 9) - 0.5) * 0.08;
+      this.grains.push({
+        x: (gx - 1.5) * 0.24 + jx,
+        y: 0.72 + layer * 0.26,
+        z: (gz - 1.5) * 0.24 + jz,
+        vx: (hash3(i, 3, 5) - 0.5) * 0.2,
+        vy: 0,
+        vz: (hash3(i, 4, 3) - 0.5) * 0.2,
+        radius: 0.095,
+      });
+    }
+  }
+
+  public step(dt = 0.016) {
+    const h = Math.max(1e-4, Math.min(0.025, dt));
+    const n = this.grains.length;
+
+    // Gravity integration
+    for (let i = 0; i < n; i++) {
+      const g = this.grains[i];
+      g.vy += this.gravity * h;
+      g.vx *= 0.992;
+      g.vz *= 0.992;
+    }
+
+    // MPM/DEM short-range pressure repulsion + cohesion + tangential Coulomb friction
+    for (let i = 0; i < n; i++) {
+      const a = this.grains[i];
+      for (let j = i + 1; j < n; j++) {
+        const b = this.grains[j];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dz = b.z - a.z;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        const minD = a.radius + b.radius;
+        const cohD = minD * 1.48;
+        if (d2 > 1e-8 && d2 < cohD * cohD) {
+          const d = Math.sqrt(d2);
+          const nx = dx / d, ny = dy / d, nz = dz / d;
+          if (d < minD) {
+            const overlap = minD - d;
+            const push = overlap * 0.42;
+            a.x -= nx * push; a.y -= ny * push; a.z -= nz * push;
+            b.x += nx * push; b.y += ny * push; b.z += nz * push;
+
+            const rvx = b.vx - a.vx;
+            const rvy = b.vy - a.vy;
+            const rvz = b.vz - a.vz;
+            const vn = rvx * nx + rvy * ny + rvz * nz;
+            if (vn < 0) {
+              const imp = -vn * 0.46;
+              a.vx -= nx * imp; a.vy -= ny * imp; a.vz -= nz * imp;
+              b.vx += nx * imp; b.vy += ny * imp; b.vz += nz * imp;
+              // Tangential friction
+              const tvx = rvx - vn * nx;
+              const tvy = rvy - vn * ny;
+              const tvz = rvz - vn * nz;
+              const fScale = Math.min(0.45, this.friction * 0.35);
+              a.vx += tvx * fScale; a.vy += tvy * fScale; a.vz += tvz * fScale;
+              b.vx -= tvx * fScale; b.vy -= tvy * fScale; b.vz -= tvz * fScale;
+            }
+          } else if (this.cohesion > 0.01) {
+            const pull = this.cohesion * (1 - (d - minD) / (cohD - minD)) * 2.4 * h;
+            a.vx += nx * pull; a.vy += ny * pull; a.vz += nz * pull;
+            b.vx -= nx * pull; b.vy -= ny * pull; b.vz -= nz * pull;
+          }
+        }
+      }
+    }
+
+    // Advect + floor & containment walls
+    for (let i = 0; i < n; i++) {
+      const g = this.grains[i];
+      g.x += g.vx * h;
+      g.y += g.vy * h;
+      g.z += g.vz * h;
+
+      if (g.y < g.radius) {
+        g.y = g.radius;
+        if (g.vy < 0) g.vy *= -0.14;
+        const damp = Math.max(0.55, 1 - this.friction * 0.38);
+        g.vx *= damp;
+        g.vz *= damp;
+      }
+      if (Math.abs(g.x) > 1.32) {
+        g.x = Math.sign(g.x) * 1.32;
+        g.vx *= -0.25;
+      }
+      if (Math.abs(g.z) > 1.32) {
+        g.z = Math.sign(g.z) * 1.32;
+        g.vz *= -0.25;
+      }
+    }
+    this.time += h;
+  }
+
+  public getPileHeight(): number {
+    let maxY = 0;
+    for (const g of this.grains) if (g.y > maxY) maxY = g.y;
+    return maxY;
+  }
+
+  public getTelemetry(): string {
+    return `MPM/DEM · Grains=${this.grains.length} · Cohesion=${this.cohesion.toFixed(2)} · μ=${this.friction.toFixed(2)} · H=${this.getPileHeight().toFixed(2)}m`;
+  }
+}
+
+// =============================================================================
+// 16. ARTICULATED ROBOTICS (3-Link Reduced-Coordinate Revolute Arm)
+// =============================================================================
+
+export class ArticulatedRoboticsSim {
+  public readonly linkLengths: readonly [number, number, number] = [0.72, 0.56, 0.42];
+  public q: [number, number, number] = [0.45, -0.55, 0.65];
+  public dq: [number, number, number] = [0, 0, 0];
+  public targetQ: [number, number, number] = [0.9, -0.35, 0.5];
+  public kp = 26;
+  public kd = 6.5;
+  public baseAngle = 0;
+  public autoSweep = true;
+  public time = 0;
+
+  public reset() {
+    this.time = 0;
+    this.q = [0.45, -0.55, 0.65];
+    this.dq = [0, 0, 0];
+    this.targetQ = [0.9, -0.35, 0.5];
+    this.baseAngle = 0;
+  }
+
+  public step(dt = 0.016) {
+    const h = Math.max(1e-4, Math.min(0.025, dt));
+    if (this.autoSweep) {
+      this.targetQ = [
+        0.72 + Math.sin(this.time * 1.1) * 0.42,
+        -0.55 + Math.cos(this.time * 0.9) * 0.48,
+        0.45 + Math.sin(this.time * 1.7) * 0.55,
+      ];
+      this.baseAngle = Math.sin(this.time * 0.45) * 0.4;
+    }
+
+    // Reduced-coordinate PD torque integration (guarantees exact constant link lengths / zero drift)
+    const inertia = [1.4, 0.85, 0.45];
+    const g = 9.81;
+    const gScale = 0.08;
+    for (let i = 0; i < 3; i++) {
+      const err = this.targetQ[i] - this.q[i];
+      const gravTorque = -g * gScale * Math.sin(this.q[i]);
+      const torque = this.kp * err - this.kd * this.dq[i] + gravTorque;
+      const ddq = torque / inertia[i];
+      this.dq[i] += ddq * h;
+      this.q[i] += this.dq[i] * h;
+      // Soft joint angle limits
+      this.q[i] = Math.max(-2.2, Math.min(2.2, this.q[i]));
+    }
+    this.time += h;
+  }
+
+  /** Exact Forward Kinematics returning Base + 3 joint/end-effector 3D points. */
+  public getJointPositions(): Array<[number, number, number]> {
+    const cy = Math.cos(this.baseAngle);
+    const sy = Math.sin(this.baseAngle);
+    let r = 0;
+    let y = 0.22;
+    let ang = 0;
+    const pts: Array<[number, number, number]> = [[0, y, 0]];
+    for (let i = 0; i < 3; i++) {
+      ang += this.q[i];
+      r += Math.sin(ang) * this.linkLengths[i];
+      y += Math.cos(ang) * this.linkLengths[i];
+      pts.push([r * cy, y, r * sy]);
+    }
+    return pts;
+  }
+
+  public getTelemetry(): string {
+    const pts = this.getJointPositions();
+    const ee = pts[3];
+    return `Reduced MBD · q=[${this.q.map((v) => v.toFixed(2)).join(', ')}] · EE=(${ee[0].toFixed(2)}, ${ee[1].toFixed(2)}, ${ee[2].toFixed(2)}) · Kp=${this.kp.toFixed(0)}`;
+  }
+}
+
+// =============================================================================
 // UNIFIED CONTROLLER (Shared across Blender XR, Physics Playground & Redstone Lab)
 // =============================================================================
 
@@ -1523,6 +1964,9 @@ export class BlenderSimSuiteController {
   public deflector = new CollisionDeflectorSim();
   public ocean = new OceanSim();
   public geoNodes = new GeoNodesSimZone();
+  public fracture = new FractureDestructionSim();
+  public granular = new GranularMpmSim();
+  public robotics = new ArticulatedRoboticsSim();
 
   public step(dt = 0.016) {
     switch (this.activeKind) {
@@ -1539,6 +1983,9 @@ export class BlenderSimSuiteController {
       case 'collision_deflector': this.deflector.step(dt); break;
       case 'ocean': this.ocean.step(dt); break;
       case 'geo_nodes_sim': this.geoNodes.step(dt); break;
+      case 'fracture_destruction': this.fracture.step(dt); break;
+      case 'granular_mpm': this.granular.step(dt); break;
+      case 'articulated_robotics': this.robotics.step(dt); break;
     }
   }
 
@@ -1557,6 +2004,9 @@ export class BlenderSimSuiteController {
       case 'collision_deflector': this.deflector.reset(); break;
       case 'ocean': this.ocean.reset(); break;
       case 'geo_nodes_sim': this.geoNodes.reset(); break;
+      case 'fracture_destruction': this.fracture.reset(); break;
+      case 'granular_mpm': this.granular.reset(); break;
+      case 'articulated_robotics': this.robotics.reset(); break;
     }
   }
 
@@ -1570,6 +2020,10 @@ export class BlenderSimSuiteController {
     this.ocean.windSpeed = 4.0 + s * 14.0;
     this.force.strength = 0.8 + s * 6.0;
     this.geoNodes.curlStrength = 0.6 + s * 4.2;
+    this.fracture.impactForce = 2.0 + s * 10.0;
+    if (s > 0.75 && !this.fracture.detonated) this.fracture.triggerImpact();
+    this.robotics.targetQ[0] = -0.6 + s * 1.8;
+    this.robotics.targetQ[1] = -0.9 + s * 1.4;
   }
 
   public getTelemetry(): string {
@@ -1587,6 +2041,9 @@ export class BlenderSimSuiteController {
       case 'collision_deflector': return this.deflector.getTelemetry();
       case 'ocean': return this.ocean.getTelemetry();
       case 'geo_nodes_sim': return this.geoNodes.getTelemetry();
+      case 'fracture_destruction': return this.fracture.getTelemetry();
+      case 'granular_mpm': return this.granular.getTelemetry();
+      case 'articulated_robotics': return this.robotics.getTelemetry();
     }
   }
 
@@ -1639,6 +2096,12 @@ export class BlenderSimSuiteController {
       }
     } else if (this.activeKind === 'geo_nodes_sim') {
       for (const p of this.geoNodes.particles) points.push([p.x, p.y, p.z]);
+    } else if (this.activeKind === 'fracture_destruction') {
+      for (const c of this.fracture.chunks) points.push([c.x, c.y, c.z]);
+    } else if (this.activeKind === 'granular_mpm') {
+      for (const g of this.granular.grains) points.push([g.x, g.y, g.z]);
+    } else if (this.activeKind === 'articulated_robotics') {
+      for (const pt of this.robotics.getJointPositions()) points.push(pt);
     }
     return { title: `Sim_${this.activeKind}`, colorHex: meta.color, points };
   }

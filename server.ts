@@ -15,16 +15,17 @@ import {
 } from './src/voiceCasting.ts';
 import {
   AI_FORMAT_SPECS,
+  analyzeSceneComplexity,
   isValidAiFormat,
   stripMarkdownCodeFence,
   type AiArtifactFormat,
 } from './src/aiContentEngine.ts';
 
-const GEMINI_CONTENT_MODEL = 'gemini-helium';
+const GEMINI_CONTENT_MODEL = 'gemini-3.5-flash-lite';
 const MAX_AI_PROMPT_LEN = 32_000;
 const MAX_AI_CONTENT_LEN = 600_000;
 const MAX_AI_REQ_PER_MIN = 20;
-const GEMINI_TIMEOUT_MS = 45_000;
+const GEMINI_TIMEOUT_MS = 75_000;
 const aiRateBuckets = new Map<string, number[]>();
 
 let cachedGeminiClient: GoogleGenAI | null = null;
@@ -58,7 +59,7 @@ function buildSystemInstruction(format: AiArtifactFormat, task: 'create' | 'edit
   const spec = AI_FORMAT_SPECS[format];
   const base = `You are a precision code and content generator inside Blender XR Studio. Task: ${task} a complete, ready-to-use ${spec.label} (.${spec.extension}) artifact.`;
   if (format === 'json') {
-    return `${base} Return ONLY valid JSON matching {"objects":[{"type":"cube"|"sphere"|"cylinder"|"cone"|"torus"|"plane","name":"string","position":[x,y,z],"scale":[sx,sy,sz],"color":"#RRGGBB"}]} unless the user explicitly asks for another JSON schema. Do NOT wrap output in markdown fences.`;
+    return `${base} Return ONLY valid JSON matching the unified SceneDescription3D schema {"title","summary","environment","objects":[{"name","type","pos":[x,y,z],"rot":[dx,dy,dz],"scale":[sx,sy,sz],"material":{"colorHex":"#RRGGBB","metalness":0.2,"roughness":0.5,"texture":"none"},"grounded":true,"physics":{"bodyType":"dynamic"|"fixed","mass":1,"friction":0.55,"restitution":0.25}}]} (or the exact schema requested by the user). Support simple 1-object scenes cleanly with zero filler and ultra-complex scenes up to 160 objects using compact JSON. Do NOT wrap output in markdown fences.`;
   }
   if (format === 'svg') {
     return `${base} Return ONLY a complete, self-contained <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">...</svg> document with rich vector shapes and gradients. No <script> tags. No markdown fences.`;
@@ -72,7 +73,18 @@ function buildSystemInstruction(format: AiArtifactFormat, task: 'create' | 'edit
   return `${base} Return ONLY the raw executable ${spec.label} source code with zero conversational preamble and zero markdown code fences.`;
 }
 
-async function runGeminiInteraction(input: string, systemInstruction: string): Promise<{ text: string; model: string }> {
+interface GeminiInteractionOptions {
+  thinkingLevel?: 'minimal' | 'low' | 'medium' | 'high';
+  seed?: number;
+  responseFormat?: Record<string, unknown>;
+  timeoutMs?: number;
+}
+
+async function runGeminiInteraction(
+  input: string,
+  systemInstruction: string,
+  options?: GeminiInteractionOptions
+): Promise<{ text: string; model: string }> {
   const ai = getGeminiClient();
   if (!ai) {
     const err = new Error(
@@ -82,18 +94,35 @@ async function runGeminiInteraction(input: string, systemInstruction: string): P
     throw err;
   }
 
+  const effectiveTimeoutMs = options?.timeoutMs ?? GEMINI_TIMEOUT_MS;
   let lastErr: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
+      const generationConfig: Record<string, unknown> = {};
+      if (options?.thinkingLevel) generationConfig.thinking_level = options.thinkingLevel;
+      if (typeof options?.seed === 'number' && Number.isFinite(options.seed) && options.seed > 0) {
+        generationConfig.seed = Math.floor(options.seed) % 2147483000;
+      }
+      const reqPayload: Record<string, unknown> = {
+        model: GEMINI_CONTENT_MODEL,
+        input,
+        system_instruction: systemInstruction,
+        store: false,
+      };
+      if (Object.keys(generationConfig).length > 0) {
+        reqPayload.generation_config = generationConfig;
+      }
+      if (options?.responseFormat) {
+        reqPayload.response_format = options.responseFormat;
+      }
+
       const interaction = await Promise.race([
-        ai.interactions.create({
-          model: GEMINI_CONTENT_MODEL,
-          input,
-          system_instruction: systemInstruction,
-          store: false,
-        }),
+        ai.interactions.create(reqPayload as unknown as Parameters<typeof ai.interactions.create>[0]),
         new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('Gemini request timed out after 45s.')), GEMINI_TIMEOUT_MS)
+          setTimeout(
+            () => reject(new Error(`Gemini request timed out after ${Math.round(effectiveTimeoutMs / 1000)}s.`)),
+            effectiveTimeoutMs
+          )
         ),
       ]);
       const text = interaction.output_text ?? '';
@@ -819,6 +848,156 @@ async function startServer(): Promise<void> {
     });
   });
 
+  const SCENE_3D_RESPONSE_SCHEMA = {
+    type: 'object',
+    properties: {
+      title: { type: 'string' },
+      summary: { type: 'string' },
+      environment: {
+        type: 'string',
+        enum: ['outdoor_day', 'sunset', 'night', 'storm', 'studio', 'interior', 'underwater', 'space'],
+      },
+      aspectRatio: { type: 'string' },
+      sky: {
+        type: 'object',
+        properties: {
+          zenithHex: { type: 'string' },
+          horizonHex: { type: 'string' },
+          groundHex: { type: 'string' },
+          cloudDensity: { type: 'number' },
+          stars: { type: 'boolean' },
+        },
+        required: ['zenithHex', 'horizonHex', 'groundHex', 'cloudDensity', 'stars'],
+      },
+      fog: {
+        type: 'object',
+        properties: {
+          colorHex: { type: 'string' },
+          density: { type: 'number' },
+        },
+        required: ['colorHex', 'density'],
+      },
+      ground: {
+        type: 'object',
+        properties: {
+          type: { type: 'string' },
+          colorHex: { type: 'string' },
+          roughness: { type: 'number' },
+          waveHeight: { type: 'number' },
+          size: { type: 'number' },
+        },
+        required: ['type', 'colorHex', 'roughness', 'waveHeight', 'size'],
+      },
+      lighting: {
+        type: 'object',
+        properties: {
+          sunColorHex: { type: 'string' },
+          sunIntensity: { type: 'number' },
+          sunElevationDeg: { type: 'number' },
+          sunAzimuthDeg: { type: 'number' },
+          hemiSkyHex: { type: 'string' },
+          hemiGroundHex: { type: 'string' },
+          hemiIntensity: { type: 'number' },
+          ambientIntensity: { type: 'number' },
+          exposure: { type: 'number' },
+          pointLights: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                colorHex: { type: 'string' },
+                intensity: { type: 'number' },
+                pos: { type: 'array', items: { type: 'number' } },
+                distance: { type: 'number' },
+              },
+              required: ['colorHex', 'intensity', 'pos', 'distance'],
+            },
+          },
+        },
+        required: [
+          'sunColorHex',
+          'sunIntensity',
+          'sunElevationDeg',
+          'sunAzimuthDeg',
+          'hemiSkyHex',
+          'hemiGroundHex',
+          'hemiIntensity',
+          'ambientIntensity',
+          'exposure',
+          'pointLights',
+        ],
+      },
+      camera: {
+        type: 'object',
+        properties: {
+          position: { type: 'array', items: { type: 'number' } },
+          target: { type: 'array', items: { type: 'number' } },
+          fov: { type: 'number' },
+          motion: { type: 'string', enum: ['static', 'orbit', 'dolly', 'pan', 'crane'] },
+          orbitSpeed: { type: 'number' },
+        },
+        required: ['position', 'target', 'fov', 'motion', 'orbitSpeed'],
+      },
+      optics: {
+        type: 'object',
+        properties: {
+          focalMm: { type: 'number' },
+          anamorphicFlare: { type: 'boolean' },
+          godRays: { type: 'boolean' },
+          caustics: { type: 'boolean' },
+          bokeh: { type: 'boolean' },
+          sss: { type: 'boolean' },
+          bioluminescence: { type: 'boolean' },
+          eclipseHalo: { type: 'boolean' },
+        },
+      },
+      objects: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            name: { type: 'string' },
+            type: { type: 'string' },
+            pos: { type: 'array', items: { type: 'number' } },
+            rot: { type: 'array', items: { type: 'number' } },
+            scale: { type: 'array', items: { type: 'number' } },
+            material: {
+              type: 'object',
+              properties: {
+                colorHex: { type: 'string' },
+                metalness: { type: 'number' },
+                roughness: { type: 'number' },
+                emissiveHex: { type: 'string' },
+                emissiveIntensity: { type: 'number' },
+                clearcoat: { type: 'number' },
+                transmission: { type: 'number' },
+                opacity: { type: 'number' },
+                texture: { type: 'string' },
+              },
+              required: ['colorHex', 'metalness', 'roughness', 'texture'],
+            },
+            secondaryColorHex: { type: 'string' },
+            animation: { type: 'string' },
+            grounded: { type: 'boolean' },
+            repeatCount: { type: 'number' },
+            repeatSpread: { type: 'number' },
+            physics: {
+              type: 'object',
+              properties: {
+                bodyType: { type: 'string', enum: ['dynamic', 'fixed'] },
+                mass: { type: 'number' },
+                friction: { type: 'number' },
+                restitution: { type: 'number' },
+              },
+            },
+          },
+          required: ['name', 'type', 'pos', 'rot', 'scale', 'material', 'grounded'],
+        },
+      },
+    },
+    required: ['title', 'summary', 'environment', 'sky', 'fog', 'ground', 'lighting', 'camera', 'objects'],
+  };
+
   app.post('/api/ai/scene', aiJsonParser, async (req, res) => {
     const rl = checkAiRateLimit(req.ip || req.socket.remoteAddress || 'local');
     if (!rl.allowed) {
@@ -826,28 +1005,60 @@ async function startServer(): Promise<void> {
       res.status(429).json({ error: 'AI scene rate limit reached. Please retry shortly.' });
       return;
     }
-    const body = (req.body ?? {}) as { prompt?: unknown; mediaKind?: unknown };
+    const body = (req.body ?? {}) as { prompt?: unknown; mediaKind?: unknown; seed?: unknown };
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
     if (!prompt || prompt.length > MAX_AI_PROMPT_LEN) {
       res.status(400).json({ error: `"prompt" must be a non-empty string up to ${MAX_AI_PROMPT_LEN} chars.` });
       return;
     }
+    const rawSeed = typeof body.seed === 'number' && Number.isFinite(body.seed) && body.seed > 0 ? Math.floor(body.seed) : undefined;
     const mediaKind = body.mediaKind === 'video' ? 'video' : 'image';
+    const complexity = analyzeSceneComplexity(prompt);
     const systemInstruction = [
-      'You are a Principal Technical Artist and 3D Environment Architect inside Blender XR Studio.',
-      'Convert the user prompt (including very long, multi-subject, complex prompts) into a single valid JSON object matching the full SceneDescription3D PBR schema provided in the prompt.',
-      'Do NOT simplify to a flat {objects:[{type:"cube"...}]} schema. Include sky, fog, ground, lighting (with pointLights), camera (with motion), and 14 to 64 richly detailed, grounded, multi-part objects covering every landmark, architectural structure, prop, terrain feature, light source, vegetation cluster, and atmospheric cue mentioned.',
-      'Return ONLY the raw JSON object with zero markdown fences and zero conversational preamble.',
+      'You are a Principal Technical Artist, Cinematographer, and Physics Simulation Architect inside Blender XR Studio.',
+      'Stage subjects clearly with staggered non-overlapping footprints, frame them inside the lens frustum, pair warm key lighting with cool hemisphere fill for crisp shadows, and vary PBR roughness/metalness/transmission/clearcoat across adjacent surfaces.',
+      'Convert the user prompt (from a single simple primitive to an ultra-complex multi-subject scene or rigid-body simulation) into a single valid JSON object matching the full SceneDescription3D PBR schema.',
+      'Include sky, fog, ground, lighting, camera, optics, and optional per-object physics hints ({bodyType:"dynamic"|"fixed",mass,friction,restitution}).',
+      complexity.targetHint,
+      'Return ONLY the raw compact JSON object with zero markdown fences and zero conversational preamble.',
     ].join(' ');
     try {
-      const { text, model } = await runGeminiInteraction(prompt, systemInstruction);
-      const content = stripMarkdownCodeFence(text, 'json');
+      let result: { text: string; model: string };
+      try {
+        result = await runGeminiInteraction(prompt, systemInstruction, {
+          seed: rawSeed,
+          timeoutMs: complexity.timeoutMs,
+          responseFormat: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: SCENE_3D_RESPONSE_SCHEMA,
+          },
+        });
+      } catch (schemaErr) {
+        const msg = schemaErr instanceof Error ? schemaErr.message : String(schemaErr);
+        // Retry once with unconstrained JSON mode only for schema rejection errors
+        if (/schema|INVALID_ARGUMENT/i.test(msg) && !/API_KEY|PERMISSION/i.test(msg)) {
+          result = await runGeminiInteraction(prompt, systemInstruction, {
+            seed: rawSeed,
+            timeoutMs: complexity.timeoutMs,
+            responseFormat: {
+              type: 'text',
+              mime_type: 'application/json',
+            },
+          });
+        } else {
+          throw schemaErr;
+        }
+      }
+      const content = stripMarkdownCodeFence(result.text, 'json');
       res.status(200).json({
         title: prompt.slice(0, 140).trim(),
         mediaKind,
         format: 'json',
+        complexityTier: complexity.tier,
         content,
-        model,
+        model: result.model,
+        seed: rawSeed,
       });
     } catch (err) {
       sendGeminiError(res, err);
@@ -873,7 +1084,11 @@ async function startServer(): Promise<void> {
     }
     const format: AiArtifactFormat = body.format;
     try {
-      const { text, model } = await runGeminiInteraction(prompt, buildSystemInstruction(format, 'create'));
+      const opts: GeminiInteractionOptions | undefined =
+        format === 'json'
+          ? { responseFormat: { type: 'text', mime_type: 'application/json' } }
+          : undefined;
+      const { text, model } = await runGeminiInteraction(prompt, buildSystemInstruction(format, 'create'), opts);
       const content = stripMarkdownCodeFence(text, format);
       const title =
         typeof body.title === 'string' && body.title.trim()
@@ -910,7 +1125,11 @@ async function startServer(): Promise<void> {
     const format: AiArtifactFormat = body.format;
     try {
       const prompt = `Existing ${AI_FORMAT_SPECS[format].label} artifact:\n\n${contentIn}\n\nEdit instruction:\n${instruction}`;
-      const { text, model } = await runGeminiInteraction(prompt, buildSystemInstruction(format, 'edit'));
+      const opts: GeminiInteractionOptions | undefined =
+        format === 'json'
+          ? { responseFormat: { type: 'text', mime_type: 'application/json' } }
+          : undefined;
+      const { text, model } = await runGeminiInteraction(prompt, buildSystemInstruction(format, 'edit'), opts);
       const content = stripMarkdownCodeFence(text, format);
       res.status(200).json({ format, content, model });
     } catch (err) {
@@ -966,7 +1185,11 @@ async function startServer(): Promise<void> {
       extra ? `\nMerge direction: ${extra}` : ''
     }\n\n${segments.join('\n\n')}`;
     try {
-      const { text, model } = await runGeminiInteraction(prompt, buildSystemInstruction(targetFormat, 'merge'));
+      const opts: GeminiInteractionOptions | undefined =
+        targetFormat === 'json'
+          ? { responseFormat: { type: 'text', mime_type: 'application/json' } }
+          : undefined;
+      const { text, model } = await runGeminiInteraction(prompt, buildSystemInstruction(targetFormat, 'merge'), opts);
       const content = stripMarkdownCodeFence(text, targetFormat);
       const title =
         typeof body.title === 'string' && body.title.trim()
@@ -980,7 +1203,7 @@ async function startServer(): Promise<void> {
 
   if (!isProduction) {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, allowedHosts: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);

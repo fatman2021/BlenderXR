@@ -14,6 +14,15 @@
 
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import type { SceneDescription3D, SceneObject3D } from './procedural3dSceneBuilder';
+import { computeBalancedPbrLighting } from './sceneUniquenessEngine';
+import {
+  RESEARCH_LAB_IDS,
+  exportClassicalLabToScene3D,
+  exportQuantumLabToScene3D,
+  type AllClassicalLabId,
+  type AllQuantumLabId,
+} from './physicsSceneExporter';
 import {
   computeChshBell,
   computeOptics,
@@ -226,6 +235,10 @@ export class UnifiedPhysics3DRenderer {
   private benchTextures: ReturnType<typeof createOpticalBenchTextures>;
   private glowTex: THREE.CanvasTexture;
   private floorMesh: THREE.Mesh;
+  private hemiLight!: THREE.HemisphereLight;
+  private keyLight!: THREE.DirectionalLight;
+  private rimLight!: THREE.DirectionalLight;
+  private fillLight!: THREE.PointLight;
   private labGroup = new THREE.Group();
   private activeKey = '';
   private activeHydKey = '';
@@ -284,7 +297,7 @@ export class UnifiedPhysics3DRenderer {
     this.renderer.setSize(canvas.width || 300, canvas.height || 200, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 0.82;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -295,37 +308,40 @@ export class UnifiedPhysics3DRenderer {
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
     this.envTex = this.pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environment = this.envTex;
+    if ('environmentIntensity' in this.scene) {
+      (this.scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = 0.34;
+    }
 
     this.camera = new THREE.PerspectiveCamera(42, (canvas.width || 300) / Math.max(1, canvas.height || 200), 0.05, 120);
     this.camera.position.set(3.2, 2.5, 4.4);
     this.camera.lookAt(this.lookAtTarget);
 
-    // 3-Point Laboratory Lighting Rig
-    const hemi = new THREE.HemisphereLight('#c8dcff', '#1b2230', 0.95);
-    this.scene.add(hemi);
+    // 3-Point Laboratory Lighting Rig (balanced to prevent white-wash)
+    this.hemiLight = new THREE.HemisphereLight('#c8dcff', '#1b2230', 0.48);
+    this.scene.add(this.hemiLight);
 
-    const key = new THREE.DirectionalLight('#fff2dc', 2.4);
-    key.position.set(6, 9, 5);
+    this.keyLight = new THREE.DirectionalLight('#fff2dc', 1.85);
+    this.keyLight.position.set(6, 9, 5);
     if (!this.isSoftwareGl) {
-      key.castShadow = true;
-      key.shadow.mapSize.set(1024, 1024);
-      key.shadow.camera.near = 1;
-      key.shadow.camera.far = 26;
-      key.shadow.camera.left = -5;
-      key.shadow.camera.right = 5;
-      key.shadow.camera.top = 5;
-      key.shadow.camera.bottom = -5;
-      key.shadow.bias = -0.0005;
+      this.keyLight.castShadow = true;
+      this.keyLight.shadow.mapSize.set(1024, 1024);
+      this.keyLight.shadow.camera.near = 1;
+      this.keyLight.shadow.camera.far = 26;
+      this.keyLight.shadow.camera.left = -5;
+      this.keyLight.shadow.camera.right = 5;
+      this.keyLight.shadow.camera.top = 5;
+      this.keyLight.shadow.camera.bottom = -5;
+      this.keyLight.shadow.bias = -0.0005;
     }
-    this.scene.add(key);
+    this.scene.add(this.keyLight);
 
-    const rim = new THREE.DirectionalLight('#60a5fa', 1.15);
-    rim.position.set(-5, 4, -6);
-    this.scene.add(rim);
+    this.rimLight = new THREE.DirectionalLight('#60a5fa', 0.55);
+    this.rimLight.position.set(-5, 4, -6);
+    this.scene.add(this.rimLight);
 
-    const fill = new THREE.PointLight('#a78bfa', 0.95, 16, 2.0);
-    fill.position.set(-3.8, 3.2, 3.8);
-    this.scene.add(fill);
+    this.fillLight = new THREE.PointLight('#a78bfa', 0.55, 16, 2.0);
+    this.fillLight.position.set(-3.8, 3.2, 3.8);
+    this.scene.add(this.fillLight);
 
     // Grounded optical studio bench floor
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -375,6 +391,35 @@ export class UnifiedPhysics3DRenderer {
     window.addEventListener('pointermove', this.onPointerMoveBound);
     window.addEventListener('pointerup', this.onPointerUpBound);
     canvas.addEventListener('wheel', this.onWheelBound, { passive: false });
+  }
+
+  public applyExportedSceneAtmosphere(desc: SceneDescription3D): void {
+    const balanced = computeBalancedPbrLighting(desc.environment, {
+      exposure: desc.lighting.exposure,
+      sunIntensity: desc.lighting.sunIntensity,
+      hemiIntensity: desc.lighting.hemiIntensity,
+      ambientIntensity: desc.lighting.ambientIntensity,
+      fogDensity: desc.fog.density,
+    });
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = balanced.exposure;
+    this.scene.background = new THREE.Color(desc.sky.horizonHex);
+    if (balanced.fogDensity > 0.0005) {
+      this.scene.fog = new THREE.FogExp2(new THREE.Color(desc.fog.colorHex), balanced.fogDensity);
+    } else {
+      this.scene.fog = null;
+    }
+    if ('environmentIntensity' in this.scene) {
+      (this.scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = balanced.environmentIntensity;
+    }
+    this.hemiLight.color.set(desc.lighting.hemiSkyHex);
+    this.hemiLight.groundColor.set(desc.lighting.hemiGroundHex);
+    this.hemiLight.intensity = balanced.hemiIntensity;
+    this.keyLight.color.set(desc.lighting.sunColorHex);
+    this.keyLight.intensity = balanced.sunIntensity;
+    this.rimLight.color.set(desc.lighting.hemiSkyHex);
+    this.rimLight.intensity = balanced.rimIntensity;
+    this.fillLight.intensity = balanced.ambientIntensity * 2.2;
   }
 
   private initSharedMaterials() {
@@ -457,6 +502,7 @@ export class UnifiedPhysics3DRenderer {
     this.activeKey = key;
     this.activeHydKey = '';
     this.clearLabGroup();
+    this.labGroup.userData.researchItems = undefined;
 
     // Reset default framing per lab
     this.targetTheta = 0.55;
@@ -479,6 +525,7 @@ export class UnifiedPhysics3DRenderer {
         case 'relativity': this.buildRelativity(); break;
         case 'optics': this.buildOptics(); break;
         case 'ballistics': this.buildBallistics(); break;
+        default: this.buildResearchPreview(state); break;
       }
     } else {
       switch (state.labId) {
@@ -489,6 +536,7 @@ export class UnifiedPhysics3DRenderer {
         case 'chsh': this.buildChsh(); break;
         case 'lindblad': this.buildLindblad(); break;
         case 'radiation': this.buildRadiation(); break;
+        default: this.buildResearchPreview(state); break;
       }
     }
   }
@@ -500,7 +548,7 @@ export class UnifiedPhysics3DRenderer {
     this.lastTime = now;
 
     // Gentle auto-orbit only when not dragging
-    if (!this.dragging && (state.labId === 'hydrogen' || state.labId === 'circuit' || state.labId === 'nbody')) {
+    if (!this.dragging && (state.labId === 'hydrogen' || state.labId === 'circuit' || state.labId === 'nbody' || RESEARCH_LAB_IDS.has(state.labId))) {
       this.targetTheta += dt * 0.14;
     }
 
@@ -526,6 +574,7 @@ export class UnifiedPhysics3DRenderer {
         case 'relativity': this.updateRelativity(state); break;
         case 'optics': this.updateOptics(state); break;
         case 'ballistics': this.updateBallistics(state); break;
+        default: this.updateResearchPreview(state); break;
       }
     } else {
       switch (state.labId) {
@@ -536,6 +585,7 @@ export class UnifiedPhysics3DRenderer {
         case 'chsh': this.updateChsh(state); break;
         case 'lindblad': this.updateLindblad(state); break;
         case 'radiation': this.updateRadiation(state); break;
+        default: this.updateResearchPreview(state); break;
       }
     }
 
@@ -1386,6 +1436,95 @@ export class UnifiedPhysics3DRenderer {
     if (res.ejected) {
       const f = (state.elapsed * (0.5 + res.stoppingPotentialV * 0.25)) % 1;
       h.eSphere.position.set(1.32 + f * 1.4, 0.65 + f * 0.45, 0);
+    }
+  }
+
+  private buildResearchPreview(state: UnifiedLabRenderState) {
+    const desc =
+      state.mode === 'quantum'
+        ? exportQuantumLabToScene3D({ ...state, labId: state.labId as AllQuantumLabId })
+        : exportClassicalLabToScene3D({ ...state, labId: state.labId as AllClassicalLabId });
+    this.targetRadius = 6.2;
+    this.lookAtTarget.set(0, 1.05, 0);
+    const items: Array<{ mesh: THREE.Mesh; obj: SceneObject3D; basePos: THREE.Vector3; baseRot: THREE.Euler }> = [];
+    const scaleFactor = 0.56;
+    for (const obj of desc.objects) {
+      let geo: THREE.BufferGeometry;
+      switch (obj.type) {
+        case 'sphere':
+        case 'planet':
+          geo = new THREE.SphereGeometry(0.5, 18, 14);
+          break;
+        case 'cylinder':
+        case 'column':
+          geo = new THREE.CylinderGeometry(0.5, 0.5, 1, 18);
+          break;
+        case 'cone':
+          geo = new THREE.ConeGeometry(0.5, 1, 18);
+          break;
+        case 'torus':
+          geo = new THREE.TorusGeometry(0.45, 0.08, 12, 28);
+          break;
+        case 'capsule':
+          geo = new THREE.CapsuleGeometry(0.35, 0.6, 8, 14);
+          break;
+        case 'dodecahedron':
+        case 'icosahedron':
+          geo = new THREE.DodecahedronGeometry(0.5);
+          break;
+        default:
+          geo = new THREE.BoxGeometry(1, 1, 1);
+          break;
+      }
+      const mat = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(obj.material.colorHex),
+        metalness: obj.material.metalness,
+        roughness: obj.material.roughness,
+        emissive: new THREE.Color(obj.material.emissiveHex ?? '#000000'),
+        emissiveIntensity: obj.material.emissiveIntensity ?? 0,
+        transparent: (obj.material.opacity ?? 1) < 0.98,
+        opacity: obj.material.opacity ?? 1,
+        clearcoat: obj.material.clearcoat ?? 0,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(obj.pos[0] * scaleFactor, obj.pos[1] * scaleFactor, obj.pos[2] * scaleFactor);
+      mesh.rotation.set(
+        (obj.rot[0] * Math.PI) / 180,
+        (obj.rot[1] * Math.PI) / 180,
+        (obj.rot[2] * Math.PI) / 180
+      );
+      mesh.scale.set(
+        obj.scale[0] * scaleFactor,
+        obj.scale[1] * scaleFactor,
+        obj.scale[2] * scaleFactor
+      );
+      this.labGroup.add(mesh);
+      items.push({ mesh, obj, basePos: mesh.position.clone(), baseRot: mesh.rotation.clone() });
+    }
+    this.labGroup.userData.researchItems = items;
+  }
+
+  private updateResearchPreview(state: UnifiedLabRenderState) {
+    const items = this.labGroup.userData.researchItems as
+      | Array<{ mesh: THREE.Mesh; obj: SceneObject3D; basePos: THREE.Vector3; baseRot: THREE.Euler }>
+      | undefined;
+    if (!items) return;
+    const t = state.elapsed;
+    for (const item of items) {
+      const anim = item.obj.animation;
+      if (anim === 'spin_y') {
+        item.mesh.rotation.y = item.baseRot.y + t * 0.9;
+      } else if (anim === 'spin_x') {
+        item.mesh.rotation.x = item.baseRot.x + t * 1.1;
+      } else if (anim === 'float') {
+        item.mesh.position.y = item.basePos.y + Math.sin(t * 2.1 + item.basePos.x) * 0.06;
+      } else if (anim === 'pulse') {
+        const s = 1 + Math.sin(t * 3.0) * 0.06;
+        item.mesh.scale.setScalar(0.56 * s);
+        item.mesh.scale.multiply(new THREE.Vector3(item.obj.scale[0], item.obj.scale[1], item.obj.scale[2]));
+      } else if (anim === 'sway') {
+        item.mesh.rotation.z = item.baseRot.z + Math.sin(t * 1.8) * 0.08;
+      }
     }
   }
 

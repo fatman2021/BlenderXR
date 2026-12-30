@@ -17,11 +17,14 @@ import {
   type BlenderSimKind,
   type ForceFieldType,
 } from './blenderSimulationSuite';
+import { exportBlenderSimToScene3D } from './physicsSceneExporter';
+import type { SceneDescription3D } from './procedural3dSceneBuilder';
 
 export interface BlenderSimSuiteUIOptions {
   idPrefix: string;
   showRedstoneSlider?: boolean;
   onSyncTo3D?: (title: string, points: Array<[number, number, number]>, colorHex: string) => void;
+  onExportScene3D?: (scene: SceneDescription3D, target: string) => string[];
 }
 
 export class BlenderSimSuiteUI {
@@ -100,8 +103,22 @@ export class BlenderSimSuiteUI {
           <button type="button" class="dock-btn btn-primary" id="${p}-sim-play" style="flex:1;">Pause</button>
           <button type="button" class="dock-btn" id="${p}-sim-step">Step</button>
           <button type="button" class="dock-btn" id="${p}-sim-reset">Reset</button>
-          ${this.opts.onSyncTo3D ? `<button type="button" class="dock-btn" id="${p}-sim-sync" style="white-space:nowrap; font-size:10px; padding:2px 6px;" title="Project simulation points into Blender XR 3D viewport">Sync → 3D</button>` : ''}
+          ${this.opts.onSyncTo3D || this.opts.onExportScene3D ? `<button type="button" class="dock-btn" id="${p}-sim-sync" style="white-space:nowrap; font-size:10px; padding:2px 6px;" title="Export full 3D PBR simulation scene into Blender XR">Sync → 3D</button>` : ''}
         </div>
+        ${this.opts.onExportScene3D ? `
+        <div style="display:flex; gap:4px;">
+          <select id="${p}-sim-export-target" class="blender-select" style="flex:1; min-width:96px; font-size:10px;">
+            <option value="blender" selected>Blender XR</option>
+            <option value="all">All Workspaces</option>
+            <option value="redstone">Redstone Lab</option>
+            <option value="raytracer">Raytracer &amp; Scripts</option>
+            <option value="scripting">Scripting Editor</option>
+            <option value="comfy">ComfyUI Graph</option>
+            <option value="physics">Physics JSON</option>
+            <option value="mainframe">Mainframe CRT</option>
+          </select>
+          <button type="button" class="dock-btn" id="${p}-sim-export-3d" style="background:#0284c7; color:#f0f9ff; border-color:#38bdf8; font-weight:600; white-space:nowrap; font-size:10px;" title="Export full animated PBR 3D scene">Export 3D</button>
+        </div>` : ''}
         ${this.opts.showRedstoneSlider ? `
         <div style="display:flex; align-items:center; gap:6px; font-size:10px; color:#fca5a5;">
           <label for="${p}-rs-sig" style="flex:0 0 82px;">Redstone Power</label>
@@ -142,8 +159,19 @@ export class BlenderSimSuiteUI {
     });
 
     this.root.querySelector(`#${p}-sim-sync`)?.addEventListener('click', () => {
+      if (this.opts.onExportScene3D) {
+        const scene = exportBlenderSimToScene3D(this.sim);
+        this.opts.onExportScene3D(scene, 'blender');
+        return;
+      }
       const exp = this.sim.exportTo3DPoints();
       this.opts.onSyncTo3D?.(exp.title, exp.points, exp.colorHex);
+    });
+
+    this.root.querySelector(`#${p}-sim-export-3d`)?.addEventListener('click', () => {
+      const targetEl = this.root.querySelector(`#${p}-sim-export-target`) as HTMLSelectElement | null;
+      const scene = exportBlenderSimToScene3D(this.sim);
+      this.opts.onExportScene3D?.(scene, targetEl?.value || 'blender');
     });
 
     this.root.querySelector(`#${p}-rs-sig`)?.addEventListener('input', (e) => {
@@ -254,6 +282,52 @@ export class BlenderSimSuiteUI {
     } else if (k === 'geo_nodes_sim') {
       this.addSlider('Curl Noise', 0, 5, 0.2, this.sim.geoNodes.curlStrength, (v) => { this.sim.geoNodes.curlStrength = v; });
       this.addSlider('Attract', 0, 4, 0.2, this.sim.geoNodes.attractStrength, (v) => { this.sim.geoNodes.attractStrength = v; });
+    } else if (k === 'fracture_destruction') {
+      this.addSlider('Impact Force', 1, 14, 0.5, this.sim.fracture.impactForce, (v) => { this.sim.fracture.impactForce = v; });
+      this.addSlider('Break Thresh', 0.05, 0.8, 0.05, this.sim.fracture.breakThreshold, (v) => { this.sim.fracture.breakThreshold = v; });
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'dock-btn btn-primary';
+      btn.id = `${this.opts.idPrefix}-fracture-detonate`;
+      btn.textContent = 'Detonate / Shatter';
+      btn.addEventListener('click', () => {
+        this.sim.fracture.triggerImpact();
+        this.draw();
+      });
+      this.controlsEl.appendChild(btn);
+    } else if (k === 'granular_mpm') {
+      this.addSlider('Cohesion', 0, 1.0, 0.05, this.sim.granular.cohesion, (v) => { this.sim.granular.cohesion = v; });
+      this.addSlider('Friction (μ)', 0.05, 1.0, 0.05, this.sim.granular.friction, (v) => { this.sim.granular.friction = v; });
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'dock-btn';
+      btn.id = `${this.opts.idPrefix}-granular-drop`;
+      btn.textContent = 'Drop Pile';
+      btn.addEventListener('click', () => {
+        this.sim.granular.reset();
+        this.draw();
+      });
+      this.controlsEl.appendChild(btn);
+    } else if (k === 'articulated_robotics') {
+      this.addSlider('Stiffness Kp', 6, 60, 2, this.sim.robotics.kp, (v) => { this.sim.robotics.kp = v; });
+      this.addSlider('Target q₁', -1.5, 1.5, 0.05, this.sim.robotics.targetQ[0], (v) => {
+        this.sim.robotics.autoSweep = false;
+        this.sim.robotics.targetQ[0] = v;
+      });
+      this.addSlider('Target q₂', -1.5, 1.5, 0.05, this.sim.robotics.targetQ[1], (v) => {
+        this.sim.robotics.autoSweep = false;
+        this.sim.robotics.targetQ[1] = v;
+      });
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'dock-btn';
+      btn.id = `${this.opts.idPrefix}-robotics-sweep`;
+      btn.textContent = this.sim.robotics.autoSweep ? 'Auto Sweep: ON' : 'Auto Sweep: OFF';
+      btn.addEventListener('click', () => {
+        this.sim.robotics.autoSweep = !this.sim.robotics.autoSweep;
+        btn.textContent = this.sim.robotics.autoSweep ? 'Auto Sweep: ON' : 'Auto Sweep: OFF';
+      });
+      this.controlsEl.appendChild(btn);
     }
   }
 
@@ -376,6 +450,91 @@ export class BlenderSimSuiteUI {
           ctx.fillStyle = `rgb(${Math.floor(20 + Math.abs(ht) * 180)},${Math.floor(35 + wet * 180)},${Math.floor(60 + wet * 195)})`;
           ctx.fillRect(x * cw, y * ch, cw + 0.5, ch + 0.5);
         }
+      }
+    } else if (k === 'fracture_destruction') {
+      const fr = this.sim.fracture;
+      // Draw intact glue constraints first
+      ctx.lineWidth = 1.25;
+      for (const g of fr.glue) {
+        if (!g.intact) continue;
+        const a = fr.chunks[g.a];
+        const b = fr.chunks[g.b];
+        const pa = this.project(a.x, a.y, a.z, w, h);
+        const pb = this.project(b.x, b.y, b.z, w, h);
+        const heat = Math.min(1, g.strain / Math.max(0.01, fr.breakThreshold));
+        ctx.strokeStyle = `rgba(${Math.round(251)},${Math.round(191 - heat * 120)},${Math.round(36 + heat * 90)},0.65)`;
+        ctx.beginPath(); ctx.moveTo(pa[0], pa[1]); ctx.lineTo(pb[0], pb[1]); ctx.stroke();
+      }
+      // Draw Voronoi chunks sorted by depth
+      const sorted = [...fr.chunks].map((ch) => ({ ch, pr: this.project(ch.x, ch.y, ch.z, w, h) })).sort((a, b) => b.pr[2] - a.pr[2]);
+      for (const { ch, pr } of sorted) {
+        const s = Math.max(7, (ch.size * 260) / Math.max(0.6, pr[2]));
+        ctx.fillStyle = ch.broken ? 'rgba(251,113,133,0.92)' : 'rgba(148,163,184,0.9)';
+        ctx.strokeStyle = ch.broken ? '#881337' : '#334155';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.rect(pr[0] - s * 0.5, pr[1] - s * 0.5, s, s);
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else if (k === 'granular_mpm') {
+      const gm = this.sim.granular;
+      // Draw subtle containment box outline on floor
+      const boxPts = [
+        this.project(-1.35, 0, -1.35, w, h),
+        this.project(1.35, 0, -1.35, w, h),
+        this.project(1.35, 0, 1.35, w, h),
+        this.project(-1.35, 0, 1.35, w, h),
+      ];
+      ctx.strokeStyle = 'rgba(234,179,8,0.45)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(boxPts[0][0], boxPts[0][1]);
+      for (let i = 1; i < 4; i++) ctx.lineTo(boxPts[i][0], boxPts[i][1]);
+      ctx.closePath();
+      ctx.stroke();
+
+      const sorted = gm.grains.map((g) => ({ g, pr: this.project(g.x, g.y, g.z, w, h) })).sort((a, b) => b.pr[2] - a.pr[2]);
+      for (const { g, pr } of sorted) {
+        const r = Math.max(3, (g.radius * 260) / Math.max(0.6, pr[2]));
+        const hNorm = Math.min(1, g.y / 1.4);
+        const cohTint = gm.cohesion > 0.55;
+        ctx.fillStyle = cohTint
+          ? `rgb(${Math.round(210 + hNorm * 40)},${Math.round(225 + hNorm * 28)},${Math.round(240)})`
+          : `rgb(${Math.round(205 + hNorm * 45)},${Math.round(150 + hNorm * 55)},${Math.round(45 + hNorm * 40)})`;
+        ctx.beginPath();
+        ctx.arc(pr[0], pr[1], r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (k === 'articulated_robotics') {
+      const rb = this.sim.robotics;
+      const pts = rb.getJointPositions().map(([x, y, z]) => this.project(x, y, z, w, h));
+      // Base pedestal
+      const b0 = this.project(0, 0, 0, w, h);
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(b0[0], b0[1]); ctx.lineTo(pts[0][0], pts[0][1]); ctx.stroke();
+
+      // Rigid reduced-coordinate links
+      const linkColors = ['#14b8a6', '#2dd4bf', '#38bdf8'];
+      for (let i = 0; i < 3; i++) {
+        ctx.strokeStyle = linkColors[i];
+        ctx.lineWidth = 8 - i * 1.8;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(pts[i][0], pts[i][1]);
+        ctx.lineTo(pts[i + 1][0], pts[i + 1][1]);
+        ctx.stroke();
+      }
+      // Joint hubs
+      for (let i = 0; i < pts.length; i++) {
+        ctx.fillStyle = i === 3 ? '#facc15' : '#0f172a';
+        ctx.strokeStyle = i === 3 ? '#fef08a' : '#5eead4';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(pts[i][0], pts[i][1], i === 3 ? 6 : 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
       }
     } else {
       const exp = this.sim.exportTo3DPoints();

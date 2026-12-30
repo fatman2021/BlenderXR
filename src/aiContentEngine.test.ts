@@ -2,6 +2,10 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AI_FORMAT_LIST,
+  AI_MAX_SCENE_OBJECTS,
+  AI_MAX_WORLD_COORD,
+  AI_MIN_OBJECT_SCALE,
+  analyzeSceneComplexity,
   buildArtifactFilename,
   createArtifactRecord,
   isValidAiFormat,
@@ -86,12 +90,74 @@ describe('aiContentEngine (create / edit / merge / download / execute)', () => {
     const scene = parseAiSceneBlueprint(raw);
     assert.equal(scene.length, 2);
     assert.equal(scene[0].type, 'sphere');
-    assert.equal(scene[0].position[1], 25);
-    assert.equal(scene[0].scale[0], 0.1);
+    assert.equal(scene[0].position[1], AI_MAX_WORLD_COORD);
+    assert.equal(scene[0].scale[0], AI_MIN_OBJECT_SCALE);
     assert.equal(scene[0].color, '#ff5500');
     assert.equal(scene[1].type, 'cube');
     assert.equal(scene[1].color, '#38bdf8');
     assert.throws(() => parseAiSceneBlueprint('{"objects":[]}'));
+  });
+
+  it('classifies simple vs medium vs complex vs ultra-complex prompts accurately', () => {
+    const simple = analyzeSceneComplexity('a single red cube');
+    assert.equal(simple.tier, 'simple');
+    assert.equal(simple.minObjects, 1);
+    assert.equal(simple.maxObjects, 1);
+
+    const dominoes = analyzeSceneComplexity('5 domino blocks with a launch sphere');
+    assert.equal(dominoes.tier, 'simple');
+    assert.equal(dominoes.requestedCount, 5);
+    assert.ok(dominoes.maxObjects <= 8);
+
+    const ultra = analyzeSceneComplexity('ultra complex sprawling metropolis with 120 glowing towers and flying cars');
+    assert.equal(ultra.tier, 'ultra_complex');
+    assert.equal(ultra.maxObjects, AI_MAX_SCENE_OBJECTS);
+    assert.ok(ultra.timeoutMs >= 90_000);
+  });
+
+  it('preserves 120+ objects, wide coordinates, physics hints, rotations, and living entity sourceType', () => {
+    const objs = Array.from({ length: 120 }, (_, i) => ({
+      name: `Tower_${i}`,
+      type: i === 0 ? 'player_character' : i % 3 === 0 ? 'pine_tree' : 'box',
+      pos: [i - 60, 1 + (i % 5), (i % 2 === 0 ? 1 : -1) * 110],
+      rot: [0, 90, 0],
+      scale: [1, 2, 1],
+      material: { colorHex: '#22c55e', metalness: 0.4, roughness: 0.3 },
+      physics: { bodyType: i === 0 ? 'fixed' : 'dynamic', mass: 3.5, friction: 0.4, restitution: 0.7 },
+    }));
+    const parsed = parseAiSceneBlueprint(JSON.stringify({ objects: objs }));
+    assert.equal(parsed.length, 120);
+    assert.equal(parsed[0].type, 'cylinder');
+    assert.equal(parsed[0].sourceType, 'player_character');
+    assert.equal(parsed[0].bodyType, 'fixed');
+    assert.equal(parsed[1].type, 'cube');
+    assert.equal(parsed[1].position[2], -110);
+    assert.equal(parsed[1].bodyType, 'dynamic');
+    assert.equal(parsed[1].mass, 3.5);
+    assert.equal(parsed[1].restitution, 0.7);
+    assert.ok(Math.abs((parsed[1].rotation?.[1] ?? 0) - Math.PI / 2) < 0.01);
+  });
+
+  it('normalizes both radians and degrees in legacy rotation field', () => {
+    const parsed = parseAiSceneBlueprint(
+      JSON.stringify({
+        objects: [
+          { name: 'Rad', type: 'cube', position: [0, 1, 0], rotation: [0, 1.57, 0] },
+          { name: 'Deg', type: 'cube', position: [2, 1, 0], rotation: [0, 90, 0] },
+        ],
+      })
+    );
+    assert.ok(Math.abs((parsed[0].rotation?.[1] ?? 0) - 1.57) < 0.001);
+    assert.ok(Math.abs((parsed[1].rotation?.[1] ?? 0) - Math.PI / 2) < 0.01);
+  });
+
+  it('recovers complete objects from truncated ultra-complex JSON payloads', () => {
+    const truncated =
+      '{"title":"Big","objects":[{"name":"A","type":"sphere","pos":[0,1,0],"scale":[1,1,1],"material":{"colorHex":"#ff0000"}},{"name":"B","type":"box","pos":[2,1,0],"scale":[1,1,1],"material":{"colorHex":"#00ff00"}},{"name":"CutOff","type":"co';
+    const parsed = parseAiSceneBlueprint(truncated);
+    assert.equal(parsed.length, 2);
+    assert.equal(parsed[0].name, 'A');
+    assert.equal(parsed[1].name, 'B');
   });
 
   it('maps PolyglotLanguage ids cleanly to and from AI artifact formats', () => {

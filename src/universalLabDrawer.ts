@@ -29,6 +29,11 @@ import {
   computeChshBell,
   computeRelativity,
 } from './unifiedPhysicsEngine';
+import {
+  exportClassicalLabToScene3D,
+  exportQuantumLabToScene3D,
+} from './physicsSceneExporter';
+import type { SceneDescription3D } from './procedural3dSceneBuilder';
 import type { Facing6, VoxelBlockType } from './redstoneVoxelEngine';
 
 export type UniversalLabTab = 'scenes' | 'scripts' | 'graphs' | 'redstone' | 'sims' | 'physics';
@@ -44,6 +49,7 @@ export interface UniversalLabDrawerCallbacks {
   onRedstoneSync3D: () => void;
   onRedstoneExportJson: () => void;
   onProjectPhysicsTo3D: (title: string, points: Array<[number, number, number]>, colorHex: string) => void;
+  onExportScene3D?: (scene: SceneDescription3D, target: string) => string[];
   onOpenWorkspace: (ws: 'redstone' | 'physics_playground' | 'comfy' | 'shading' | 'scripting' | 'raytracer') => void;
 }
 
@@ -356,84 +362,109 @@ export class UniversalLabDrawer {
           this.cb.onProjectPhysicsTo3D(title, pts, col);
           this.setStatus(`Projected ${title} (${pts.length} pts) → 3D`);
         },
+        onExportScene3D: this.cb.onExportScene3D
+          ? (scene, target) => {
+              const logs = this.cb.onExportScene3D!(scene, target);
+              this.setStatus(`Exported "${scene.title}" (${scene.objects.length} PBR objs) → ${target}`);
+              return logs;
+            }
+          : undefined,
       });
       this.simUI.startLoop();
       return;
     }
 
-    // Classical & Quantum Quick Runners
+    // Classical & Quantum Quick Runners — full animated PBR 3D scene exports
     body.innerHTML = `
       <div style="display:flex; flex-direction:column; gap:7px;">
-        <div style="color:#94a3b8; font-size:10px;">Run Classical (8 labs) &amp; Quantum (7 labs) solvers live and project directly into the 3D scene.</div>
+        <div style="color:#94a3b8; font-size:10px;">Run Classical (14 labs) &amp; Quantum (9 labs) solvers live and export full animated PBR 3D scenes directly into any workspace.</div>
+        <div style="display:flex; align-items:center; gap:5px;">
+          <label for="uld-phys-target" style="font-size:10px; color:#94a3b8;">Export Target:</label>
+          <select id="uld-phys-target" class="blender-select" style="flex:1; font-size:10px;">
+            <option value="blender" selected>Blender XR (Main)</option>
+            <option value="all">All Workspaces</option>
+            <option value="physics">Physics Playground</option>
+            <option value="redstone">Redstone Lab</option>
+            <option value="raytracer">Raytracer &amp; Scripts</option>
+            <option value="scripting">Scripting Editor</option>
+            <option value="comfy">ComfyUI Graph</option>
+          </select>
+        </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
-          <button type="button" class="dock-btn btn-primary" id="uld-q-bell">Bell |Φ+⟩ Entanglement</button>
-          <button type="button" class="dock-btn btn-primary" id="uld-q-chsh">CHSH Bell Test (|S|=2.83)</button>
+          <button type="button" class="dock-btn btn-primary" id="uld-q-bell">Bell |Φ+⟩ Circuit → 3D</button>
+          <button type="button" class="dock-btn btn-primary" id="uld-q-chsh">CHSH Bell Test → 3D</button>
           <button type="button" class="dock-btn" id="uld-q-tdse">1D TDSE Barrier → 3D</button>
           <button type="button" class="dock-btn" id="uld-c-nbody">N-Body Orrery → 3D</button>
           <button type="button" class="dock-btn" id="uld-c-lorentz">Lorentz Helix → 3D</button>
-          <button type="button" class="dock-btn" id="uld-c-rel">Special Relativity (0.8c)</button>
+          <button type="button" class="dock-btn" id="uld-c-rel">Relativity (0.8c) → 3D</button>
         </div>
-        <div id="uld-phys-out" style="background:#090d16; border:1px solid #1e293b; border-radius:4px; padding:7px; font-family:monospace; font-size:10px; color:#a7f3d0;">Click a Classical or Quantum solver above to run it live.</div>
+        <div id="uld-phys-out" style="background:#090d16; border:1px solid #1e293b; border-radius:4px; padding:7px; font-family:monospace; font-size:10px; color:#a7f3d0; white-space:pre-line;">Click a Classical or Quantum solver above to export a full PBR 3D scene.</div>
         <button type="button" class="dock-btn" id="uld-phys-open-pg">Open Full Photorealistic 3D Physics Playground ↗</button>
       </div>
     `;
     const out = body.querySelector('#uld-phys-out') as HTMLElement;
+    const getTarget = () => (body.querySelector('#uld-phys-target') as HTMLSelectElement | null)?.value || 'blender';
+    const exportScene = (scene: SceneDescription3D, fallbackLabel: string, fallbackColor: string) => {
+      const target = getTarget();
+      if (this.cb.onExportScene3D) {
+        this.cb.onExportScene3D(scene, target);
+        return `Exported ${scene.objects.length} PBR 3D objs → ${target} (${scene.qualityAudit?.score ?? 90}/100)`;
+      }
+      this.cb.onProjectPhysicsTo3D(fallbackLabel, scene.objects.map((o) => o.pos as [number, number, number]), fallbackColor);
+      return `Projected ${scene.objects.length} objects → 3D`;
+    };
     body.querySelector('#uld-q-bell')?.addEventListener('click', () => {
       const qc = new QuantumCircuitSim(2);
       qc.applySingleGate(0, 'H');
       qc.applyCNOT(0, 1);
       const s = qc.getQubitEntanglementEntropy(0);
       const p = qc.getProbabilities().map((v) => v.toFixed(3)).join(', ');
-      out.textContent = `Bell |Φ+⟩ = (|00⟩+|11⟩)/√2\nVon Neumann Entropy S = ${s.toFixed(3)} bits\nP = [${p}]`;
-      this.setStatus(`Bell |Φ+⟩ computed · S=${s.toFixed(3)} bits`);
+      const scene = exportQuantumLabToScene3D({ labId: 'circuit', circuit: qc });
+      const expMsg = exportScene(scene, 'Quantum_Bell_Circuit', '#a855f7');
+      out.textContent = `Bell |Φ+⟩ = (|00⟩+|11⟩)/√2\nVon Neumann Entropy S = ${s.toFixed(3)} bits · P = [${p}]\n${expMsg}`;
+      this.setStatus(`Bell |Φ+⟩ exported · S=${s.toFixed(3)} bits`);
     });
     body.querySelector('#uld-q-chsh')?.addEventListener('click', () => {
       const ch = computeChshBell(0, 90, 45, 135);
       const absS = Math.abs(ch.S);
-      out.textContent = `CHSH S = ${ch.S.toFixed(4)} | |S| = ${absS.toFixed(4)}\nClassical limit = 2.000 · Violates = ${ch.violatesLocalRealism}`;
-      this.setStatus(`CHSH |S|=${absS.toFixed(4)}`);
+      const scene = exportQuantumLabToScene3D({ labId: 'chsh', chshA: 0, chshAp: 90, chshB: 45, chshBp: 135 });
+      const expMsg = exportScene(scene, 'Quantum_CHSH_Bell', '#c084fc');
+      out.textContent = `CHSH S = ${ch.S.toFixed(4)} | |S| = ${absS.toFixed(4)}\nClassical limit = 2.000 · Violates = ${ch.violatesLocalRealism}\n${expMsg}`;
+      this.setStatus(`CHSH |S|=${absS.toFixed(4)} exported`);
     });
     body.querySelector('#uld-q-tdse')?.addEventListener('click', () => {
       const tdse = new Schrodinger1DSim(120, -8, 8);
       tdse.potentialKind = 'barrier_tunneling';
       tdse.resetWavepacket(-3.0, 0.75, 5.2);
       for (let i = 0; i < 28; i++) tdse.step(0.015);
-      const pts: Array<[number, number, number]> = [];
-      for (let i = 0; i < tdse.n; i++) {
-        const x = tdse.xMin + i * tdse.dx;
-        pts.push([x * 0.22, (tdse.psiRe[i] ** 2 + tdse.psiIm[i] ** 2) * 1.4, Math.atan2(tdse.psiIm[i], tdse.psiRe[i]) * 0.08]);
-      }
-      this.cb.onProjectPhysicsTo3D('Quantum_TDSE_Barrier', pts, '#a855f7');
+      const scene = exportQuantumLabToScene3D({ labId: 'schrodinger', schrodinger: tdse });
+      const expMsg = exportScene(scene, 'Quantum_TDSE_Barrier', '#a855f7');
       const tel = tdse.getTelemetry();
-      out.textContent = `1D Schrödinger Crank-Nicolson\nNorm = ${tel.norm.toFixed(5)} · T = ${(tel.transmissionProb * 100).toFixed(1)}% · Projected ${pts.length} pts`;
-      this.setStatus(`Projected TDSE barrier (${pts.length} pts)`);
+      out.textContent = `1D Schrödinger Crank-Nicolson\nNorm = ${tel.norm.toFixed(5)} · T = ${(tel.transmissionProb * 100).toFixed(1)}%\n${expMsg}`;
+      this.setStatus(`Exported TDSE barrier (${scene.objects.length} PBR objs)`);
     });
     body.querySelector('#uld-c-nbody')?.addEventListener('click', () => {
       const nb = new NBodyGravitationSim();
-      const pts: Array<[number, number, number]> = [];
-      for (let i = 0; i < 60; i++) {
-        nb.step(0.015);
-        for (const b of nb.bodies) pts.push([b.x * 0.45, b.y * 0.45 + 0.3, b.z * 0.45]);
-      }
-      this.cb.onProjectPhysicsTo3D('Classical_NBody_Orrery', pts, '#fbbf24');
-      out.textContent = `Velocity Verlet 3-Body Orrery\nTotal Energy E = ${nb.getTelemetry().totalEnergy.toFixed(4)} · Projected ${pts.length} pts`;
-      this.setStatus(`Projected N-Body Orrery (${pts.length} pts)`);
+      for (let i = 0; i < 60; i++) nb.step(0.015);
+      const scene = exportClassicalLabToScene3D({ labId: 'nbody', nbody: nb });
+      const expMsg = exportScene(scene, 'Classical_NBody_Orrery', '#fbbf24');
+      out.textContent = `Velocity Verlet 3-Body Orrery\nTotal Energy E = ${nb.getTelemetry().totalEnergy.toFixed(4)}\n${expMsg}`;
+      this.setStatus(`Exported N-Body Orrery (${scene.objects.length} PBR objs)`);
     });
     body.querySelector('#uld-c-lorentz')?.addEventListener('click', () => {
       const lor = new LorentzParticleSim();
-      const pts: Array<[number, number, number]> = [];
-      for (let i = 0; i < 70; i++) {
-        lor.step(0.025);
-        pts.push([lor.pos[0] * 0.25, lor.pos[1] * 0.25 + 0.6, lor.pos[2] * 0.25]);
-      }
-      this.cb.onProjectPhysicsTo3D('Classical_Lorentz_Helix', pts, '#34d399');
-      out.textContent = `Boris Pusher Lorentz E×B Helix\nProjected ${pts.length} trajectory points → 3D`;
-      this.setStatus(`Projected Lorentz Helix (${pts.length} pts)`);
+      for (let i = 0; i < 70; i++) lor.step(0.025);
+      const scene = exportClassicalLabToScene3D({ labId: 'lorentz', lorentz: lor });
+      const expMsg = exportScene(scene, 'Classical_Lorentz_Helix', '#34d399');
+      out.textContent = `Boris Pusher Lorentz E×B Helix\n${expMsg}`;
+      this.setStatus(`Exported Lorentz Helix (${scene.objects.length} PBR objs)`);
     });
     body.querySelector('#uld-c-rel')?.addEventListener('click', () => {
       const rel = computeRelativity(0.8);
-      out.textContent = `Special Relativity (β = 0.800c)\nγ = ${rel.gamma.toFixed(4)} · Dilated t' = ${rel.dilatedTimeS.toFixed(4)}s\nContracted L' = ${rel.contractedLengthM.toFixed(4)}m`;
-      this.setStatus(`Relativity γ(0.8c)=${rel.gamma.toFixed(3)}`);
+      const scene = exportClassicalLabToScene3D({ labId: 'relativity', beta: 0.8 });
+      const expMsg = exportScene(scene, 'Classical_Relativity_LightCone', '#38bdf8');
+      out.textContent = `Special Relativity (β = 0.800c)\nγ = ${rel.gamma.toFixed(4)} · Dilated t' = ${rel.dilatedTimeS.toFixed(4)}s · Contracted L' = ${rel.contractedLengthM.toFixed(4)}m\n${expMsg}`;
+      this.setStatus(`Relativity γ(0.8c)=${rel.gamma.toFixed(3)} exported`);
     });
     body.querySelector('#uld-phys-open-pg')?.addEventListener('click', () => {
       this.cb.onOpenWorkspace('physics_playground');

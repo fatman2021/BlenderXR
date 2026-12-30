@@ -6,6 +6,7 @@
  */
 
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   BLOCK_CATALOG,
   Facing6,
@@ -255,14 +256,14 @@ export class RedstoneVoxelViewport {
     this.scene.background = new THREE.Color(0x161b24);
     this.scene.fog = new THREE.Fog(0x161b24, 34, 95);
 
-    this.hemiLight = new THREE.HemisphereLight(0xdbe8ff, 0x2a2e38, 1.05);
+    this.hemiLight = new THREE.HemisphereLight(0xdbe8ff, 0x2a2e38, 0.52);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff5e4, 1.35);
+    this.sunLight = new THREE.DirectionalLight(0xfff5e4, 1.65);
     this.sunLight.position.set(22, 34, 18);
     this.scene.add(this.sunLight);
 
-    this.rimLight = new THREE.DirectionalLight(0x6f94d6, 0.45);
+    this.rimLight = new THREE.DirectionalLight(0x6f94d6, 0.38);
     this.rimLight.position.set(-18, 16, -20);
     this.scene.add(this.rimLight);
 
@@ -333,7 +334,22 @@ export class RedstoneVoxelViewport {
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 0.84;
     this.renderer.shadowMap.enabled = false;
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const roomEnv = new RoomEnvironment();
+      const envRT = pmrem.fromScene(roomEnv, 0.04);
+      this.scene.environment = envRT.texture;
+      if ('environmentIntensity' in this.scene) {
+        (this.scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = 0.34;
+      }
+      roomEnv.dispose();
+      pmrem.dispose();
+    } catch {
+      // Ignore transient PMREM restrictions
+    }
 
     canvas.addEventListener('webglcontextlost', (ev) => {
       ev.preventDefault();
@@ -492,8 +508,8 @@ export class RedstoneVoxelViewport {
       this.scene.fog.color.copy(sky);
     }
     const sunT = Math.sin(Math.max(0, Math.min(1, (place.lighting.clockTime - 5) / 14)) * Math.PI);
-    this.sunLight.intensity = 0.55 + Math.max(0.1, sunT) * 1.15;
-    this.hemiLight.intensity = 0.7 + Math.max(0.1, sunT) * 0.45;
+    this.sunLight.intensity = 0.45 + Math.max(0.1, sunT) * 1.15;
+    this.hemiLight.intensity = 0.36 + Math.max(0.1, sunT) * 0.22;
 
     this.clearGroup(this.blockGroup);
     this.clearGroup(this.entityGroup);
@@ -674,7 +690,7 @@ export class RedstoneVoxelViewport {
       this.scene.fog.color.setHex(0x050814);
     }
     this.sunLight.intensity = 1.25;
-    this.hemiLight.intensity = 0.85;
+    this.hemiLight.intensity = 0.46;
 
     this.clearGroup(this.blockGroup);
     this.clearGroup(this.entityGroup);
@@ -999,8 +1015,8 @@ export class RedstoneVoxelViewport {
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.setHex(0x0a101d);
     }
-    this.sunLight.intensity = 1.3;
-    this.hemiLight.intensity = 0.9;
+    this.sunLight.intensity = 1.35;
+    this.hemiLight.intensity = 0.48;
 
     this.clearGroup(this.blockGroup);
     this.clearGroup(this.entityGroup);
@@ -1160,8 +1176,8 @@ export class RedstoneVoxelViewport {
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.setHex(0x0b1220);
     }
-    this.sunLight.intensity = 1.35;
-    this.hemiLight.intensity = 0.95;
+    this.sunLight.intensity = 1.45;
+    this.hemiLight.intensity = 0.52;
 
     this.clearGroup(this.blockGroup);
     this.clearGroup(this.entityGroup);
@@ -1296,8 +1312,8 @@ export class RedstoneVoxelViewport {
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.copy(sky);
     }
-    this.sunLight.intensity = 0.45 + t * 1.1;
-    this.hemiLight.intensity = 0.55 + t * 0.6;
+    this.sunLight.intensity = 0.45 + t * 1.15;
+    this.hemiLight.intensity = 0.28 + t * 0.28;
   }
 
   private makeMat(colorHex: number | string, opts?: { emissive?: number; emissiveIntensity?: number; transparent?: boolean; opacity?: number }): THREE.Material {

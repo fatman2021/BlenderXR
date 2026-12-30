@@ -76,8 +76,10 @@ import {
   buildGemini3DScenePrompt,
   defaultSceneDescription3D,
   drawApolloSceneFrame,
+  ensureUniqueSceneProvenance,
   evaluateCinematicTimeline,
   hashPromptSeed,
+  mintUniqueGenerationSeed,
   parseAudioCompositionSpec,
   parseSceneDescription3D,
   parseVisualSceneSpec,
@@ -97,6 +99,17 @@ import {
 } from './videoPipeline';
 import { resolveGraphicsProfile } from './apolloGraphicsStandard';
 import { GEOMETRY_PIPELINE_PROFILES, resolveGeometryPipelineMode } from './aaaGeometryPipeline';
+import {
+  CORPUS_SCENE_PRESETS,
+  analyzePromptIntelligence,
+  aspectRatioToDimensions,
+  decomposePromptStoryboard,
+  formatPromptTelemetrySummary,
+  optimizePrompt,
+  type PromptAspectRatio,
+  type PromptImagingMode,
+  type PromptOptimizerMode,
+} from './promptIntelligenceEngine';
 
 import {
   PanelLayoutEngine,
@@ -346,6 +359,7 @@ export interface BlenderUIEvents {
   onPhysicsToggleArenaWalls?: (enabled: boolean) => void;
   onPhysicsTimeScaleChange?: (scale: number) => void;
   onPhysicsWakeAll?: () => void;
+  onExportedMovieControl?: (action: 'toggle_play' | 'toggle_cam' | 'reset' | 'seek', value?: number) => void;
   onPostFxChange?: (patch: Partial<PostProcessingConfig>) => void;
   onPostFxPresetChange?: (preset: PostProcessingPresetId) => void;
   onToggleProportionalEdit?: (enabled: boolean) => void;
@@ -458,6 +472,7 @@ export class BlenderUI {
   private videoMergeModeIdx: number = 0;
   private activeVisualSpec: VisualSceneSpec | undefined = undefined;
   private activeScene3d: SceneDescription3D | undefined = undefined;
+  private lastPhysicsScenarioJson: string | null = null;
   private lastScenePreviewDataUrl: string | null = null;
   private lastScenePreviewKey: string | null = null;
   private lastScenePreviewImg: HTMLImageElement | null = null;
@@ -1086,6 +1101,13 @@ export class BlenderUI {
                 <span id="modal-transform-txt" class="modal-transform-val"></span>
                 <span class="modal-transform-hint">[LMB] Apply | [RMB/Esc] Cancel | [X/Y/Z] Axis | [Wheel] Step | [Shift] Fine</span>
               </div>
+              <div id="viewport-exported-movie-bar" style="display:none; position:absolute; bottom:18px; left:50%; transform:translateX(-50%); z-index:26; align-items:center; gap:6px; padding:4px 8px; max-width:calc(100% - 20px); overflow:hidden; background:rgba(15,23,42,0.9); border:1px solid #38bdf8; border-radius:6px; color:#f0f9ff; font-size:10px; box-shadow:0 6px 20px rgba(0,0,0,0.45); white-space:nowrap; pointer-events:auto; box-sizing:border-box;">
+                <span id="vp-movie-title" style="font-weight:600; max-width:140px; min-width:0; flex-shrink:1; overflow:hidden; text-overflow:ellipsis;">AAA Movie</span>
+                <span id="vp-movie-time" style="color:#94a3b8; font-variant-numeric:tabular-nums; min-width:0; flex-shrink:1; overflow:hidden; text-overflow:ellipsis;">0.0s / 15.0s · Act I</span>
+                <button type="button" id="btn-vp-movie-play" class="header-btn" style="background:#0284c7; color:#f0f9ff; border-color:#38bdf8; font-weight:600; height:22px; padding:0 7px; font-size:10px; flex-shrink:0;">Pause</button>
+                <button type="button" id="btn-vp-movie-cam" class="header-btn" style="height:22px; padding:0 7px; font-size:10px; flex-shrink:0;">Cinema Cam</button>
+                <button type="button" id="btn-vp-movie-reset" class="header-btn" style="height:22px; padding:0 7px; font-size:10px; flex-shrink:0;">Reset</button>
+              </div>
 
               <!-- Adjust Last Operation HUD (Bottom-Left Collapsible F9 Operator Panel) -->
               <div id="adjust-last-op" class="adjust-last-op hidden" role="region" aria-label="Adjust Last Operation">
@@ -1593,7 +1615,53 @@ READY.
                           </div>
                         </div>
                         <div style="display:flex; flex-wrap:wrap; align-items:center; gap:5px; padding:6px 10px; background:#0b1220; border-bottom:1px solid #1e293b;">
-                          <input type="text" id="video-ai-prompt" class="blender-input" style="flex:1 1 100%; width:100%; min-width:180px; padding:5px 8px; font-size:11px;" placeholder="Describe any 3D scene (Gemini converts it to PBR 3D for images &amp; 15s+ video)..." autocomplete="off" />
+                          <input type="text" id="video-ai-prompt" class="blender-input" style="flex:1 1 100%; width:100%; min-width:180px; padding:5px 8px; font-size:11px;" placeholder="Describe any 3D scene or paste multi-prompt KEYWORDS(...): blocks (Gemini converts it to PBR 3D)..." autocomplete="off" />
+                          <span style="display:inline-flex; align-items:center; gap:3px; white-space:nowrap;">
+                            <label for="select-prompt-preset" class="crt-label" style="font-size:10px;">PRESET:</label>
+                            <select id="select-prompt-preset" class="crt-mf-select" style="font-size:11px; max-width:190px;" title="Load a scene archetype derived from the prompt corpus">
+                              <option value="">Custom Prompt...</option>
+                              ${CORPUS_SCENE_PRESETS.map((p) => `<option value="${p.id}">${p.label}</option>`).join('')}
+                            </select>
+                          </span>
+                          <span style="display:inline-flex; align-items:center; gap:3px; white-space:nowrap;">
+                            <label for="select-prompt-optimizer" class="crt-label" style="font-size:10px;">OPT:</label>
+                            <select id="select-prompt-optimizer" class="crt-mf-select" style="font-size:11px;" title="Prompt optimization mode grounded in all 18 corpus prompt files">
+                              <option value="auto" selected>Auto / As-Is</option>
+                              <option value="detailed_3000">Detailed (3000c)</option>
+                              <option value="quantum_hdri_32k">Quantum HDRI (32K)</option>
+                              <option value="compact_480">Compact (480c)</option>
+                              <option value="legend_comma">Legend (&quot;made of&quot;)</option>
+                              <option value="scientific_clean">Scientific Clean</option>
+                              <option value="unified_consolidate">Consolidate Multi</option>
+                              <option value="delta_variant">Hard-Mode Variant</option>
+                              <option value="json_pos_neg">JSON Pos/Neg</option>
+                            </select>
+                          </span>
+                          <button type="button" class="crt-btn" id="btn-prompt-optimize" title="Optimize/compile the current prompt using the selected mode">Optimize</button>
+                          <button type="button" class="crt-btn" id="btn-prompt-storyboard" title="Decompose a long or multi-block prompt into non-overlapping cinematic storyboard shots">Shots</button>
+                          <span style="display:inline-flex; align-items:center; gap:3px; white-space:nowrap;">
+                            <label for="select-prompt-imaging" class="crt-label" style="font-size:10px;">IMG:</label>
+                            <select id="select-prompt-imaging" class="crt-mf-select" style="font-size:11px;" title="Scientific spectral imaging mode">
+                              <option value="standard" selected>Standard</option>
+                              <option value="sem_micro">SEM Micro</option>
+                              <option value="infrared">Infrared</option>
+                              <option value="ultraviolet">Ultraviolet</option>
+                              <option value="xray">X-Ray</option>
+                              <option value="sabattier">Sabattier</option>
+                            </select>
+                          </span>
+                          <span style="display:inline-flex; align-items:center; gap:3px; white-space:nowrap;">
+                            <label for="select-prompt-aspect" class="crt-label" style="font-size:10px;">ASPECT:</label>
+                            <select id="select-prompt-aspect" class="crt-mf-select" style="font-size:11px;" title="Output aspect ratio (16:9 widescreen, 9:16 vertical, 1:1 square, 2:1 360° HDRI)">
+                              <option value="16:9" selected>16:9</option>
+                              <option value="9:16">9:16</option>
+                              <option value="1:1">1:1</option>
+                              <option value="2:1">2:1 360°</option>
+                            </select>
+                          </span>
+                          <input type="text" id="video-ai-negative" class="blender-input" style="flex:1 1 180px; min-width:140px; padding:4px 7px; font-size:10px;" placeholder="Negative keywords (auto-reconciled against positive intent)..." aria-label="Negative Keywords" autocomplete="off" />
+                        </div>
+                        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:5px; padding:5px 10px; background:#0a111f; border-bottom:1px solid #1e293b;">
                           <button type="button" class="crt-btn btn-action" id="btn-video-ai-direct" style="background:#d97706; color:#0f172a; border-color:#f59e0b; font-weight:600;" title="Ask Gemini for a full 3D PBR scene description and render PNG">AI Direct + Render</button>
                           <button type="button" class="crt-btn" id="btn-video-gen-image" title="Ask Gemini for a 3D PBR scene description and render PNG client-side">Gen Image (PNG)</button>
                           <select id="select-video-duration" class="crt-mf-select" aria-label="Video Duration (minimum 15s)" title="Procedural video duration (minimum 15 seconds, non-repeating 3-act sequence)">
@@ -3540,6 +3608,9 @@ READY.
           defaultSceneDescription3D(title || 'Redstone Lab Scene', this.activeVisualSeed);
         this.importSceneIntoWorkspaces(target as SceneImportTarget, scene, true);
       });
+      this.redstoneLabView.setOnExportPhysicsScene3D((scene, target) =>
+        this.importSceneIntoWorkspaces((target || 'blender') as SceneImportTarget, scene, true)
+      );
     }
 
     this.redstoneTabBridge = new RedstoneTabBridge({
@@ -3655,21 +3726,55 @@ READY.
           this.callbacks.onRunPythonScript?.(code, lang) || ['>>> Script executed.'],
         onSpawnAiSceneBlueprint: (primitives, title) =>
           this.callbacks.onSpawnAiSceneBlueprint?.(primitives, title) ?? [],
+        onApplyPhysicsBlueprint: (scene, primitives, rawJson, title) => {
+          this.activeScene3d = scene;
+          this.activeVisualSpec = scene3dToVisualSceneSpec(scene);
+          this.lastPhysicsScenarioJson = rawJson;
+          const previewUrl = this.ensureScenePreviewDataUrl(scene);
+          if (previewUrl) {
+            this.lastGeneratedMediaUrl = previewUrl;
+            this.lastGeneratedMediaExt = 'png';
+            this.workspaceEditors?.setExportedPreviewUrl(previewUrl);
+            this.raytracerEngine.setExportedScenePreview(previewUrl, scene.title);
+          }
+          this.workspaceEditors?.setPhysicsExportedScene(scene, previewUrl);
+          const mfPill = this.container.querySelector('#mainframe-scene-sync-pill');
+          if (mfPill) mfPill.textContent = `3D: ${scene.objects.length} objs · Physics Sync`;
+          const vidPrompt = this.container.querySelector('#video-ai-prompt') as HTMLInputElement | null;
+          if (vidPrompt && scene.title) vidPrompt.value = scene.title;
+          const detailedRes = this.callbacks.onSpawnDetailedScene3D?.(
+            scene,
+            this.videoPipeline.activePipelineMode,
+            this.videoPipeline.activeQualityStandard
+          );
+          const outLogs =
+            detailedRes && detailedRes.length > 0
+              ? detailedRes
+              : (this.callbacks.onSpawnAiSceneBlueprint?.(primitives, title || scene.title) ?? []);
+          this.callbacks.onPhysicsSyncScene?.();
+          return [
+            ...outLogs,
+            `Synced "${scene.title}" (${scene.objects.length} objects) with Physics Playground & Mainframe.`,
+          ];
+        },
         onExportSceneToWorkspace: (target, rawJson, title) => {
           let scene: SceneDescription3D | undefined = undefined;
-          if (rawJson && rawJson.startsWith('{')) {
+          const trimmed = rawJson?.trim() || '';
+          const looksJson = trimmed.startsWith('{') || trimmed.startsWith('[') || trimmed.startsWith('```json');
+          if (looksJson) {
             try {
-              scene = parseSceneDescription3D(rawJson, title || 'Workspace Scene', this.activeVisualSeed);
+              scene = parseSceneDescription3D(trimmed, title || 'Workspace Scene', this.activeVisualSeed);
             } catch {
-              // Fall back to live Blender XR scene, activeScene3d, or default generated scene
+              // Fall back to live scene if JSON is malformed
             }
           }
           if (!scene) {
             scene =
-              this.callbacks.onExportLiveScene3D?.() ??
               this.activeScene3d ??
+              this.callbacks.onExportLiveScene3D?.() ??
               defaultSceneDescription3D(title || 'Workspace Scene', this.activeVisualSeed);
           }
+          this.syncActiveSceneToPhysicsPlayground(scene);
           return this.importSceneIntoWorkspaces(target as SceneImportTarget, scene, true);
         },
         onApplyPresetTexture: (preset) => this.callbacks.onApplyPresetTexture?.(preset),
@@ -3691,8 +3796,11 @@ READY.
         onPhysicsToggleArenaWalls: (en) => this.callbacks.onPhysicsToggleArenaWalls?.(en),
         onPhysicsTimeScaleChange: (s) => this.callbacks.onPhysicsTimeScaleChange?.(s),
         onPhysicsWakeAll: () => this.callbacks.onPhysicsWakeAll?.(),
+        onExportedMovieControl: (action, value) => this.callbacks.onExportedMovieControl?.(action, value),
         onOpenRedstoneBridge: () => this.redstoneTabBridge.toggleDrawer('physics_playground'),
         onProjectPhysicsTo3D: (title, pts, col) => this.callbacks.onProjectPhysicsTo3D?.(title, pts, col),
+        onExportPhysicsScene3D: (scene, target) =>
+          this.importSceneIntoWorkspaces((target || 'blender') as SceneImportTarget, scene, true),
         onOpenUniversalLabDrawer: (tab) => this.universalLabDrawer?.toggle(tab),
       }
     );
@@ -3739,6 +3847,8 @@ READY.
       onRedstoneSync3D: () => this.callbacks.onRedstoneSyncTo3D?.(),
       onRedstoneExportJson: () => this.callbacks.onRedstoneExportJson?.(),
       onProjectPhysicsTo3D: (title, pts, col) => this.callbacks.onProjectPhysicsTo3D?.(title, pts, col),
+      onExportScene3D: (scene, target) =>
+        this.importSceneIntoWorkspaces((target || 'blender') as SceneImportTarget, scene, true),
       onOpenWorkspace: (ws) => this.setWorkspace(ws),
     });
     this.renderWorkspaceTabs();
@@ -4293,8 +4403,8 @@ READY.
       const sel = this.container.querySelector('#viewport-export-target') as HTMLSelectElement | null;
       const target = (sel?.value || 'mainframe') as SceneImportTarget;
       const scene =
-        this.callbacks.onExportLiveScene3D?.() ??
         this.activeScene3d ??
+        this.callbacks.onExportLiveScene3D?.() ??
         defaultSceneDescription3D('Blender XR Live Scene', this.activeVisualSeed);
       this.importSceneIntoWorkspaces(target, scene, true);
     });
@@ -4583,6 +4693,8 @@ READY.
       const suite = new BlenderSimSuiteUI(bxrSimHost, {
         idPrefix: 'bxr',
         onSyncTo3D: (title, pts, col) => this.callbacks.onProjectPhysicsTo3D?.(title, pts, col),
+        onExportScene3D: (scene, target) =>
+          this.importSceneIntoWorkspaces((target || 'blender') as SceneImportTarget, scene, true),
       });
       suite.startLoop();
     }
@@ -6094,6 +6206,80 @@ READY.
       this.videoPipeline.activeMode = mode;
       this.retroCompositor.logSystemEvent('INFO', `Video Pipeline mode set to ${mode}`, 'Multimedia');
     });
+    this.container.querySelector('#select-prompt-preset')?.addEventListener('change', (e) => {
+      const id = (e.target as HTMLSelectElement).value;
+      const preset = CORPUS_SCENE_PRESETS.find((p) => p.id === id);
+      if (!preset) return;
+      const promptEl = this.container.querySelector('#video-ai-prompt') as HTMLInputElement | null;
+      const aspectEl = this.container.querySelector('#select-prompt-aspect') as HTMLSelectElement | null;
+      if (promptEl) promptEl.value = preset.prompt;
+      if (aspectEl) aspectEl.value = preset.aspectRatio;
+      this.activeScene3d = undefined;
+      this.lastScenePreviewKey = null;
+      const negEl = this.container.querySelector('#video-ai-negative') as HTMLInputElement | null;
+      const report = analyzePromptIntelligence(preset.prompt, negEl?.value || '', preset.aspectRatio);
+      setVidStatus(`Loaded preset "${preset.label}" · ${formatPromptTelemetrySummary(report)}`);
+    });
+    this.container.querySelector('#btn-prompt-optimize')?.addEventListener('click', () => {
+      const promptEl = this.container.querySelector('#video-ai-prompt') as HTMLInputElement | null;
+      const optEl = this.container.querySelector('#select-prompt-optimizer') as HTMLSelectElement | null;
+      const negEl = this.container.querySelector('#video-ai-negative') as HTMLInputElement | null;
+      const raw = promptEl?.value.trim() || '';
+      if (!raw) {
+        setVidStatus('Enter a prompt or pick a preset before optimizing.');
+        return;
+      }
+      const mode = (optEl?.value || 'auto') as PromptOptimizerMode;
+      const result = optimizePrompt(raw, mode, negEl?.value || '');
+      if (mode === 'json_pos_neg') {
+        const preview = result.optimizedPrompt.replace(/\s+/g, ' ').slice(0, 260);
+        setVidStatus(`JSON Pos/Neg ready (${result.optimizedPrompt.length}c) · ${formatPromptTelemetrySummary(result.report)} · ${preview}...`);
+      } else {
+        if (promptEl) promptEl.value = result.optimizedPrompt;
+        const aspectEl = this.container.querySelector('#select-prompt-aspect') as HTMLSelectElement | null;
+        if (aspectEl) aspectEl.value = result.report.resolution.aspectRatio;
+        setVidStatus(`Optimized (${result.modeUsed}) · ${formatPromptTelemetrySummary(result.report)}`);
+      }
+      this.retroCompositor.logSystemEvent('INFO', `Prompt optimized via ${result.modeUsed} (${result.optimizedPrompt.length} chars)`, 'Multimedia');
+    });
+    this.container.querySelector('#btn-prompt-storyboard')?.addEventListener('click', () => {
+      const promptEl = this.container.querySelector('#video-ai-prompt') as HTMLInputElement | null;
+      const raw = promptEl?.value.trim() || '';
+      if (!raw) {
+        setVidStatus('Enter a prompt or pick a preset to decompose into storyboard shots.');
+        return;
+      }
+      const shots = decomposePromptStoryboard(raw, 8);
+      const summary = shots.map((s) => `${s.index}.${s.title} (${s.focalMm}mm, ${s.durationSec}s)`).join(' | ');
+      setVidStatus(`Storyboard (${shots.length} shots): ${summary}`);
+      this.retroCompositor.logSystemEvent('INFO', `Decomposed prompt into ${shots.length} storyboard shots`, 'Multimedia');
+    });
+    this.container.querySelector('#select-prompt-aspect')?.addEventListener('change', (e) => {
+      const ar = (e.target as HTMLSelectElement).value as PromptAspectRatio;
+      const dims = aspectRatioToDimensions(ar, 640);
+      if (this.tabVideoCanvas) {
+        this.tabVideoCanvas.width = dims.width;
+        this.tabVideoCanvas.height = dims.height;
+      }
+      if (this.activeScene3d) {
+        this.activeScene3d = { ...this.activeScene3d, aspectRatio: ar };
+        this.lastScenePreviewKey = null;
+        const prof = resolveGraphicsProfile(this.videoPipeline.activeQualityStandard);
+        const entry = this.videoPipeline.generateProceduralImageCacheEntry(
+          this.activeScene3d.title,
+          dims.width,
+          dims.height,
+          this.activeVisualSpec,
+          `${prof.label} · ${ar}`,
+          this.activeScene3d
+        );
+        if (entry.dataUrl) {
+          this.lastScenePreviewDataUrl = entry.dataUrl;
+          drawImageToVideoCanvas(entry.dataUrl);
+        }
+      }
+      setVidStatus(`Aspect ratio set to ${ar} (${dims.width}×${dims.height}px preview).`);
+    });
     this.container.querySelector('#btn-video-ai-direct')?.addEventListener('click', () => {
       triggerGeminiImage(
         this.container.querySelector('#btn-video-ai-direct') as HTMLButtonElement | null,
@@ -6115,10 +6301,18 @@ READY.
     });
     const getOrBuildActiveScene = (): SceneDescription3D => {
       const promptEl = this.container.querySelector('#video-ai-prompt') as HTMLInputElement | null;
+      const negEl = this.container.querySelector('#video-ai-negative') as HTMLInputElement | null;
+      const arEl = this.container.querySelector('#select-prompt-aspect') as HTMLSelectElement | null;
+      const composed = [
+        promptEl?.value.trim() || 'Generated 3D Scene',
+        negEl?.value.trim() ? `Negative Keywords: ${negEl.value.trim()}` : '',
+        arEl?.value ? `--ar ${arEl.value}` : '',
+      ].filter(Boolean).join('\n');
       const scene =
         this.activeScene3d ??
-        defaultSceneDescription3D(promptEl?.value.trim() || 'Generated 3D Scene', this.activeVisualSeed);
+        defaultSceneDescription3D(composed, mintUniqueGenerationSeed(composed, 'export'));
       this.activeScene3d = scene;
+      this.activeVisualSeed = scene.generationSeed ?? this.activeVisualSeed;
       return scene;
     };
     this.container.querySelector('#btn-video-export-scene')?.addEventListener('click', () => {
@@ -6151,12 +6345,15 @@ READY.
           this.activeScene3d = parsed;
           this.activeVisualSpec = spec;
           this.activeVisualSeed = seed;
+          this.syncActiveSceneToPhysicsPlayground(parsed);
           const promptEl = this.container.querySelector('#video-ai-prompt') as HTMLInputElement | null;
           if (promptEl) promptEl.value = parsed.title;
+          const ar: PromptAspectRatio = parsed.aspectRatio || '16:9';
+          const dims = aspectRatioToDimensions(ar, 640);
           const entry = this.videoPipeline.generateProceduralImageCacheEntry(
             parsed.title,
-            640,
-            360,
+            dims.width,
+            dims.height,
             spec,
             `Imported JSON · ${resolveGraphicsProfile(this.videoPipeline.activeQualityStandard).label}`,
             parsed
@@ -6164,6 +6361,15 @@ READY.
           const url = entry.dataUrl ?? null;
           this.lastGeneratedMediaUrl = url;
           this.lastGeneratedMediaExt = 'png';
+          if (url) {
+            this.lastScenePreviewKey = `${parsed.generationId ?? parsed.uniquenessHash ?? ''}|${parsed.title}|${parsed.objects.length}|${this.videoPipeline.activeQualityStandard}|${this.videoPipeline.activePipelineMode}|${ar}`;
+            this.lastScenePreviewDataUrl = url;
+            const img = new Image();
+            img.src = url;
+            this.lastScenePreviewImg = img;
+            this.workspaceEditors?.setExportedPreviewUrl(url);
+            this.raytracerEngine.setExportedScenePreview(url, parsed.title);
+          }
           this.recentImageCacheIds = [entry.id, ...this.recentImageCacheIds.filter((x) => x !== entry.id)].slice(0, 8);
           if (url) drawImageToVideoCanvas(url);
           this.renderAiCacheGrid();
@@ -6716,10 +6922,19 @@ READY.
       const sel = this.container.querySelector('#viewport-export-target') as HTMLSelectElement | null;
       const target = (sel?.value || 'mainframe') as SceneImportTarget;
       const scene =
-        this.callbacks.onExportLiveScene3D?.() ??
         this.activeScene3d ??
+        this.callbacks.onExportLiveScene3D?.() ??
         defaultSceneDescription3D('Blender XR Live Scene', this.activeVisualSeed);
       this.importSceneIntoWorkspaces(target, scene, true);
+    });
+    this.container.querySelector('#btn-vp-movie-play')?.addEventListener('click', () => {
+      this.callbacks.onExportedMovieControl?.('toggle_play');
+    });
+    this.container.querySelector('#btn-vp-movie-cam')?.addEventListener('click', () => {
+      this.callbacks.onExportedMovieControl?.('toggle_cam');
+    });
+    this.container.querySelector('#btn-vp-movie-reset')?.addEventListener('click', () => {
+      this.callbacks.onExportedMovieControl?.('reset');
     });
     this.container.querySelector('#btn-mainframe-export-scene')?.addEventListener('click', () => {
       const sel = this.container.querySelector('#select-mainframe-export-target') as HTMLSelectElement | null;
@@ -6737,8 +6952,8 @@ READY.
       const sel = this.container.querySelector('#select-comfy-export-target') as HTMLSelectElement | null;
       const target = (sel?.value || 'blender') as SceneImportTarget;
       const scene =
-        this.callbacks.onExportLiveScene3D?.() ??
         this.activeScene3d ??
+        this.callbacks.onExportLiveScene3D?.() ??
         defaultSceneDescription3D('ComfyUI Graph Scene', this.activeVisualSeed);
       const logs = this.importSceneIntoWorkspaces(target, scene, true);
       const pill = this.container.querySelector('#comfy-scene-sync-pill');
@@ -6755,8 +6970,8 @@ READY.
       const sel = this.container.querySelector('#select-raytracer-export-target') as HTMLSelectElement | null;
       const target = (sel?.value || 'blender') as SceneImportTarget;
       const scene =
-        this.callbacks.onExportLiveScene3D?.() ??
         this.activeScene3d ??
+        this.callbacks.onExportLiveScene3D?.() ??
         defaultSceneDescription3D('Raytracer Scene', this.activeVisualSeed);
       const logs = this.importSceneIntoWorkspaces(target, scene, true);
       const statusEl = this.container.querySelector('#raytracer-exec-status');
@@ -6922,8 +7137,8 @@ READY.
       const sel = this.container.querySelector('#select-worcester-export-target') as HTMLSelectElement | null;
       const target = (sel?.value || 'blender') as SceneImportTarget;
       const scene =
-        this.callbacks.onExportLiveScene3D?.() ??
         this.activeScene3d ??
+        this.callbacks.onExportLiveScene3D?.() ??
         defaultSceneDescription3D('Worcester Exascale Facility Scene', this.activeVisualSeed);
       const logs = this.importSceneIntoWorkspaces(target, scene, true);
       const pill = this.container.querySelector('#worcester-scene-sync-pill');
@@ -11707,10 +11922,34 @@ READY.
     model?: string;
     error?: string;
   }> {
-    const seed = hashPromptSeed(prompt);
+    const negEl = this.container.querySelector('#video-ai-negative') as HTMLInputElement | null;
+    const arEl = this.container.querySelector('#select-prompt-aspect') as HTMLSelectElement | null;
+    const imgEl = this.container.querySelector('#select-prompt-imaging') as HTMLSelectElement | null;
+    const selectedAr = (arEl?.value || undefined) as PromptAspectRatio | undefined;
+    const selectedImg = (imgEl?.value || 'standard') as PromptImagingMode;
+    const imgDirective =
+      selectedImg === 'sem_micro'
+        ? 'scanning electron microscope SEM micro photography'
+        : selectedImg === 'infrared'
+          ? 'infrared imaging'
+          : selectedImg === 'ultraviolet'
+            ? 'ultraviolet imaging'
+            : selectedImg === 'xray'
+              ? 'x-ray imaging'
+              : selectedImg === 'sabattier'
+                ? 'sabattier solarized imaging'
+                : '';
+    const composedPrompt = [
+      prompt.trim(),
+      imgDirective,
+      negEl?.value.trim() ? `Negative Keywords: ${negEl.value.trim()}` : '',
+      selectedAr && !/--ar\s+\d+:\d+/i.test(prompt) ? `--ar ${selectedAr}` : '',
+    ].filter(Boolean).join('\n');
+    const intel = analyzePromptIntelligence(composedPrompt, negEl?.value || '', selectedAr);
+    const seed = mintUniqueGenerationSeed(composedPrompt, mediaKind);
     const startedMs = performance.now();
     const label = mediaKind === 'video' ? '3D video scene' : '3D scene';
-    onStatus?.(`Sending "${prompt}" to Gemini for ${label} description (0s)...`);
+    onStatus?.(`Analyzing (${formatPromptTelemetrySummary(intel)}) & sending to Gemini for ${label} (0s)...`);
     const progressTimer = onStatus
       ? window.setInterval(() => {
           const secs = Math.floor((performance.now() - startedMs) / 1000);
@@ -11718,12 +11957,22 @@ READY.
         }, 1000)
       : null;
     try {
-      const rec = await requestGeminiScene3D(buildGemini3DScenePrompt(prompt, mediaKind), mediaKind);
-      const scene3d = parseSceneDescription3D(rec.content, prompt, seed);
+      const rec = await requestGeminiScene3D(buildGemini3DScenePrompt(composedPrompt, mediaKind, seed), mediaKind, seed);
+      const parsed = parseSceneDescription3D(rec.content, composedPrompt, seed);
+      const scene3d = ensureUniqueSceneProvenance(
+        { ...parsed, optics: { ...(parsed.optics || {}), imagingMode: selectedImg }, negativeConstraints: intel.negativeReconciliation.active.slice(0, 28) },
+        seed,
+        'gemini_unique',
+      );
       const visualSpec = scene3dToVisualSceneSpec(scene3d);
       return { scene3d, visualSpec, fromGemini: true, model: rec.model };
     } catch (err) {
-      const scene3d = defaultSceneDescription3D(prompt, seed);
+      const baseScene = defaultSceneDescription3D(composedPrompt, seed);
+      const scene3d = {
+        ...baseScene,
+        optics: { ...(baseScene.optics || {}), imagingMode: selectedImg },
+        negativeConstraints: intel.negativeReconciliation.active.slice(0, 28),
+      };
       const visualSpec = scene3dToVisualSceneSpec(scene3d);
       const msg = err instanceof Error ? err.message : 'Gemini scene description unavailable.';
       return { scene3d, visualSpec, fromGemini: false, error: msg };
@@ -11733,16 +11982,18 @@ READY.
   }
 
   private ensureScenePreviewDataUrl(scene: SceneDescription3D): string | null {
-    const key = `${scene.title}|${scene.objects.length}|${this.videoPipeline.activeQualityStandard}|${this.videoPipeline.activePipelineMode}`;
+    const ar: PromptAspectRatio = scene.aspectRatio || '16:9';
+    const key = `${scene.generationId ?? scene.uniquenessHash ?? ''}|${scene.title}|${scene.objects.length}|${this.videoPipeline.activeQualityStandard}|${this.videoPipeline.activePipelineMode}|${ar}`;
     if (this.lastScenePreviewKey === key && this.lastScenePreviewDataUrl) {
       return this.lastScenePreviewDataUrl;
     }
     try {
+      const dims = aspectRatioToDimensions(ar, 640);
       const spec = scene3dToVisualSceneSpec(scene);
       const entry = this.videoPipeline.generateProceduralImageCacheEntry(
         scene.title,
-        640,
-        360,
+        dims.width,
+        dims.height,
         spec,
         `Three.js PBR (${this.videoPipeline.activeQualityStandard})`,
         scene
@@ -11770,14 +12021,20 @@ READY.
     const res = await this.requestGemini3DScene(prompt, 'image', setVidStatus);
     this.activeScene3d = res.scene3d;
     this.activeVisualSpec = res.visualSpec;
-    this.activeVisualSeed = hashPromptSeed(prompt);
+    this.activeVisualSeed = res.scene3d.generationSeed ?? mintUniqueGenerationSeed(prompt, 'image');
     const modelLabel = res.fromGemini
       ? `Gemini (${res.model}) → Three.js PBR 3D`
-      : 'Three.js PBR 3D (Offline Fallback)';
+      : 'Three.js PBR 3D (From Scratch)';
+    const ar: PromptAspectRatio = res.scene3d.aspectRatio || '16:9';
+    const dims = aspectRatioToDimensions(ar, 640);
+    if (this.tabVideoCanvas) {
+      this.tabVideoCanvas.width = dims.width;
+      this.tabVideoCanvas.height = dims.height;
+    }
     const entry = this.videoPipeline.generateProceduralImageCacheEntry(
       prompt,
-      640,
-      360,
+      dims.width,
+      dims.height,
       res.visualSpec,
       modelLabel,
       res.scene3d
@@ -11786,11 +12043,13 @@ READY.
     this.lastGeneratedMediaUrl = url || null;
     this.lastGeneratedMediaExt = 'png';
     if (url) {
-      this.lastScenePreviewKey = `${res.scene3d.title}|${res.scene3d.objects.length}|${this.videoPipeline.activeQualityStandard}|${this.videoPipeline.activePipelineMode}`;
+      this.lastScenePreviewKey = `${res.scene3d.generationId ?? res.scene3d.uniquenessHash ?? ''}|${res.scene3d.title}|${res.scene3d.objects.length}|${this.videoPipeline.activeQualityStandard}|${this.videoPipeline.activePipelineMode}|${ar}`;
       this.lastScenePreviewDataUrl = url;
       const cachedImg = new Image();
       cachedImg.src = url;
       this.lastScenePreviewImg = cachedImg;
+      this.workspaceEditors?.setExportedPreviewUrl(url);
+      this.raytracerEngine.setExportedScenePreview(url, res.scene3d.title);
     }
     this.recentImageCacheIds = [entry.id, ...this.recentImageCacheIds.filter((x) => x !== entry.id)].slice(0, 8);
     if (this.tabVideoCanvas && url) {
@@ -11800,10 +12059,26 @@ READY.
       img.src = url;
     }
     this.renderAiCacheGrid();
+    this.syncActiveSceneToPhysicsPlayground(res.scene3d, url || null);
+    const mfPill = this.container.querySelector('#mainframe-scene-sync-pill');
+    if (mfPill) mfPill.textContent = `3D: ${res.scene3d.objects.length} objs · Synced`;
+    const intelSummary = formatPromptTelemetrySummary(analyzePromptIntelligence(prompt, '', ar));
+    const genTag = res.scene3d.generationId ? ` · id=${res.scene3d.generationId}` : '';
     setVidStatus(
-      `${res.fromGemini ? 'Gemini 3D scene' : 'Offline 3D fallback'} "${res.scene3d.title}" (${res.scene3d.objects.length} objs, ${res.scene3d.environment}) rendered to PNG · ${res.scene3d.summary}${res.error ? ` [${res.error}]` : ''}`
+      `${res.fromGemini ? 'Gemini unique 3D scene' : 'Unique 3D scene'} "${res.scene3d.title}" (${res.scene3d.objects.length} objs, ${res.scene3d.environment}, ${ar})${genTag} · ${intelSummary} · ${res.scene3d.summary}${res.error ? ` [${res.error}]` : ''}`
     );
     return { ...res, entry, modelLabel };
+  }
+
+  private syncActiveSceneToPhysicsPlayground(scene: SceneDescription3D, previewUrl?: string | null): void {
+    const physJson = scene3DToPhysicsScenarioJson(scene);
+    this.lastPhysicsScenarioJson = physJson;
+    const shortT = scene.title.length > 48 ? `${scene.title.slice(0, 48)}…` : scene.title;
+    this.workspaceEditors?.setPhysicsScenarioJson(
+      physJson,
+      `Synced "${shortT}" (${scene.objects.length} objects) from Mainframe — click Run to load & simulate.`
+    );
+    this.workspaceEditors?.setPhysicsExportedScene(scene, previewUrl ?? this.lastScenePreviewDataUrl);
   }
 
   private recordMultimediaWebmWithGemini(prompt: string, durationSec = MIN_PROCEDURAL_VIDEO_SECONDS): void {
@@ -11818,6 +12093,9 @@ READY.
       .then((res) => {
         this.activeScene3d = res.scene3d;
         this.activeVisualSpec = res.visualSpec;
+        this.syncActiveSceneToPhysicsPlayground(res.scene3d);
+        const mfPill = this.container.querySelector('#mainframe-scene-sync-pill');
+        if (mfPill) mfPill.textContent = `3D: ${res.scene3d.objects.length} objs · Synced`;
         const modelLabel = res.fromGemini
           ? `Gemini (${res.model}) → Three.js PBR WebM`
           : 'Three.js PBR WebM (Offline Fallback)';
@@ -11847,8 +12125,12 @@ READY.
       return '?ERROR: Multimedia canvas is not initialized.';
     }
     this.activeWebmRecorderStop?.();
-    this.activeVisualSeed = hashPromptSeed(prompt);
-    const activeScene3d = scene3d ?? this.activeScene3d ?? defaultSceneDescription3D(prompt, this.activeVisualSeed);
+    const freshSeed =
+      scene3d?.generationSeed && scene3d.generationSeed > 0
+        ? scene3d.generationSeed
+        : mintUniqueGenerationSeed(prompt, 'video');
+    this.activeVisualSeed = freshSeed;
+    const activeScene3d = scene3d ?? defaultSceneDescription3D(prompt, freshSeed);
     this.activeScene3d = activeScene3d;
     const useThree = this.videoPipeline.activeMode !== 'canvas';
     const threeRenderer = useThree
@@ -12052,6 +12334,30 @@ READY.
         : [target];
 
     const logs: string[] = [];
+    const previewUrl = this.ensureScenePreviewDataUrl(scene);
+    if (previewUrl) {
+      this.workspaceEditors?.setExportedPreviewUrl(previewUrl);
+      this.raytracerEngine.setExportedScenePreview(previewUrl, scene.title);
+    }
+    let spawnedInBlender = false;
+    const drawPreviewToMiniCanvas = (selector: string) => {
+      if (!previewUrl) return;
+      const mini = this.container.querySelector(selector) as HTMLCanvasElement | null;
+      if (!mini) return;
+      const ctx = mini.getContext('2d');
+      if (!ctx) return;
+      const img = new Image();
+      img.onload = () => {
+        ctx.fillStyle = '#070b14';
+        ctx.fillRect(0, 0, mini.width, mini.height);
+        const scale = Math.min(mini.width / img.naturalWidth, mini.height / img.naturalHeight);
+        const dw = Math.round(img.naturalWidth * scale);
+        const dh = Math.round(img.naturalHeight * scale);
+        ctx.drawImage(img, Math.round((mini.width - dw) / 2), Math.round((mini.height - dh) / 2), dw, dh);
+      };
+      img.src = previewUrl;
+    };
+
     for (const t of targets) {
       if (t === 'blender') {
         const detailedRes = this.callbacks.onSpawnDetailedScene3D?.(
@@ -12060,6 +12366,7 @@ READY.
           this.videoPipeline.activeQualityStandard
         );
         if (detailedRes && detailedRes.length > 0) {
+          spawnedInBlender = true;
           logs.push(`Blender XR (${scene.objects.length} AAA objs)`);
         } else {
           const primitives = scene3DToAiPrimitives(scene);
@@ -12071,7 +12378,6 @@ READY.
         this.activeVisualSpec = scene3dToVisualSceneSpec(scene);
         const promptEl = this.container.querySelector('#video-ai-prompt') as HTMLInputElement | null;
         if (promptEl) promptEl.value = scene.title;
-        const previewUrl = this.ensureScenePreviewDataUrl(scene);
         if (previewUrl) {
           this.lastGeneratedMediaUrl = previewUrl;
           this.lastGeneratedMediaExt = 'png';
@@ -12088,7 +12394,6 @@ READY.
         logs.push(`Mainframe & CRT (${scene.objects.length} objs)`);
       } else if (t === 'comfy') {
         const payload = scene3DToComfyNodePayload(scene);
-        const previewUrl = this.ensureScenePreviewDataUrl(scene);
         const shortT = scene.title.length > 22 ? `${scene.title.slice(0, 22)}…` : scene.title;
         this.comfyGraph.addNode('AI_MEDIA', `AI Scene: ${shortT}`);
         const node = this.comfyGraph.nodes[this.comfyGraph.nodes.length - 1];
@@ -12114,10 +12419,11 @@ READY.
         const statusEl = this.container.querySelector('#raytracer-exec-status');
         if (statusEl) {
           const shortT = scene.title.length > 56 ? `${scene.title.slice(0, 56)}…` : scene.title;
-          statusEl.textContent = `Imported 3D scene "${shortT}" (${scene.objects.length} objs) — live path tracer synced.`;
+          statusEl.textContent = `Imported 3D scene "${shortT}" (${scene.objects.length} objs) — preview & path tracer synced.`;
         }
         this.raytracerEngine.stopRender();
         this.raytracerEngine.setRenderMode('scene');
+        this.raytracerEngine.setExportedScenePreview(previewUrl, scene.title);
         const snap = this.callbacks.onGetViewportSceneSnapshot?.();
         if (snap) this.raytracerEngine.syncScene(snap);
         this.raytracerEngine.drawPreview();
@@ -12129,6 +12435,9 @@ READY.
         if (ta) {
           ta.value = jsScript;
           ta.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        if (!spawnedInBlender) {
+          drawPreviewToMiniCanvas('#scripting-mini-3d-canvas');
         }
         logs.push('Scripting');
       } else if (t === 'worcester') {
@@ -12149,19 +12458,38 @@ READY.
         if (worcPill) worcPill.textContent = `Imported: ${scene.title.slice(0, 22)}`;
         this.renderWorcesterExtendedLedger();
         this.callbacks.onSyncWorcester3D?.({ createIfMissing: true, focusViewport: false });
+        if (!spawnedInBlender) {
+          drawPreviewToMiniCanvas('#worcester-mini-3d-canvas');
+        }
         logs.push('Worcester');
       } else if (t === 'redstone') {
         const bpJson = scene3DToRedstoneBlueprint(scene);
         const res = this.redstoneLabView?.importSceneBlueprintJson(bpJson);
-        logs.push(res?.ok ? `Redstone (${res.blockCount} voxels)` : 'Redstone');
+        this.redstoneLabView?.applyExportedScene3D(
+          scene,
+          this.videoPipeline.activePipelineMode,
+          this.videoPipeline.activeQualityStandard,
+          previewUrl
+        );
+        logs.push(res?.ok ? `Redstone (${res.blockCount} voxels + 3D PBR)` : 'Redstone (3D PBR)');
       } else if (t === 'physics') {
+        if (!spawnedInBlender) {
+          this.callbacks.onSpawnDetailedScene3D?.(
+            scene,
+            this.videoPipeline.activePipelineMode,
+            this.videoPipeline.activeQualityStandard
+          );
+          spawnedInBlender = true;
+        }
         const physJson = scene3DToPhysicsScenarioJson(scene);
+        this.lastPhysicsScenarioJson = physJson;
         const box = this.container.querySelector('#phys-ai-json') as HTMLTextAreaElement | null;
         if (box) box.value = physJson;
+        this.workspaceEditors?.setPhysicsExportedScene(scene, previewUrl);
         const statusEl = this.container.querySelector('#phys-ai-status');
         if (statusEl) {
           const shortT = scene.title.length > 48 ? `${scene.title.slice(0, 48)}…` : scene.title;
-          statusEl.textContent = `Imported "${shortT}" (${scene.objects.length} objs) — click Run to simulate in Rapier 3D.`;
+          statusEl.textContent = `Imported "${shortT}" (${scene.objects.length} objs) — live animated AAA movie synced with fixed landscape colliders.`;
         }
         logs.push('Physics');
       }
@@ -12196,10 +12524,49 @@ READY.
         this.raytracerEngine.drawPreview();
       } else if (target === 'comfy') {
         this.comfyGraph.draw();
+      } else if (target === 'scripting' && !spawnedInBlender) {
+        drawPreviewToMiniCanvas('#scripting-mini-3d-canvas');
       }
     }
     logs.push(summary);
     return logs;
+  }
+
+  public updateExportedMovieUI(state: {
+    active: boolean;
+    playing: boolean;
+    cinematicCam: boolean;
+    timeSec: number;
+    durationSec: number;
+    actLabel: string;
+    title: string;
+  }): void {
+    this.workspaceEditors?.updateExportedMovieUI(state);
+    const bar = this.container.querySelector('#viewport-exported-movie-bar') as HTMLElement | null;
+    if (!bar) return;
+    if (!state.active) {
+      bar.style.display = 'none';
+      return;
+    }
+    bar.style.display = 'flex';
+    const titleEl = bar.querySelector('#vp-movie-title');
+    if (titleEl) {
+      const t = state.title || 'AAA Movie';
+      titleEl.textContent = t.length > 36 ? `${t.slice(0, 36)}…` : t;
+    }
+    const timeEl = bar.querySelector('#vp-movie-time');
+    if (timeEl) {
+      timeEl.textContent = `${state.timeSec.toFixed(1)}s / ${state.durationSec.toFixed(1)}s · ${state.actLabel}`;
+    }
+    const playBtn = bar.querySelector('#btn-vp-movie-play');
+    if (playBtn) {
+      playBtn.textContent = state.playing ? 'Pause' : 'Play';
+    }
+    const camBtn = bar.querySelector('#btn-vp-movie-cam');
+    if (camBtn) {
+      camBtn.textContent = state.cinematicCam ? 'Cinema On' : 'Cinema Cam';
+      camBtn.classList.toggle('active', state.cinematicCam);
+    }
   }
 
   private showSceneExportToast(message: string) {

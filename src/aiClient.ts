@@ -83,43 +83,55 @@ export async function requestAiCreate(
   prompt: string,
   format: AiArtifactFormat
 ): Promise<AiContentArtifact> {
-  const res = await fetch('/api/ai/create', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt, format }),
-  });
-  const data = (await res.json()) as {
-    title?: string;
-    format?: AiArtifactFormat;
-    content?: string;
-    model?: string;
-    error?: string;
-  };
-  if (!res.ok) {
-    throw new Error(data.error || `AI creation failed (HTTP ${res.status}).`);
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 90_000);
+  try {
+    const res = await fetch('/api/ai/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt, format }),
+      signal: controller.signal,
+    });
+    const data = (await res.json()) as {
+      title?: string;
+      format?: AiArtifactFormat;
+      content?: string;
+      model?: string;
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || `AI creation failed (HTTP ${res.status}).`);
+    }
+    const rec = createArtifactRecord({
+      title: data.title || prompt.slice(0, 44),
+      format: data.format && isValidAiFormat(data.format) ? data.format : format,
+      content: data.content ?? '',
+      prompt,
+      model: data.model || 'gemini-helium',
+    });
+    addArtifactToLibrary(rec);
+    return rec;
+  } finally {
+    window.clearTimeout(timer);
   }
-  const rec = createArtifactRecord({
-    title: data.title || prompt.slice(0, 44),
-    format: data.format && isValidAiFormat(data.format) ? data.format : format,
-    content: data.content ?? '',
-    prompt,
-    model: data.model || 'gemini-helium',
-  });
-  addArtifactToLibrary(rec);
-  return rec;
 }
 
 export async function requestGeminiScene3D(
   prompt: string,
-  mediaKind: 'image' | 'video'
+  mediaKind: 'image' | 'video',
+  seed?: number
 ): Promise<AiContentArtifact> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 48_000);
+  const timer = window.setTimeout(() => controller.abort(), 96_000);
   try {
     const res = await fetch('/api/ai/scene', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt, mediaKind }),
+      body: JSON.stringify({
+        prompt,
+        mediaKind,
+        ...(typeof seed === 'number' && seed > 0 ? { seed: Math.floor(seed) } : {}),
+      }),
       signal: controller.signal,
     });
     const data = (await res.json()) as {
@@ -151,19 +163,26 @@ export async function requestAiEdit(
   format: AiArtifactFormat,
   title: string
 ): Promise<{ content: string; model: string }> {
-  const res = await fetch('/api/ai/edit', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content, instruction, format, title }),
-  });
-  const data = (await res.json()) as { content?: string; model?: string; error?: string };
-  if (!res.ok) {
-    throw new Error(data.error || `AI edit failed (HTTP ${res.status}).`);
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 90_000);
+  try {
+    const res = await fetch('/api/ai/edit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content, instruction, format, title }),
+      signal: controller.signal,
+    });
+    const data = (await res.json()) as { content?: string; model?: string; error?: string };
+    if (!res.ok) {
+      throw new Error(data.error || `AI edit failed (HTTP ${res.status}).`);
+    }
+    return {
+      content: data.content ?? content,
+      model: data.model || 'gemini-helium',
+    };
+  } finally {
+    window.clearTimeout(timer);
   }
-  return {
-    content: data.content ?? content,
-    model: data.model || 'gemini-helium',
-  };
 }
 
 export async function requestAiMerge(
@@ -171,32 +190,39 @@ export async function requestAiMerge(
   targetFormat: AiArtifactFormat,
   instruction: string
 ): Promise<AiContentArtifact> {
-  const res = await fetch('/api/ai/merge', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      artifacts: sources.map((s) => ({ title: s.title, format: s.format, content: s.content })),
-      targetFormat,
-      instruction,
-    }),
-  });
-  const data = (await res.json()) as {
-    title?: string;
-    content?: string;
-    model?: string;
-    error?: string;
-  };
-  if (!res.ok) {
-    throw new Error(data.error || `AI merge failed (HTTP ${res.status}).`);
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 90_000);
+  try {
+    const res = await fetch('/api/ai/merge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        artifacts: sources.map((s) => ({ title: s.title, format: s.format, content: s.content })),
+        targetFormat,
+        instruction,
+      }),
+      signal: controller.signal,
+    });
+    const data = (await res.json()) as {
+      title?: string;
+      content?: string;
+      model?: string;
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || `AI merge failed (HTTP ${res.status}).`);
+    }
+    const rec = createArtifactRecord({
+      title: data.title || `Merged ${AI_FORMAT_SPECS[targetFormat].label.split(' ')[0]}`,
+      format: targetFormat,
+      content: data.content ?? '',
+      prompt: `AI merge of ${sources.map((s) => s.title).join(', ')}`,
+      model: data.model || 'gemini-helium',
+      sourceIds: sources.map((s) => s.id).filter((id): id is string => Boolean(id)),
+    });
+    addArtifactToLibrary(rec);
+    return rec;
+  } finally {
+    window.clearTimeout(timer);
   }
-  const rec = createArtifactRecord({
-    title: data.title || `Merged ${AI_FORMAT_SPECS[targetFormat].label.split(' ')[0]}`,
-    format: targetFormat,
-    content: data.content ?? '',
-    prompt: `AI merge of ${sources.map((s) => s.title).join(', ')}`,
-    model: data.model || 'gemini-helium',
-    sourceIds: sources.map((s) => s.id).filter((id): id is string => Boolean(id)),
-  });
-  addArtifactToLibrary(rec);
-  return rec;
 }

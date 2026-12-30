@@ -209,6 +209,9 @@ export class RaytracerEngine {
   public denoiseEnabled: boolean = true;
   public exposure: number = 1.0;
   public syncedSnapshot: ViewportSceneSnapshot | null = null;
+  public exportedPreviewUrl: string | null = null;
+  public exportedPreviewTitle: string | null = null;
+  private exportedPreviewImg: HTMLImageElement | null = null;
   private animFrameId: number | null = null;
 
   // Progressive buffer (160x160 default, 192x192 in Quest optical mode)
@@ -216,6 +219,26 @@ export class RaytracerEngine {
   private renderHeight: number = 160;
   private accumBuffer: Float32Array = new Float32Array(192 * 192 * 3);
   private previewImageData: ImageData | null = null;
+
+  public setExportedScenePreview(dataUrl: string | null, title?: string) {
+    this.exportedPreviewUrl = dataUrl;
+    this.exportedPreviewTitle = title ?? null;
+    if (dataUrl && typeof Image !== 'undefined') {
+      const img = new Image();
+      img.onload = () => {
+        if (this.exportedPreviewUrl === dataUrl && this.mode === 'scene' && !this.isRendering) {
+          this.drawPreview();
+        }
+      };
+      img.src = dataUrl;
+      this.exportedPreviewImg = img;
+    } else {
+      this.exportedPreviewImg = null;
+    }
+    if (this.canvas && this.ctx && !this.isRendering && this.mode === 'scene') {
+      this.drawPreview();
+    }
+  }
 
   public setCanvas(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -271,6 +294,21 @@ export class RaytracerEngine {
   // Draw initial sharp preview scene onto canvas immediately so it is never black
   public drawPreview() {
     if (!this.canvas || !this.ctx) return;
+    if (this.mode === 'scene' && this.exportedPreviewUrl && this.exportedPreviewImg && this.exportedPreviewImg.complete && this.exportedPreviewImg.naturalWidth > 0) {
+      const cw = this.canvas.width;
+      const ch = this.canvas.height;
+      const iw = this.exportedPreviewImg.naturalWidth;
+      const ih = this.exportedPreviewImg.naturalHeight;
+      this.ctx.fillStyle = '#070b14';
+      this.ctx.fillRect(0, 0, cw, ch);
+      const scale = Math.min(cw / iw, ch / ih);
+      const dw = Math.round(iw * scale);
+      const dh = Math.round(ih * scale);
+      const dx = Math.round((cw - dw) / 2);
+      const dy = Math.round((ch - dh) / 2);
+      this.ctx.drawImage(this.exportedPreviewImg, dx, dy, dw, dh);
+      return;
+    }
     this.renderWidth = this.mode === 'quest' ? 192 : 160;
     this.renderHeight = this.mode === 'quest' ? 192 : 160;
     this.accumBuffer.fill(0);

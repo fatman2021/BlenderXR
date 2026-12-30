@@ -5,6 +5,16 @@ import {
   type WorldStationEventPayload,
 } from './worldStations3D';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  MIN_PROCEDURAL_VIDEO_SECONDS,
+  buildDetailedSceneObjectsForViewport,
+  evaluateCinematicTimeline,
+  type DetailedViewportSceneBundle,
+  type SceneDescription3D,
+} from './procedural3dSceneBuilder';
+import { mintUniqueGenerationSeed } from './sceneUniquenessEngine';
+import type { GeometryPipelineMode } from './aaaGeometryPipeline';
+import type { GraphicsQualityStandardId } from './apolloGraphicsStandard';
 import type { CardinalDir, ChargeStrength, SimulatedCellState } from './redstoneFundamentals';
 import {
   BLOCK_CRAFT_CATALOG,
@@ -349,8 +359,8 @@ export function skyColorForLightLevel(skyLight: number): SkyAtmosphereParams {
   return {
     skyHex,
     fogHex,
-    sunIntensity: 0.42 + t * 2.08,
-    ambientIntensity: 0.50 + t * 0.54, // calibrated TFT-friendly floor (avoids crushed dark rooms)
+    sunIntensity: 0.40 + t * 1.45,
+    ambientIntensity: 0.28 + t * 0.26, // balanced PBR fill matching zero-washout studio exposure
     sunAngleRad: (t - 0.15) * Math.PI * 0.85,
     isNight: skyLight <= 5,
   };
@@ -1041,6 +1051,25 @@ export class MinecraftThreeViewport {
   private moonMesh!: THREE.Mesh;
   private cloudGroup!: THREE.Group;
 
+  // Exported AAA 3D PBR scene override (matches Multimedia preview 1:1 + live movie animation)
+  private exportedSceneActive = false;
+  private exportedBundle: DetailedViewportSceneBundle | null = null;
+  private exportedMoviePlaying = true;
+  private exportedMovieCinematicCam = false;
+  private exportedMovieTimeSec = 0;
+  private exportedSceneGroup: THREE.Group | null = null;
+  private exportedOpticsGroup: THREE.Group | null = null;
+  private exportedSkyTexture: THREE.CanvasTexture | null = null;
+  private exportedPointLights: THREE.PointLight[] = [];
+  private exportedRimLight: THREE.DirectionalLight | null = null;
+  private exportedTexturesToDispose: THREE.Texture[] = [];
+  private exportedOrbitTarget = new THREE.Vector3();
+  private exportedOrbitDist = 18;
+  private exportedOrbitTheta = 0;
+  private exportedOrbitPhi = 1.1;
+  private exportedCameraFov = 50;
+  private exportedTitle = '';
+
   private texBank = new MinecraftTextureBank();
   private chunkGroup = new THREE.Group();
   private lampWallGroup = new THREE.Group();
@@ -1296,7 +1325,7 @@ export class MinecraftThreeViewport {
       this.envRenderTarget?.dispose();
       this.envRenderTarget = nextEnv;
       this.scene.environment = nextEnv.texture;
-      this.scene.environmentIntensity = 0.55;
+      this.scene.environmentIntensity = 0.34;
     } catch {
       // Ignore transient WebGL failures during context loss
     } finally {
@@ -1314,7 +1343,7 @@ export class MinecraftThreeViewport {
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.04;
+    this.renderer.toneMappingExposure = 0.84;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.className = 'mc-three-canvas';
@@ -1355,10 +1384,10 @@ export class MinecraftThreeViewport {
     this.rebuildEnvironmentReflection();
 
     // Sky dome + directional sunlight + hemisphere sky fill
-    this.hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x3b4d2b, 0.95);
+    this.hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x3b4d2b, 0.52);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfffbeb, 2.2);
+    this.sunLight = new THREE.DirectionalLight(0xfffbeb, 1.85);
     this.sunLight.position.set(14, 22, 10);
     this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.mapSize.set(1024, 1024);
@@ -2239,7 +2268,9 @@ export class MinecraftThreeViewport {
     }
 
     this.crouching = world.player.crouching;
-    this.updateAtmosphere(world.circuit.skyLight);
+    if (!this.exportedSceneActive) {
+      this.updateAtmosphere(world.circuit.skyLight);
+    }
     this.rebuildChunkVoxels(world);
     this.rebuildLampWall(wallMatrix);
     if (this.unifiedPayload) {
@@ -2247,6 +2278,246 @@ export class MinecraftThreeViewport {
     }
     this.updateHeldItemVisual(world);
     this.syncEntitiesRigs();
+    if (this.exportedSceneActive) {
+      this.applyExportedVisibilityMask();
+    }
+  }
+
+  public isExportedSceneActive(): boolean {
+    return this.exportedSceneActive;
+  }
+
+  public getExportedSceneTitle(): string {
+    return this.exportedTitle;
+  }
+
+  private applyExportedVisibilityMask(): void {
+    const hide = this.exportedSceneActive;
+    this.chunkGroup.visible = !hide;
+    this.compoundsGroup.visible = !hide;
+    this.surroundingsGroup.visible = !hide;
+    this.gateBarriersGroup.visible = !hide;
+    this.underworld3DGroup.visible = !hide;
+    if (this.relicGroup) this.relicGroup.root.visible = !hide;
+    if (this.relicV56Group) this.relicV56Group.root.visible = !hide;
+    if (this.merchantsGroup) this.merchantsGroup.root.visible = !hide;
+    this.cloudGroup.visible = !hide;
+    this.entitiesGroup.visible = !hide;
+    this.livingActorsGroup.visible = !hide;
+    this.lampWallGroup.visible = !hide;
+    this.particleGroup.visible = !hide;
+    this.climbLandmarksGroup.visible = !hide;
+    this.worldStations.root.visible = !hide;
+    if (this.skySphere) this.skySphere.visible = !hide;
+    if (this.sunMesh) this.sunMesh.visible = !hide;
+    if (this.moonMesh) this.moonMesh.visible = !hide;
+    if (this.targetOutline) this.targetOutline.visible = false;
+    if (this.fpvHandGroup) this.fpvHandGroup.visible = !hide && this.cameraMode === 'fpv';
+  }
+
+  public clearExportedScene(): void {
+    this.exportedSceneActive = false;
+    this.exportedBundle = null;
+    this.exportedMovieTimeSec = 0;
+    this.exportedMovieCinematicCam = false;
+    this.exportedTitle = '';
+    if (this.exportedSceneGroup) {
+      this.exportedSceneGroup.removeFromParent();
+      this.disposeTransientGroup(this.exportedSceneGroup, true);
+      this.exportedSceneGroup = null;
+    }
+    if (this.exportedOpticsGroup) {
+      this.exportedOpticsGroup.removeFromParent();
+      this.disposeTransientGroup(this.exportedOpticsGroup, true);
+      this.exportedOpticsGroup = null;
+    }
+    if (this.exportedRimLight) {
+      this.exportedRimLight.removeFromParent();
+      this.exportedRimLight = null;
+    }
+    for (const pt of this.exportedPointLights) {
+      pt.removeFromParent();
+    }
+    this.exportedPointLights = [];
+    for (const tex of this.exportedTexturesToDispose) {
+      try { tex.dispose(); } catch { /* ignore */ }
+    }
+    this.exportedTexturesToDispose = [];
+    this.exportedSkyTexture = null;
+    if (this.scene) {
+      this.scene.background = new THREE.Color('#78b4ff');
+      this.scene.fog = new THREE.Fog('#93c5fd', this.isSoftwareGl ? 28 : 36, this.isSoftwareGl ? 54 : 74);
+      if ('environmentIntensity' in this.scene) {
+        (this.scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = 0.34;
+      }
+    }
+    if (this.renderer) {
+      this.renderer.toneMappingExposure = 0.84;
+    }
+    if (this.camera) {
+      this.camera.fov = 68;
+      this.camera.far = 160;
+      this.camera.updateProjectionMatrix();
+    }
+    this.applyExportedVisibilityMask();
+    if (this.currentWorld) {
+      this.updateAtmosphere(this.currentWorld.circuit.skyLight);
+    }
+    this.updateCameraAndCharacters(0);
+    this.safeRender();
+  }
+
+  public applyExportedScene(
+    desc: SceneDescription3D,
+    pipelineMode: GeometryPipelineMode = 'virtualized_clusters',
+    qualityStandard: GraphicsQualityStandardId = 'aaa_production'
+  ): { ok: boolean; objectCount: number } {
+    if (!this.isContextSafe() || !this.scene || !this.camera) {
+      return { ok: false, objectCount: 0 };
+    }
+    this.clearExportedScene();
+
+    const effectiveSeed =
+      desc.generationSeed && desc.generationSeed > 0
+        ? desc.generationSeed
+        : mintUniqueGenerationSeed(desc.title, 'redstone_export');
+
+    const built = buildDetailedSceneObjectsForViewport(
+      desc,
+      effectiveSeed,
+      qualityStandard,
+      pipelineMode,
+      this.isSoftwareGl
+    );
+    this.exportedSceneActive = true;
+    this.exportedBundle = built;
+    this.exportedMoviePlaying = true;
+    this.exportedMovieCinematicCam = false;
+    this.exportedMovieTimeSec = 0;
+    this.exportedTitle = desc.title;
+    this.exportedTexturesToDispose = built.texturesToDispose;
+    this.exportedSkyTexture = built.skyTexture;
+
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = built.balanced.exposure;
+
+    this.scene.background = built.skyTexture ?? new THREE.Color(desc.sky.horizonHex);
+    this.scene.fog = built.fogColor
+      ? new THREE.FogExp2(built.fogColor, built.fogDensity)
+      : null;
+    if ('environmentIntensity' in this.scene) {
+      (this.scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity =
+        built.balanced.environmentIntensity;
+    }
+
+    const t0 = evaluateCinematicTimeline(0, MIN_PROCEDURAL_VIDEO_SECONDS, desc.camera, desc.lighting);
+    const elevRad = (t0.sunElevationDeg * Math.PI) / 180;
+    const azimRad = (t0.sunAzimuthDeg * Math.PI) / 180;
+    const sunDist = 34;
+
+    this.sunLight.color.set(desc.lighting.sunColorHex);
+    this.sunLight.intensity = built.balanced.sunIntensity;
+    this.sunLight.position.set(
+      Math.cos(elevRad) * Math.sin(azimRad) * sunDist,
+      Math.sin(elevRad) * sunDist,
+      Math.cos(elevRad) * Math.cos(azimRad) * sunDist
+    );
+    this.sunLight.target.position.set(0, 0, 0);
+    if (!this.sunLight.target.parent) this.scene.add(this.sunLight.target);
+
+    this.hemiLight.color.set(desc.lighting.hemiSkyHex);
+    this.hemiLight.groundColor.set(desc.lighting.hemiGroundHex);
+    this.hemiLight.intensity = built.balanced.hemiIntensity;
+
+    const rim = new THREE.DirectionalLight(desc.lighting.hemiSkyHex || '#93c5fd', built.balanced.rimIntensity);
+    rim.position.set(
+      -Math.cos(elevRad) * Math.sin(azimRad) * 28,
+      Math.max(8, Math.sin(elevRad) * 22 + 6),
+      -Math.cos(elevRad) * Math.cos(azimRad) * 28
+    );
+    this.scene.add(rim);
+    this.exportedRimLight = rim;
+
+    this.exportedPointLights = [];
+    for (const pl of desc.lighting.pointLights) {
+      const pt = new THREE.PointLight(pl.colorHex, pl.intensity, pl.distance, 2);
+      pt.position.set(pl.pos[0], pl.pos[1], pl.pos[2]);
+      this.scene.add(pt);
+      this.exportedPointLights.push(pt);
+    }
+
+    const root = new THREE.Group();
+    root.name = `ExportedScene_${effectiveSeed}`;
+    if (built.ground) {
+      root.add(built.ground);
+    }
+    for (const grp of built.groups) {
+      root.add(grp);
+    }
+    this.scene.add(root);
+    this.exportedSceneGroup = root;
+
+    if (built.opticsGroup) {
+      this.scene.add(built.opticsGroup);
+      this.exportedOpticsGroup = built.opticsGroup;
+    }
+
+    const camPos = new THREE.Vector3(...t0.position);
+    const camTgt = new THREE.Vector3(...t0.target);
+    const offset = camPos.clone().sub(camTgt);
+    const dist = Math.max(0.5, offset.length());
+    this.exportedOrbitTarget.copy(camTgt);
+    this.exportedOrbitDist = dist;
+    this.exportedOrbitPhi = THREE.MathUtils.clamp(
+      Math.acos(THREE.MathUtils.clamp(offset.y / dist, -1, 1)),
+      0.08,
+      Math.PI - 0.08
+    );
+    this.exportedOrbitTheta = Math.atan2(offset.x, offset.z);
+    this.exportedCameraFov = desc.camera.fov;
+
+    this.camera.fov = desc.camera.fov;
+    this.camera.far = Math.max(400, dist * 16);
+    const w = Math.max(160, this.container.clientWidth || 800);
+    const h = Math.max(120, this.container.clientHeight || 540);
+    this.camera.aspect = w / h;
+    this.camera.position.copy(camPos);
+    this.camera.lookAt(camTgt);
+    this.camera.updateProjectionMatrix();
+
+    this.applyExportedVisibilityMask();
+    this.safeRender();
+    return { ok: true, objectCount: built.groups.length };
+  }
+
+  public setExportedMoviePlaying(playing: boolean): void {
+    this.exportedMoviePlaying = playing;
+  }
+
+  public setExportedMovieCinematicCam(enabled: boolean): void {
+    this.exportedMovieCinematicCam = enabled;
+  }
+
+  public resetExportedMovie(): void {
+    this.exportedMovieTimeSec = 0;
+    if (this.exportedBundle) {
+      this.exportedBundle.updateAnimation(0, {
+        sun: this.sunLight,
+        rim: this.exportedRimLight ?? undefined,
+        animateWaterVerts: !this.isSoftwareGl,
+      });
+    }
+    this.safeRender();
+  }
+
+  public getExportedMovieState(): { playing: boolean; cinematicCam: boolean; timeSec: number; durationSec: number } {
+    return {
+      playing: this.exportedMoviePlaying,
+      cinematicCam: this.exportedMovieCinematicCam,
+      timeSec: this.exportedMovieTimeSec,
+      durationSec: this.exportedBundle?.durationSec ?? MIN_PROCEDURAL_VIDEO_SECONDS,
+    };
   }
 
   public syncUnifiedCompounds(payload: UnifiedCompoundsSyncPayload) {
@@ -5234,6 +5505,7 @@ export class MinecraftThreeViewport {
   }
 
   private updateAtmosphere(skyLight: number) {
+    if (this.exportedSceneActive) return;
     const atmo = skyColorForLightLevel(skyLight);
     this.skyMat.color.set(atmo.skyHex);
     (this.scene.background as THREE.Color).set(atmo.skyHex);
@@ -7775,6 +8047,38 @@ export class MinecraftThreeViewport {
     const dt = Math.min(dtCap, Math.max(0.001, (now - this.lastFrameMs) / 1000));
     this.lastFrameMs = now;
 
+    if (this.exportedSceneActive) {
+      if (this.exportedBundle && this.exportedMoviePlaying) {
+        this.exportedMovieTimeSec += dt;
+        this.exportedBundle.updateAnimation(this.exportedMovieTimeSec, {
+          sun: this.sunLight,
+          rim: this.exportedRimLight ?? undefined,
+          animateWaterVerts: !this.isSoftwareGl,
+          onCamera: this.exportedMovieCinematicCam
+            ? (pos, tgt, fov) => {
+                const camPos = new THREE.Vector3(...pos);
+                const camTgt = new THREE.Vector3(...tgt);
+                const offset = camPos.clone().sub(camTgt);
+                const dist = Math.max(0.5, offset.length());
+                this.exportedOrbitTarget.copy(camTgt);
+                this.exportedOrbitDist = dist;
+                this.exportedOrbitPhi = THREE.MathUtils.clamp(
+                  Math.acos(THREE.MathUtils.clamp(offset.y / dist, -1, 1)),
+                  0.08,
+                  Math.PI - 0.08
+                );
+                this.exportedOrbitTheta = Math.atan2(offset.x, offset.z);
+                this.exportedCameraFov = fov;
+              }
+            : undefined,
+        });
+      }
+      this.updateCameraAndCharacters(dt);
+      this.safeRender();
+      this.afterDraw(() => this.scheduleNextTick());
+      return;
+    }
+
     this.stepMovementAndPhysics(dt);
     this.updateStreamedChunks(false);
     this.stepAndAnimateMobs(dt);
@@ -8383,6 +8687,18 @@ export class MinecraftThreeViewport {
   }
 
   private updateCameraAndCharacters(dt: number) {
+    if (this.exportedSceneActive) {
+      this.applyExportedVisibilityMask();
+      const sinPhi = Math.sin(this.exportedOrbitPhi);
+      const cx = this.exportedOrbitTarget.x + this.exportedOrbitDist * sinPhi * Math.sin(this.exportedOrbitTheta);
+      const cy = this.exportedOrbitTarget.y + this.exportedOrbitDist * Math.cos(this.exportedOrbitPhi);
+      const cz = this.exportedOrbitTarget.z + this.exportedOrbitDist * sinPhi * Math.cos(this.exportedOrbitTheta);
+      this.camera.fov = this.exportedCameraFov;
+      this.camera.position.set(cx, cy, cz);
+      this.camera.lookAt(this.exportedOrbitTarget);
+      this.camera.updateProjectionMatrix();
+      return;
+    }
     const inUnderworld = this.playerWorldY < -4.0;
     this.chunkGroup.visible = !inUnderworld;
     this.compoundsGroup.visible = !inUnderworld;
@@ -9535,6 +9851,13 @@ export class MinecraftThreeViewport {
     this.lastPointerY = e.clientY;
     if (Math.abs(dx) > 2 || Math.abs(dy) > 2) this.dragMoved = true;
 
+    if (this.exportedSceneActive) {
+      this.exportedOrbitTheta -= dx * 0.006;
+      this.exportedOrbitPhi = THREE.MathUtils.clamp(this.exportedOrbitPhi - dy * 0.005, 0.1, Math.PI - 0.1);
+      this.updateCameraAndCharacters(0);
+      this.safeRender();
+      return;
+    }
     this.yaw -= dx * 0.0052;
     this.pitch = Math.max(-1.28, Math.min(1.22, this.pitch - dy * 0.0046));
   };
@@ -9658,6 +9981,7 @@ export class MinecraftThreeViewport {
   public dispose() {
     this.disposed = true;
     this.pause();
+    this.clearExportedScene();
     this.resizeObserver?.disconnect();
     window.removeEventListener('pointermove', this.onGlobalPointerMove);
     window.removeEventListener('pointerup', this.onGlobalPointerUp);
