@@ -438,3 +438,83 @@ export function advanceSeasonChallenge(
   }
   return { ...state, tier, xp, cosmeticsUnlocked: cosmetics, challenges };
 }
+
+// Unified systemic gameplay exports (reactive NPC routines, vertical/phase combat,
+// multi-era temporal state, environmental lore vignettes, airship traversal,
+// elemental chemistry rules, dynamic CTB turn queues, and node-board progression).
+export {
+  HANDCRAFTED_VILLAGE_ROSTER,
+  TIMELINE_ERAS,
+  FROZEN_STORY_VIGNETTES,
+  ENGINE_TARGET_PROFILES,
+  resolveVillagerReaction,
+  evaluateDistrictDensityScore,
+  createCombatMobilityState,
+  stepVerticalCombat,
+  evaluateTimelineMutation,
+  createAirshipState,
+  stepAirshipTraversal,
+  createCardDuelState,
+  playCardDuelRound,
+  evaluateProvenanceTrust,
+  evaluateProductionReadiness,
+  buildAaa2027Scene3D,
+} from './aaa2027Engine';
+export type {
+  TimeOfDaySlot,
+  VillagerProfile,
+  VillagerReaction,
+  CombatPhaseState,
+  VerticalCombatAction,
+  CombatMobilityState,
+  TimelineEraSpec,
+  TemporalState,
+  FrozenStoryVignette,
+  AirshipTraversalState,
+  TacticalCard,
+  CardDuelState,
+  EngineTargetId,
+  EngineTargetProfile,
+  ProvenanceTrustReport,
+  ProductionReadinessInput,
+  Aaa2027ScenePreset,
+} from './aaa2027Engine';
+
+export {
+  DIVINE_BEASTS,
+  SHRINE_BREAKDOWN,
+  OPEN_WORLD_MEMORIES,
+  CTB_ACTIONS,
+  PILGRIMAGE_CHAPTERS,
+  createChemistrySandboxCells,
+  applyChemistryImpulse,
+  applyRainWeather,
+  createOpenWorldState,
+  strikeWithActiveWeapon,
+  redeemSpiritOrbs,
+  discoverMemory,
+  createCtbBattleState,
+  previewCtbTurnOrder,
+  swapCtbPartyMember,
+  executeCtbAction,
+  createSphereGridState,
+  unlockSphereNode,
+  simulateBlitzballMatch,
+  buildGenreScene3D,
+} from './genreSystemsEngine';
+export type {
+  ChemMaterial,
+  ChemElement,
+  ChemCell,
+  ChemSimResult,
+  DivineBeastSpec,
+  WeaponGearItem,
+  OpenWorldState,
+  CtbCombatant,
+  CtbActionSpec,
+  CtbBattleState,
+  SphereNode,
+  SphereGridState,
+  PilgrimageChapter,
+} from './genreSystemsEngine';
+

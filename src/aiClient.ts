@@ -119,16 +119,19 @@ export async function requestAiCreate(
 export async function requestGeminiScene3D(
   prompt: string,
   mediaKind: 'image' | 'video',
-  seed?: number
+  seed?: number,
+  rawPrompt?: string
 ): Promise<AiContentArtifact> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 96_000);
+  const cleanRawPrompt = typeof rawPrompt === 'string' && rawPrompt.trim() ? rawPrompt.trim() : undefined;
   try {
     const res = await fetch('/api/ai/scene', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         prompt,
+        ...(cleanRawPrompt ? { rawPrompt: cleanRawPrompt } : {}),
         mediaKind,
         ...(typeof seed === 'number' && seed > 0 ? { seed: Math.floor(seed) } : {}),
       }),
@@ -143,11 +146,12 @@ export async function requestGeminiScene3D(
     if (!res.ok) {
       throw new Error(data.error || `AI scene generation failed (HTTP ${res.status}).`);
     }
+    const displayPrompt = cleanRawPrompt ?? prompt;
     const rec = createArtifactRecord({
-      title: data.title || prompt.slice(0, 140),
+      title: data.title || displayPrompt.slice(0, 140),
       format: 'json',
       content: data.content ?? '',
-      prompt,
+      prompt: displayPrompt,
       model: data.model || 'gemini-helium',
     });
     addArtifactToLibrary(rec);

@@ -25,6 +25,7 @@ export interface BlenderSimSuiteUIOptions {
   showRedstoneSlider?: boolean;
   onSyncTo3D?: (title: string, points: Array<[number, number, number]>, colorHex: string) => void;
   onExportScene3D?: (scene: SceneDescription3D, target: string) => string[];
+  onMountLiveSim?: (domain: 'blender', labId: string, externalSolver?: unknown) => void;
 }
 
 export class BlenderSimSuiteUI {
@@ -159,6 +160,10 @@ export class BlenderSimSuiteUI {
     });
 
     this.root.querySelector(`#${p}-sim-sync`)?.addEventListener('click', () => {
+      if (this.opts.onMountLiveSim) {
+        this.opts.onMountLiveSim('blender', this.sim.activeKind);
+        return;
+      }
       if (this.opts.onExportScene3D) {
         const scene = exportBlenderSimToScene3D(this.sim);
         this.opts.onExportScene3D(scene, 'blender');
@@ -170,8 +175,13 @@ export class BlenderSimSuiteUI {
 
     this.root.querySelector(`#${p}-sim-export-3d`)?.addEventListener('click', () => {
       const targetEl = this.root.querySelector(`#${p}-sim-export-target`) as HTMLSelectElement | null;
+      const target = targetEl?.value || 'blender';
+      if (target === 'blender' && this.opts.onMountLiveSim) {
+        this.opts.onMountLiveSim('blender', this.sim.activeKind);
+        return;
+      }
       const scene = exportBlenderSimToScene3D(this.sim);
-      this.opts.onExportScene3D?.(scene, targetEl?.value || 'blender');
+      this.opts.onExportScene3D?.(scene, target);
     });
 
     this.root.querySelector(`#${p}-rs-sig`)?.addEventListener('input', (e) => {

@@ -11,6 +11,17 @@ import type {
 import { UnifiedPhysicsLabsUI } from './unifiedPhysicsLabsUI';
 import { BlenderSimSuiteUI } from './blenderSimSuiteUI';
 import {
+  UNIFIED_EXAMPLE_SCENES,
+  UNIFIED_EXAMPLE_SCRIPTS,
+  UNIFIED_QUICK_SOLVERS,
+  runUnifiedQuickSolver,
+  type UnifiedQuickSolverId,
+} from './studioUnifiedParity';
+import { OVERWORLD_GEO_EXPORTS, REDSTONE_OVERWORLD_DISTRICTS, type OverworldGeoExportId } from './redstoneTabBridge';
+import type { SimulatorEngineMode } from './redstoneLabView';
+import { FALLBACK_AR_ENVIRONMENTS } from './arSimulationManager';
+import type { XRRealityMode } from './xrInteractiveMode';
+import {
   buildGemini3DScenePrompt,
   parseSceneDescription3D,
   scene3DToPhysicsScenarioJson,
@@ -178,10 +189,19 @@ export interface WorkspaceEditorsCallbacks {
   onPhysicsToggleArenaWalls?: (enabled: boolean) => void;
   onPhysicsTimeScaleChange?: (scale: number) => void;
   onPhysicsWakeAll?: () => void;
-  onOpenRedstoneBridge?: () => void;
+  onPhysicsWeatherChange?: (mode: 'clear' | 'rain') => void;
+  onPhysicsElementalImpulse?: (element: 'fire' | 'lightning' | 'wind' | 'frost') => void;
+  onOpenRedstoneDistrict?: (moduleId: SimulatorEngineMode) => void;
+  onSpawnPhysicsTradeCrates?: () => void;
+  onSetXRRealityMode?: (mode: XRRealityMode) => void;
+  onSwitchAREnvironment?: (index: number) => void;
+  onToggleXRUserMode?: () => void;
+  onBuildXrStageScript?: () => string;
+  onBuildOverworldGeoScript?: (id: OverworldGeoExportId) => string;
   onProjectPhysicsTo3D?: (title: string, points: Array<[number, number, number]>, colorHex: string) => void;
   onExportPhysicsScene3D?: (scene: SceneDescription3D, target: string) => string[];
-  onOpenUniversalLabDrawer?: (tab?: 'scenes' | 'scripts' | 'graphs' | 'redstone' | 'sims' | 'physics') => void;
+  onMountLiveSim?: (domain: 'blender' | 'classical' | 'quantum', labId: string, externalSolver?: unknown) => void;
+  onBuildExampleScene?: (sceneId: string) => { ok: boolean; summary: string } | void;
   onSpawnAiSceneBlueprint?: (primitives: AiScenePrimitive[], title: string) => string[];
   onApplyPhysicsBlueprint?: (
     scene: SceneDescription3D,
@@ -404,7 +424,11 @@ export class WorkspaceEditorsController {
             <span class="material-symbols-outlined">science</span>
             <span>Physics Playground</span>
             <span class="ws-pill-badge" id="phys-sim-status-badge">PAUSED</span>
-            <button type="button" class="dock-btn" id="btn-phys-redstone-bridge" style="white-space:nowrap; flex-shrink:0;" title="Open Redstone Lab Overworld Drawer without altering physics state">Redstone Lab ↗</button>
+            <button type="button" class="dock-btn" id="btn-phys-spawn-trade-crates" style="white-space:nowrap; flex-shrink:0;" title="Spawn standalone Rapier trade crates — zero impact on Merchant or v56 saves">Trade Crates</button>
+            <select id="select-phys-overworld-district" class="blender-select" aria-label="Jump to Redstone Overworld District" style="max-width:142px; font-size:10px; flex-shrink:0;">
+              <option value="">Overworld…</option>
+              ${REDSTONE_OVERWORLD_DISTRICTS.map((d) => `<option value="${d.moduleId}" title="${d.desc}">${d.title}</option>`).join('')}
+            </select>
           </div>
 
           <div class="ws-ctrl-row" style="gap:3px; padding:4px 8px; border-bottom:1px solid #1e293b; flex-wrap:wrap;">
@@ -457,6 +481,31 @@ export class WorkspaceEditorsController {
             </div>
 
             <div class="ws-paint-controls">
+              <div class="prop-section-header" style="margin-bottom:2px;">Environment &amp; Chemistry</div>
+              <label class="ws-ctrl-row" style="cursor:pointer; justify-content:space-between; margin-bottom:4px;">
+                <span style="font-size:11px;">Rain (wet friction, primes lightning)</span>
+                <input type="checkbox" id="phys-weather-rain" />
+              </label>
+              <div class="ws-ctrl-row" style="flex-wrap:wrap; gap:4px;">
+                <button type="button" class="dock-btn" data-phys-element="fire" title="Ignite flammable bodies &amp; create thermal updrafts">Fire</button>
+                <button type="button" class="dock-btn" data-phys-element="lightning" title="Arc impulse across conductive metal &amp; wet bodies">Lightning</button>
+                <button type="button" class="dock-btn" data-phys-element="wind" title="Apply directional gust &amp; updraft lift">Wind</button>
+                <button type="button" class="dock-btn" data-phys-element="frost" title="Quench fire &amp; drop surface friction to slick ice">Frost</button>
+              </div>
+              <div class="ws-ctrl-row" style="gap:4px; margin-top:6px;">
+                <select id="pg-xr-reality-select" class="blender-select" aria-label="WebXR Stage Reality Mode" style="width:74px; font-size:10px;" title="Switch WebXR stage reality mode">
+                  <option value="ar">AR</option>
+                  <option value="vr">VR</option>
+                  <option value="xr">XR</option>
+                </select>
+                <select id="pg-xr-env-select" class="blender-select" aria-label="WebXR Stage Environment" style="flex:1; min-width:90px; font-size:10px;" title="Switch active AR/VR room environment for physics simulation">
+                  ${FALLBACK_AR_ENVIRONMENTS.map((env) => `<option value="${env.index}">${env.name}</option>`).join('')}
+                </select>
+                <button type="button" class="dock-btn" id="btn-pg-xr-user" style="font-size:10px; white-space:nowrap;" title="Walk inside the live physics stage in XR User Mode">XR Walk</button>
+              </div>
+            </div>
+
+            <div class="ws-paint-controls">
               <div class="prop-section-header" style="margin-bottom:2px;">Viewport Collision Tool</div>
               <div class="ws-ctrl-row" style="flex-wrap:wrap; gap:4px;">
                 <button type="button" class="dock-btn active" data-phys-tool="select" title="Select or move objects">Select</button>
@@ -486,6 +535,12 @@ export class WorkspaceEditorsController {
                 <button type="button" class="dock-btn" data-phys-scenario="newton_drop" id="btn-phys-scen-drop" title="Mixed rigid primitives dropping onto an angled anvil">Newton Drop</button>
                 <button type="button" class="dock-btn" data-phys-scenario="pendulum" id="btn-phys-scen-pendulum" title="Swinging steel pendulum bob smashing a crate wall">Pendulum</button>
                 <button type="button" class="dock-btn" data-phys-scenario="cradle" id="btn-phys-scen-cradle" title="5-ball Newton's Cradle with elastic joint constraints">Newton Cradle</button>
+              </div>
+              <div class="ws-ctrl-row" style="gap:4px; margin-top:6px;">
+                <select id="phys-example-scene-select" class="blender-select" aria-label="Unified Simulation & Redstone Scenes" style="flex:1; min-width:0; font-size:10px;">
+                  ${UNIFIED_EXAMPLE_SCENES.map((s) => `<option value="${escapeAttr(s.id)}">${escapeAttr(s.category)}: ${escapeAttr(s.label)}</option>`).join('')}
+                </select>
+                <button type="button" class="dock-btn btn-primary" id="btn-phys-build-example-scene" style="white-space:nowrap; font-size:10px;">Build Scene</button>
               </div>
             </div>
 
@@ -766,6 +821,13 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
                     <select id="script-template-select" class="blender-select" aria-label="Script Templates">
                       <option value="">Templates...</option>
                       ${SCRIPT_TEMPLATES.map((t) => `<option value="${t.id}">${t.name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</option>`).join('')}
+                      <optgroup label="Redstone &amp; Physics Examples">
+                        ${UNIFIED_EXAMPLE_SCRIPTS.map((s) => `<option value="unified:${escapeAttr(s.id)}">${escapeAttr(s.name)}</option>`).join('')}
+                      </optgroup>
+                      <optgroup label="WebXR Stage &amp; Overworld Workshops">
+                        <option value="xr_stage:live">WebXR Stage &amp; Chemistry (Cycles)</option>
+                        ${OVERWORLD_GEO_EXPORTS.map((g) => `<option value="overworld_geo:${escapeAttr(g.id)}">${escapeAttr(g.label)}</option>`).join('')}
+                      </optgroup>
                     </select>
                   </div>
                   <div class="ws-full-actions">
@@ -784,7 +846,6 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
                       <option value="physics">Physics Playground</option>
                     </select>
                     <button type="button" class="dock-btn" id="btn-script-export-scene" style="background:#0284c7; color:#f0f9ff; border-color:#38bdf8; font-weight:600; white-space:nowrap;" title="Export scene JSON or live Blender XR scene to the selected workspace">Export Scene</button>
-                    <button type="button" class="dock-btn" id="btn-scripting-lab-creator" title="Open Universal Redstone &amp; Physics Creator">RS / Physics Lab</button>
                     <button type="button" class="dock-btn btn-primary" id="btn-script-run" title="Run Script">Run Script</button>
                   </div>
                 </div>
@@ -1250,6 +1311,40 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
     }
     templateSelect?.addEventListener('change', () => {
       const id = templateSelect.value;
+      if (id.startsWith('unified:')) {
+        const sc = UNIFIED_EXAMPLE_SCRIPTS.find((x) => x.id === id.slice('unified:'.length));
+        if (sc) {
+          this.mgr.scriptCode = sc.code;
+          this.mgr.scriptLanguage = sc.lang;
+          if (langSelect) langSelect.value = sc.lang;
+          if (aiFmtSelect) aiFmtSelect.value = mapPolyglotToAiFormat(sc.lang);
+          this.syncTextEditor();
+        }
+        return;
+      }
+      if (id === 'xr_stage:live') {
+        const code = this.cb.onBuildXrStageScript?.();
+        if (code) {
+          this.mgr.scriptCode = code;
+          this.mgr.scriptLanguage = 'python';
+          if (langSelect) langSelect.value = 'python';
+          if (aiFmtSelect) aiFmtSelect.value = mapPolyglotToAiFormat('python');
+          this.syncTextEditor();
+        }
+        return;
+      }
+      if (id.startsWith('overworld_geo:')) {
+        const geoId = id.slice('overworld_geo:'.length) as OverworldGeoExportId;
+        const code = this.cb.onBuildOverworldGeoScript?.(geoId);
+        if (code) {
+          this.mgr.scriptCode = code;
+          this.mgr.scriptLanguage = 'python';
+          if (langSelect) langSelect.value = 'python';
+          if (aiFmtSelect) aiFmtSelect.value = mapPolyglotToAiFormat('python');
+          this.syncTextEditor();
+        }
+        return;
+      }
       const tpl = SCRIPT_TEMPLATES.find((t) => t.id === id);
       if (tpl) {
         this.mgr.scriptCode = tpl.code;
@@ -1268,9 +1363,6 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
       this.mgr.wordWrap = !this.mgr.wordWrap;
       this.container.querySelector('#btn-script-wrap')?.classList.toggle('active', this.mgr.wordWrap);
       this.container.querySelector('#ws-text-editor-body')?.classList.toggle('word-wrap', this.mgr.wordWrap);
-    });
-    this.container.querySelector('#btn-scripting-lab-creator')?.addEventListener('click', () => {
-      this.cb.onOpenUniversalLabDrawer?.('scripts');
     });
     this.container.querySelector('#btn-script-lines')?.addEventListener('click', () => {
       this.mgr.lineNumbers = !this.mgr.lineNumbers;
@@ -1685,8 +1777,14 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
     this.container.querySelector('#btn-phys-sync-scene')?.addEventListener('click', () => {
       this.cb.onPhysicsSyncScene?.();
     });
-    this.container.querySelector('#btn-phys-redstone-bridge')?.addEventListener('click', () => {
-      this.cb.onOpenRedstoneBridge?.();
+    this.container.querySelector('#btn-phys-spawn-trade-crates')?.addEventListener('click', () => {
+      this.cb.onSpawnPhysicsTradeCrates?.();
+    });
+    this.container.querySelector('#select-phys-overworld-district')?.addEventListener('change', (e) => {
+      const sel = e.target as HTMLSelectElement;
+      if (!sel.value) return;
+      this.cb.onOpenRedstoneDistrict?.(sel.value as SimulatorEngineMode);
+      sel.value = '';
     });
     this.container.querySelector('#phys-debug-wireframe')?.addEventListener('change', (e) => {
       this.cb.onPhysicsToggleDebug?.((e.target as HTMLInputElement).checked);
@@ -1710,6 +1808,26 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
     this.container.querySelector('#phys-gravity-slider')?.addEventListener('input', (e) => {
       const val = parseFloat((e.target as HTMLInputElement).value);
       if (!Number.isNaN(val)) this.cb.onPhysicsGravityYChange?.(val);
+    });
+    this.container.querySelector('#phys-weather-rain')?.addEventListener('change', (e) => {
+      this.cb.onPhysicsWeatherChange?.((e.target as HTMLInputElement).checked ? 'rain' : 'clear');
+    });
+    this.container.querySelectorAll('[data-phys-element]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const el = btn.getAttribute('data-phys-element') as 'fire' | 'lightning' | 'wind' | 'frost' | null;
+        if (el) this.cb.onPhysicsElementalImpulse?.(el);
+      });
+    });
+    this.container.querySelector('#pg-xr-reality-select')?.addEventListener('change', (e) => {
+      const val = (e.target as HTMLSelectElement).value as XRRealityMode;
+      if (val) this.cb.onSetXRRealityMode?.(val);
+    });
+    this.container.querySelector('#pg-xr-env-select')?.addEventListener('change', (e) => {
+      const idx = parseInt((e.target as HTMLSelectElement).value, 10);
+      if (Number.isFinite(idx)) this.cb.onSwitchAREnvironment?.(idx);
+    });
+    this.container.querySelector('#btn-pg-xr-user')?.addEventListener('click', () => {
+      this.cb.onToggleXRUserMode?.();
     });
     this.container.querySelectorAll('[data-phys-tool]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1750,16 +1868,25 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
       setPhysAiStatus(`Building ${complexity.tier} physics scene JSON via Gemini...`);
       const seed = Math.max(1, (Date.now() ^ 0x5f3759df) >>> 0);
       const unifiedPrompt = `${buildGemini3DScenePrompt(req, 'image', seed)}\n\nPHYSICS SIMULATION RULES:\n- Include per-object "physics":{"bodyType":"dynamic"|"fixed","mass":number,"friction":number,"restitution":number}.\n- Set y >= 0.6 for dynamic objects so they drop cleanly onto the ground plane at y=0 without sinking.\n- Do NOT emit a separate huge floor mesh (ground.type handles the floor).`;
-      void requestGeminiScene3D(unifiedPrompt, 'image', seed)
+      void requestGeminiScene3D(unifiedPrompt, 'image', seed, req)
         .then((rec) => {
           const parsedScene = parseSceneDescription3D(rec.content, req, seed);
           const unifiedJson = scene3DToPhysicsScenarioJson(parsedScene);
           if (box) box.value = unifiedJson;
           if (promptEl) promptEl.value = '';
           const primitives = parseAiSceneBlueprint(unifiedJson);
-          setPhysAiStatus(
-            `Built "${parsedScene.title}" (${primitives.length} bodies, ${complexity.tier}) via ${rec.model}. Click Run to spawn & sync with Mainframe.`
-          );
+          if (this.cb.onApplyPhysicsBlueprint) {
+            this.cb.onApplyPhysicsBlueprint(parsedScene, primitives, unifiedJson, parsedScene.title || req);
+            setPhysAiStatus(
+              `Built & synced "${parsedScene.title}" (${primitives.length} bodies, ${complexity.tier}) via ${rec.model} across 3D Physics & Mainframe.`
+            );
+          } else {
+            this.cb.onSpawnAiSceneBlueprint?.(primitives, parsedScene.title || req);
+            this.cb.onPhysicsSyncScene?.();
+            setPhysAiStatus(
+              `Built "${parsedScene.title}" (${primitives.length} bodies, ${complexity.tier}) via ${rec.model} & synced to physics.`
+            );
+          }
         })
         .catch((err) => {
           setPhysAiStatus(err instanceof Error ? err.message : 'AI build failed.');
@@ -1934,6 +2061,14 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
       this.cb.onExportedMovieControl?.('reset');
     });
 
+    this.container.querySelector('#btn-phys-build-example-scene')?.addEventListener('click', () => {
+      const sel = this.container.querySelector('#phys-example-scene-select') as HTMLSelectElement | null;
+      if (!sel?.value) return;
+      const res = this.cb.onBuildExampleScene?.(sel.value);
+      const impactEl = this.container.querySelector('#phys-stat-impact');
+      if (impactEl && res?.summary) impactEl.textContent = res.summary;
+    });
+
     // Mount Classical, Quantum & Latest-Blender Simulation Suite tabs inside Physics Playground
     const cHost = this.container.querySelector('#pg-pane-classical') as HTMLElement | null;
     const qHost = this.container.querySelector('#pg-pane-quantum') as HTMLElement | null;
@@ -1942,22 +2077,79 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
     if (bHost && !this.blenderSimSuiteUI) {
       this.blenderSimSuiteUI = new BlenderSimSuiteUI(bHost, {
         idPrefix: 'pg-bsim',
+        showRedstoneSlider: true,
         onSyncTo3D: (title, pts, col) => this.cb.onProjectPhysicsTo3D?.(title, pts, col),
         onExportScene3D: (scene, target) => this.cb.onExportPhysicsScene3D?.(scene, target) ?? [],
+        onMountLiveSim: (domain, labId, solver) => this.cb.onMountLiveSim?.(domain, labId, solver),
       });
       this.blenderSimSuiteUI.startLoop();
     }
+    const mountQuickBenchBar = (host: HTMLElement, domain: 'classical' | 'quantum') => {
+      const bar = document.createElement('div');
+      bar.id = `pg-${domain}-quick-bar`;
+      bar.style.cssText = 'display:flex; flex-direction:column; gap:5px; padding:7px 8px; border-bottom:1px solid #1e293b; background:#0b1220;';
+      const specs = UNIFIED_QUICK_SOLVERS.filter((s) => s.domain === domain);
+      bar.innerHTML = `
+        <div style="display:flex; align-items:center; gap:5px;">
+          <label for="pg-${domain}-quick-target" style="font-size:10px; color:#94a3b8; white-space:nowrap;">Quick Export:</label>
+          <select id="pg-${domain}-quick-target" class="blender-select" style="flex:1; font-size:10px;">
+            <option value="blender" selected>Blender XR (Main)</option>
+            <option value="all">All Workspaces</option>
+            <option value="physics">Physics Playground</option>
+            <option value="redstone">Redstone Lab</option>
+            <option value="raytracer">Raytracer &amp; Scripts</option>
+            <option value="scripting">Scripting Editor</option>
+            <option value="comfy">ComfyUI Graph</option>
+          </select>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:4px;">
+          ${specs.map((sp) => `<button type="button" class="dock-btn btn-primary" data-quick-solver="${sp.id}" style="flex:1; font-size:10px; padding:3px 6px; white-space:nowrap;">${escapeAttr(sp.label)}</button>`).join('')}
+        </div>
+        <div id="pg-${domain}-quick-out" style="font-size:10px; font-family:monospace; color:#a7f3d0; white-space:pre-line; line-height:1.3;">Run a benchmark above to export a full PBR 3D scene.</div>
+      `;
+      const labsContainer = document.createElement('div');
+      host.innerHTML = '';
+      host.appendChild(bar);
+      host.appendChild(labsContainer);
+      const outEl = bar.querySelector(`#pg-${domain}-quick-out`) as HTMLElement | null;
+      const getTarget = () => (bar.querySelector(`#pg-${domain}-quick-target`) as HTMLSelectElement | null)?.value || 'blender';
+      bar.querySelectorAll('[data-quick-solver]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const solverId = btn.getAttribute('data-quick-solver') as UnifiedQuickSolverId;
+          const res = runUnifiedQuickSolver(solverId);
+          const target = getTarget();
+          let expMsg = '';
+          if (this.cb.onExportPhysicsScene3D) {
+            this.cb.onExportPhysicsScene3D(res.scene, target);
+            expMsg = `Exported ${res.scene.objects.length} PBR 3D objs → ${target} (${res.scene.qualityAudit?.score ?? 90}/100)`;
+          } else {
+            this.cb.onProjectPhysicsTo3D?.(
+              res.fallbackTitle,
+              res.scene.objects.map((o) => o.pos as [number, number, number]),
+              res.fallbackColor
+            );
+            expMsg = `Projected ${res.scene.objects.length} objects → 3D`;
+          }
+          if (outEl) outEl.textContent = `${res.readout}\n${expMsg}`;
+        });
+      });
+      return labsContainer;
+    };
     if (cHost && !this.classicalLabsUI) {
-      this.classicalLabsUI = new UnifiedPhysicsLabsUI(cHost, 'classical', {
+      const cLabsHost = mountQuickBenchBar(cHost, 'classical');
+      this.classicalLabsUI = new UnifiedPhysicsLabsUI(cLabsHost, 'classical', {
         onProjectPointsTo3D: (title, pts, col) => this.cb.onProjectPhysicsTo3D?.(title, pts, col),
         onExportScene3D: (scene, target) => this.cb.onExportPhysicsScene3D?.(scene, target) ?? [],
+        onMountLiveSim: (domain, labId, solver) => this.cb.onMountLiveSim?.(domain, labId, solver),
       });
       this.classicalLabsUI.startLoop();
     }
     if (qHost && !this.quantumLabsUI) {
-      this.quantumLabsUI = new UnifiedPhysicsLabsUI(qHost, 'quantum', {
+      const qLabsHost = mountQuickBenchBar(qHost, 'quantum');
+      this.quantumLabsUI = new UnifiedPhysicsLabsUI(qLabsHost, 'quantum', {
         onProjectPointsTo3D: (title, pts, col) => this.cb.onProjectPhysicsTo3D?.(title, pts, col),
         onExportScene3D: (scene, target) => this.cb.onExportPhysicsScene3D?.(scene, target) ?? [],
+        onMountLiveSim: (domain, labId, solver) => this.cb.onMountLiveSim?.(domain, labId, solver),
       });
       this.quantumLabsUI.startLoop();
     }

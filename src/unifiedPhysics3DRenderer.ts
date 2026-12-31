@@ -14,15 +14,10 @@
 
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import type { SceneDescription3D, SceneObject3D } from './procedural3dSceneBuilder';
+import type { SceneDescription3D } from './procedural3dSceneBuilder';
 import { computeBalancedPbrLighting } from './sceneUniquenessEngine';
-import {
-  RESEARCH_LAB_IDS,
-  exportClassicalLabToScene3D,
-  exportQuantumLabToScene3D,
-  type AllClassicalLabId,
-  type AllQuantumLabId,
-} from './physicsSceneExporter';
+import { RESEARCH_LAB_IDS } from './physicsSceneExporter';
+import { createLiveSimView3D, type LiveSimView3D } from './liveSimulationHost3D';
 import {
   computeChshBell,
   computeOptics,
@@ -76,6 +71,8 @@ export interface UnifiedLabRenderState {
   radWorkEv: number;
   radTempK: number;
   radComptonDeg: number;
+  // Live research-grade solver instances (22 classical + quantum research labs)
+  researchSolvers?: Record<string, unknown>;
 }
 
 let cachedSoftwareGl: boolean | null = null;
@@ -267,6 +264,7 @@ export class UnifiedPhysics3DRenderer {
 
   // Per-lab dynamic handles
   private handles: Record<string, unknown> = {};
+  private liveResearchView: LiveSimView3D | null = null;
 
   // Shared physical materials
   private matSteel!: THREE.MeshPhysicalMaterial;
@@ -480,6 +478,10 @@ export class UnifiedPhysics3DRenderer {
   }
 
   private clearLabGroup() {
+    if (this.liveResearchView) {
+      this.liveResearchView.dispose();
+      this.liveResearchView = null;
+    }
     this.labGroup.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.Points) {
         obj.geometry?.dispose();
@@ -1440,92 +1442,21 @@ export class UnifiedPhysics3DRenderer {
   }
 
   private buildResearchPreview(state: UnifiedLabRenderState) {
-    const desc =
-      state.mode === 'quantum'
-        ? exportQuantumLabToScene3D({ ...state, labId: state.labId as AllQuantumLabId })
-        : exportClassicalLabToScene3D({ ...state, labId: state.labId as AllClassicalLabId });
-    this.targetRadius = 6.2;
-    this.lookAtTarget.set(0, 1.05, 0);
-    const items: Array<{ mesh: THREE.Mesh; obj: SceneObject3D; basePos: THREE.Vector3; baseRot: THREE.Euler }> = [];
-    const scaleFactor = 0.56;
-    for (const obj of desc.objects) {
-      let geo: THREE.BufferGeometry;
-      switch (obj.type) {
-        case 'sphere':
-        case 'planet':
-          geo = new THREE.SphereGeometry(0.5, 18, 14);
-          break;
-        case 'cylinder':
-        case 'column':
-          geo = new THREE.CylinderGeometry(0.5, 0.5, 1, 18);
-          break;
-        case 'cone':
-          geo = new THREE.ConeGeometry(0.5, 1, 18);
-          break;
-        case 'torus':
-          geo = new THREE.TorusGeometry(0.45, 0.08, 12, 28);
-          break;
-        case 'capsule':
-          geo = new THREE.CapsuleGeometry(0.35, 0.6, 8, 14);
-          break;
-        case 'dodecahedron':
-        case 'icosahedron':
-          geo = new THREE.DodecahedronGeometry(0.5);
-          break;
-        default:
-          geo = new THREE.BoxGeometry(1, 1, 1);
-          break;
-      }
-      const mat = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color(obj.material.colorHex),
-        metalness: obj.material.metalness,
-        roughness: obj.material.roughness,
-        emissive: new THREE.Color(obj.material.emissiveHex ?? '#000000'),
-        emissiveIntensity: obj.material.emissiveIntensity ?? 0,
-        transparent: (obj.material.opacity ?? 1) < 0.98,
-        opacity: obj.material.opacity ?? 1,
-        clearcoat: obj.material.clearcoat ?? 0,
-      });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(obj.pos[0] * scaleFactor, obj.pos[1] * scaleFactor, obj.pos[2] * scaleFactor);
-      mesh.rotation.set(
-        (obj.rot[0] * Math.PI) / 180,
-        (obj.rot[1] * Math.PI) / 180,
-        (obj.rot[2] * Math.PI) / 180
-      );
-      mesh.scale.set(
-        obj.scale[0] * scaleFactor,
-        obj.scale[1] * scaleFactor,
-        obj.scale[2] * scaleFactor
-      );
-      this.labGroup.add(mesh);
-      items.push({ mesh, obj, basePos: mesh.position.clone(), baseRot: mesh.rotation.clone() });
-    }
-    this.labGroup.userData.researchItems = items;
+    this.targetRadius = 5.2;
+    this.lookAtTarget.set(0, 0.85, 0);
+    const externalSolver = state.researchSolvers?.[state.labId];
+    const view = createLiveSimView3D(state.mode, state.labId, externalSolver);
+    this.liveResearchView = view;
+    this.labGroup.add(view.group);
+    this.labGroup.userData.researchViewActive = true;
+    this.labGroup.userData.hasExternalSolver = Boolean(externalSolver);
   }
 
   private updateResearchPreview(state: UnifiedLabRenderState) {
-    const items = this.labGroup.userData.researchItems as
-      | Array<{ mesh: THREE.Mesh; obj: SceneObject3D; basePos: THREE.Vector3; baseRot: THREE.Euler }>
-      | undefined;
-    if (!items) return;
-    const t = state.elapsed;
-    for (const item of items) {
-      const anim = item.obj.animation;
-      if (anim === 'spin_y') {
-        item.mesh.rotation.y = item.baseRot.y + t * 0.9;
-      } else if (anim === 'spin_x') {
-        item.mesh.rotation.x = item.baseRot.x + t * 1.1;
-      } else if (anim === 'float') {
-        item.mesh.position.y = item.basePos.y + Math.sin(t * 2.1 + item.basePos.x) * 0.06;
-      } else if (anim === 'pulse') {
-        const s = 1 + Math.sin(t * 3.0) * 0.06;
-        item.mesh.scale.setScalar(0.56 * s);
-        item.mesh.scale.multiply(new THREE.Vector3(item.obj.scale[0], item.obj.scale[1], item.obj.scale[2]));
-      } else if (anim === 'sway') {
-        item.mesh.rotation.z = item.baseRot.z + Math.sin(t * 1.8) * 0.08;
-      }
-    }
+    if (!this.liveResearchView) return;
+    // Step internally only when caller did not already provide & step an external solver
+    const shouldAdvance = !state.researchSolvers?.[state.labId];
+    this.liveResearchView.update(0.016, shouldAdvance);
   }
 
   public dispose() {

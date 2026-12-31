@@ -24,6 +24,9 @@ import {
   type PostProcessingPresetId,
 } from './viewportPostProcessing';
 import { createArStudioPhysicalRig, type ArStudioRigHandle } from './arStudioRig3D';
+import { buildXrStageMonitorSnapshot } from './arStudioStageModel';
+import { LiveSimulationHost3D } from './liveSimulationHost3D';
+import type { LiveSimDomain } from './liveSimulationRegistry';
 import {
   areSupportObjectsVisible,
   isLiveRenderModeActive,
@@ -614,6 +617,7 @@ class BlenderXRScene extends xb.Script {
   private blenderRedstoneBridge: BlenderRedstoneBridge = new BlenderRedstoneBridge();
   private redstone3DGroup: THREE.Group | null = null;
   private physicsProjectionCounter: number = 0;
+  private liveSimHost: LiveSimulationHost3D | null = null;
 
   async init() {
     this.raycaster.params.Line.threshold = 0.06;
@@ -1186,9 +1190,13 @@ class BlenderXRScene extends xb.Script {
             if (built.ground) {
               addSpawned(built.ground, 'Ground', true);
             }
+            let maxSceneExtent = desc.ground?.size ? desc.ground.size * 0.5 : 12;
             built.groups.forEach((grp, idx) => {
+              const ext = Math.max(Math.abs(grp.position.x), Math.abs(grp.position.z));
+              if (ext > maxSceneExtent) maxSceneExtent = ext;
               addSpawned(grp, `Obj${idx}`);
             });
+            this.physicsEngine.setFloorConfig(0, Math.min(220, Math.max(24, maxSceneExtent + 12)));
 
             this.collectionsMgr.syncWithSceneObjects(this.sceneObjects);
             this.applyEffectiveObjectStates();
@@ -1301,6 +1309,25 @@ class BlenderXRScene extends xb.Script {
           onFrameAREnvironment: () => this.handleFrameAREnvironment(false),
           onSetARControlMode: (mode) => this.handleSetARControlMode(mode),
           onSetXRRealityMode: (mode) => this.handleSetXRRealityMode(mode),
+          onGetXrStagePhysicsInput: () => {
+            const tel = this.physicsEngine.getTelemetry();
+            const roomInfo = this.getActiveRoomInfo();
+            return {
+              weatherMode: this.physicsEngine.getWeatherMode(),
+              chemistry: this.physicsEngine.getChemistryCounts(),
+              activeBodyCount: tel.activeBodyCount,
+              dynamicBodyCount: tel.dynamicBodyCount,
+              collisionCount: tel.collisionCount,
+              totalKineticEnergyJ: tel.totalKineticEnergy,
+              gravityY: tel.gravityY,
+              timeOfDay:
+                typeof (this.getSimulatorInstance() as any)?.environment?.timeOfDay === 'number'
+                  ? (this.getSimulatorInstance() as any).environment.timeOfDay
+                  : 0,
+              realityMode: this.realityMode,
+              environmentName: this.arEnvironmentActive ? roomInfo.name : 'Studio Stage',
+            };
+          },
           onEnterWebXRSession: (sessionMode) => void this.handleEnterWebXRSession(sessionMode),
           onExitWebXRSession: () => void this.handleExitWebXRSession(),
           onResetXRUserPose: () => this.handleResetXRUserPose(false),
@@ -1361,6 +1388,18 @@ class BlenderXRScene extends xb.Script {
           onPhysicsToggleArenaWalls: (enabled) => this.handlePhysicsToggleArenaWalls(enabled),
           onPhysicsTimeScaleChange: (scale) => this.handlePhysicsTimeScaleChange(scale),
           onPhysicsWakeAll: () => this.handlePhysicsWakeAll(),
+          onPhysicsWeatherChange: (mode) => {
+            this.physicsEngine.initSyncIfReady();
+            this.physicsEngine.setWeatherMode(mode);
+            this.pushPhysicsUIState();
+            this.markSceneDirty();
+          },
+          onPhysicsElementalImpulse: (el) => {
+            this.physicsEngine.initSyncIfReady();
+            this.physicsEngine.triggerElementalImpulse(el);
+            this.pushPhysicsUIState();
+            this.markSceneDirty();
+          },
           onPostFxChange: (patch) => this.handlePostFxChange(patch),
           onPostFxPresetChange: (preset) => this.handlePostFxPresetChange(preset),
           onToggleProportionalEdit: (enabled) => this.handleToggleProportionalEdit(enabled),
@@ -1383,6 +1422,7 @@ class BlenderXRScene extends xb.Script {
           onRedstoneSyncTo3D: () => this.handleRedstoneSyncTo3D(),
           onRedstoneExportJson: () => this.handleRedstoneExportJson(),
           onProjectPhysicsTo3D: (title, points, colorHex) => this.handleProjectPhysicsTo3D(title, points, colorHex),
+          onMountLiveSim: (domain, labId, externalSolver) => this.handleMountLiveSimulation(domain, labId, externalSolver),
           onBuildExampleScene: (sceneId) => this.handleBuildExampleScene(sceneId),
           onMaterialShaderChange: (patch) => this.handleMaterialShaderChange(patch),
           onOutputResolutionChange: (rx, ry) => this.handleOutputResolutionChange(rx, ry),
@@ -1557,6 +1597,7 @@ class BlenderXRScene extends xb.Script {
     this.exportedMovieTimeSec = 0;
     this.exportedMovieCinematicCam = false;
     this.exportedCameraFov = null;
+    this.physicsEngine.setFloorConfig(PHYSICS_FLOOR_Y, 12.0);
     this.ui?.updateExportedMovieUI({
       active: false,
       playing: false,
@@ -5868,13 +5909,26 @@ class BlenderXRScene extends xb.Script {
           activeWorkspace: this.ui?.activeWorkspace,
           activeShading: this.ui?.activeShading,
         }) &&
-        (this.realityMode === 'ar' || this.realityMode === 'xr' || this.arEnvironmentActive);
+        (this.realityMode === 'ar' ||
+          this.realityMode === 'xr' ||
+          this.arEnvironmentActive ||
+          this.ui?.activeWorkspace === 'physics_playground');
       const roomInfo = this.getActiveRoomInfo();
+      const physTel = this.physicsEngine.getTelemetry();
       this.arStudioRig.update(
         performance.now() * 0.001,
         this.arEnvironmentActive ? roomInfo.name : 'Studio Stage',
         this.realityMode,
-        showArRig
+        showArRig,
+        {
+          weatherMode: this.physicsEngine.getWeatherMode(),
+          chemistry: this.physicsEngine.getChemistryCounts(),
+          activeBodyCount: physTel.activeBodyCount,
+          dynamicBodyCount: physTel.dynamicBodyCount,
+          collisionCount: physTel.collisionCount,
+          totalKineticEnergyJ: physTel.totalKineticEnergy,
+          gravityY: physTel.gravityY,
+        }
       );
     }
 
@@ -5966,6 +6020,10 @@ class BlenderXRScene extends xb.Script {
     // Advance Doc Ock 4-arm mocap assembly if spawned and visible
     if (this.docOckRig && this.docOckRig.root.parent && this.docOckRig.root.visible) {
       this.docOckRig.update(dt);
+    }
+    // Advance all mounted real 3D simulation solvers directly inside Blender XR viewport
+    if (this.liveSimHost && this.liveSimHost.stepAll(dt)) {
+      this.markSceneDirty();
     }
     // Advance Worcester Exascale simulation engine only while its workspace is active
     if (this.worcesterProject && this.ui?.activeWorkspace === 'worcester') {
@@ -7238,12 +7296,32 @@ class BlenderXRScene extends xb.Script {
 
   private pushPhysicsUIState() {
     if (!this.ui) return;
-    this.ui.updatePhysicsPlaygroundTelemetry(this.physicsEngine.getTelemetry());
+    const tel = this.physicsEngine.getTelemetry();
+    this.ui.updatePhysicsPlaygroundTelemetry(tel);
     const selEntry = this.selectedObject
       ? this.sceneObjects.find((s) => s.meshRef === this.selectedObject)
       : null;
     const cfg = selEntry ? this.physicsEngine.getConfig(selEntry.id) : null;
     this.ui.updatePhysicsProperties(cfg, selEntry?.name ?? this.selectedObject?.name ?? null);
+    const weatherMode = this.physicsEngine.getWeatherMode();
+    const roomInfo = this.getActiveRoomInfo();
+    const snap = buildXrStageMonitorSnapshot({
+      weatherMode,
+      chemistry: this.physicsEngine.getChemistryCounts(),
+      activeBodyCount: tel.activeBodyCount,
+      dynamicBodyCount: tel.dynamicBodyCount,
+      collisionCount: tel.collisionCount,
+      totalKineticEnergyJ: tel.totalKineticEnergy,
+      gravityY: tel.gravityY,
+      realityMode: this.realityMode,
+      environmentName: this.arEnvironmentActive ? roomInfo.name : 'Studio Stage',
+    });
+    const readoutEl = document.querySelector('#xr-stage-chem-readout');
+    if (readoutEl) readoutEl.textContent = snap.chemSummaryText;
+    const xrRain = document.querySelector('#xr-stage-weather-rain') as HTMLInputElement | null;
+    if (xrRain && xrRain.checked !== (weatherMode === 'rain')) xrRain.checked = weatherMode === 'rain';
+    const pgRain = document.querySelector('#phys-weather-rain') as HTMLInputElement | null;
+    if (pgRain && pgRain.checked !== (weatherMode === 'rain')) pgRain.checked = weatherMode === 'rain';
   }
 
   private syncPhysicsForObjects(objs: THREE.Object3D[], rebuildCollider: boolean = false) {
@@ -8234,62 +8312,32 @@ class BlenderXRScene extends xb.Script {
         getTelemetry: () => this.physicsEngine.getTelemetry(),
         engine: this.physicsEngine,
         runBlenderSim: (kind, steps = 24, opts) => {
-          const sim = new BlenderSimSuiteController();
-          sim.activeKind = kind as BlenderSimKind;
-          if (opts?.redstonePower !== undefined) sim.applyRedstoneSignal(opts.redstonePower);
+          const validKind = (kind as BlenderSimKind) || 'cloth';
+          const res = this.handleMountLiveSimulation('blender', validKind);
           const n = Math.max(1, Math.min(120, Math.round(steps)));
-          for (let i = 0; i < n; i++) sim.step(0.018);
-          const scene = exportBlenderSimToScene3D(sim);
-          if (this.ui) {
-            this.ui.importSceneIntoWorkspaces('blender', scene, false);
-          } else {
-            const exp = sim.exportTo3DPoints();
-            this.handleProjectPhysicsTo3D(exp.title, exp.points, exp.colorHex);
+          const solver = res.view.instance.solver as { step?: (dt?: number) => void };
+          if (opts?.redstonePower !== undefined && validKind === 'cloth') {
+            const c = res.view.instance.solver as { windX?: number };
+            if (typeof c.windX === 'number') c.windX = 0.5 + opts.redstonePower * 0.45;
           }
-          return { title: scene.title, telemetry: sim.getTelemetry(), pointsCount: scene.objects.length };
+          for (let i = 0; i < n; i++) res.view.update(0.018, true);
+          void solver;
+          return { title: res.view.instance.label, telemetry: res.view.getSummary(), pointsCount: res.view.group.children.length };
         },
         runClassicalLab: (labId, steps = 40) => {
-          const n = Math.max(1, Math.min(200, Math.round(steps)));
-          if (labId === 'lorentz') {
-            const lor = new LorentzParticleSim();
-            for (let i = 0; i < n; i++) lor.step(0.025);
-            const scene = exportClassicalLabToScene3D({ labId: 'lorentz', lorentz: lor });
-            if (this.ui) this.ui.importSceneIntoWorkspaces('blender', scene, false);
-            return { summary: `Lorentz helix (${n} steps, ${scene.objects.length} PBR objs)`, pointsCount: scene.objects.length };
-          }
-          if (labId === 'relativity') {
-            const rel = computeRelativity(0.8);
-            const scene = exportClassicalLabToScene3D({ labId: 'relativity', beta: 0.8 });
-            if (this.ui) this.ui.importSceneIntoWorkspaces('blender', scene, false);
-            return { summary: `γ=${rel.gamma.toFixed(3)} · t'=${rel.dilatedTimeS.toFixed(3)}s (${scene.objects.length} PBR objs)`, pointsCount: scene.objects.length };
-          }
-          const nb = new NBodyGravitationSim();
-          for (let i = 0; i < n; i++) nb.step(0.015);
           const validLab = (labId as AllClassicalLabId) || 'nbody';
-          const scene = exportClassicalLabToScene3D({ labId: validLab, nbody: nb });
-          if (this.ui) this.ui.importSceneIntoWorkspaces('blender', scene, false);
-          return { summary: `${validLab} (${n} steps, E=${nb.getTelemetry().totalEnergy.toFixed(3)}, ${scene.objects.length} PBR objs)`, pointsCount: scene.objects.length };
+          const res = this.handleMountLiveSimulation('classical', validLab);
+          const n = Math.max(1, Math.min(200, Math.round(steps)));
+          for (let i = 0; i < n; i++) res.view.update(0.016, true);
+          return { summary: `${res.view.getSummary()} (LIVE 3D)`, pointsCount: res.view.group.children.length };
         },
         runQuantumLab: (labId, steps = 28) => {
-          if (labId === 'bell' || labId === 'circuit') {
-            const qc = new QuantumCircuitSim(2);
-            qc.applySingleGate(0, 'H');
-            qc.applyCNOT(0, 1);
-            const s = qc.getQubitEntanglementEntropy(0);
-            const scene = exportQuantumLabToScene3D({ labId: 'circuit', circuit: qc });
-            if (this.ui) this.ui.importSceneIntoWorkspaces('blender', scene, false);
-            return { summary: `Bell |Φ+⟩ S=${s.toFixed(3)} bits (${scene.objects.length} PBR objs)`, pointsCount: scene.objects.length };
-          }
+          const validLab: AllQuantumLabId =
+            labId === 'bell' ? 'circuit' : labId === 'tdse' ? 'schrodinger' : ((labId as AllQuantumLabId) || 'schrodinger');
+          const res = this.handleMountLiveSimulation('quantum', validLab);
           const n = Math.max(1, Math.min(120, Math.round(steps)));
-          const tdse = new Schrodinger1DSim(120, -8, 8);
-          tdse.potentialKind = 'barrier_tunneling';
-          tdse.resetWavepacket(-3.0, 0.75, 5.2);
-          for (let i = 0; i < n; i++) tdse.step(0.015);
-          const validLab = (labId === 'tdse' ? 'schrodinger' : (labId as AllQuantumLabId)) || 'schrodinger';
-          const scene = exportQuantumLabToScene3D({ labId: validLab, schrodinger: tdse });
-          if (this.ui) this.ui.importSceneIntoWorkspaces('blender', scene, false);
-          const tel = tdse.getTelemetry();
-          return { summary: `TDSE norm=${tel.norm.toFixed(4)} T=${(tel.transmissionProb * 100).toFixed(1)}% (${scene.objects.length} PBR objs)`, pointsCount: scene.objects.length };
+          for (let i = 0; i < n; i++) res.view.update(0.015, true);
+          return { summary: `${res.view.getSummary()} (LIVE 3D)`, pointsCount: res.view.group.children.length };
         },
         prepareBellState: () => {
           const qc = new QuantumCircuitSim(2);
@@ -14053,29 +14101,23 @@ class BlenderXRScene extends xb.Script {
       }
       this.handleRedstoneSyncTo3D();
     }
-    if (this.ui && sceneId !== 'rs_logic_lamp') {
-      let exportedScene: SceneDescription3D | null = null;
+    if (sceneId !== 'rs_logic_lamp') {
       if (sceneId === 'cloth_wind_collider' || sceneId === 'ocean_gerstner_foam' || sceneId === 'gas_fire_plume') {
-        const sim = new BlenderSimSuiteController();
-        sim.activeKind = sceneId === 'cloth_wind_collider' ? 'cloth' : sceneId === 'ocean_gerstner_foam' ? 'ocean' : 'fluid_gas';
-        sim.applyRedstoneSignal(sceneId === 'cloth_wind_collider' ? 9 : sceneId === 'ocean_gerstner_foam' ? 11 : 12);
-        const steps = sceneId === 'cloth_wind_collider' ? 36 : sceneId === 'ocean_gerstner_foam' ? 28 : 32;
-        for (let i = 0; i < steps; i++) sim.step(0.018);
-        exportedScene = exportBlenderSimToScene3D(sim);
+        const kind = sceneId === 'cloth_wind_collider' ? 'cloth' : sceneId === 'ocean_gerstner_foam' ? 'ocean' : 'fluid_gas';
+        const res = this.handleMountLiveSimulation('blender', kind);
+        const msg = `Mounted live 3D simulation: ${plan.label} (${res.view.getSummary()})`;
+        this.viewportGizmo?.showFramedNotification(msg);
+        this.markSceneDirty();
+        return { ok: true, summary: msg };
       } else if (sceneId === 'quantum_bell_tunnel') {
-        const tdse = new Schrodinger1DSim(120, -8, 8);
-        tdse.potentialKind = 'barrier_tunneling';
-        tdse.resetWavepacket(-3.0, 0.75, 5.2);
-        for (let i = 0; i < 24; i++) tdse.step(0.015);
-        exportedScene = exportQuantumLabToScene3D({ labId: 'schrodinger', schrodinger: tdse });
+        const res = this.handleMountLiveSimulation('quantum', 'schrodinger');
+        const msg = `Mounted live 3D simulation: ${plan.label} (${res.view.getSummary()})`;
+        this.viewportGizmo?.showFramedNotification(msg);
+        this.markSceneDirty();
+        return { ok: true, summary: msg };
       } else if (sceneId === 'classical_nbody_orrery') {
-        const nb = new NBodyGravitationSim();
-        for (let i = 0; i < 60; i++) nb.step(0.015);
-        exportedScene = exportClassicalLabToScene3D({ labId: 'nbody', nbody: nb });
-      }
-      if (exportedScene) {
-        this.ui.importSceneIntoWorkspaces('blender', exportedScene, true);
-        const msg = `Built 3D PBR scene: ${plan.label} (${exportedScene.objects.length} objs · ${plan.summary})`;
+        const res = this.handleMountLiveSimulation('classical', 'nbody');
+        const msg = `Mounted live 3D simulation: ${plan.label} (${res.view.getSummary()})`;
         this.viewportGizmo?.showFramedNotification(msg);
         this.markSceneDirty();
         return { ok: true, summary: msg };
@@ -14088,6 +14130,60 @@ class BlenderXRScene extends xb.Script {
     this.viewportGizmo?.showFramedNotification(msg);
     this.markSceneDirty();
     return { ok: true, summary: msg };
+  }
+
+  private ensureLiveSimHost(): LiveSimulationHost3D {
+    if (!this.liveSimHost) {
+      this.liveSimHost = new LiveSimulationHost3D(this, {
+        onMountObject: (id, name, group) => {
+          group.xb = { manipulation: true };
+          this.sceneObjects.push({
+            id,
+            name,
+            type: 'empty',
+            meshRef: group,
+            visible: true,
+            selectable: true,
+            renderVisible: true,
+            selected: true,
+            active: true,
+          });
+          this.collectionsMgr.syncWithSceneObjects(this.sceneObjects);
+          this.applyEffectiveObjectStates();
+          this.selectedObjects = [group];
+          this.selectedObject = group;
+          this.syncActiveMeshFromSelection();
+          this.updateOutliner();
+          this.updateSelectionBox();
+          this.syncSelectedToUI();
+          this.markSceneDirty();
+        },
+        onRemoveObject: (id) => {
+          this.sceneObjects = this.sceneObjects.filter((o) => o.id !== id);
+          this.updateOutliner();
+          this.markSceneDirty();
+        },
+        onStatus: (msg) => {
+          this.viewportGizmo?.showFramedNotification(msg);
+        },
+      });
+    }
+    return this.liveSimHost;
+  }
+
+  public handleMountLiveSimulation(
+    domain: LiveSimDomain,
+    labId: string,
+    externalSolver?: unknown
+  ) {
+    const host = this.ensureLiveSimHost();
+    const res = host.mount(domain, labId, { externalSolver });
+    // Frame nicely if it's the first mounted live sim
+    if (host.getActiveCount() === 1) {
+      res.view.group.position.set(0, 0, 0);
+    }
+    this.markSceneDirty();
+    return res;
   }
 
   private handleProjectPhysicsTo3D(

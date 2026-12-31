@@ -1,8 +1,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  OVERWORLD_GEO_EXPORTS,
+  REDSTONE_CLI_HINT_TEXT,
+  REDSTONE_OVERWORLD_DISTRICTS,
   TAB_SOURCE_LABELS,
   buildBlendwrightRaytracerScript,
+  buildClassicOutfitterRaytracerScript,
   buildRelicV56RaytracerScript,
   resolveCliRedstoneCommand,
 } from './redstoneTabBridge';
@@ -50,5 +54,34 @@ describe('redstoneTabBridge', () => {
     const v56Script = buildRelicV56RaytracerScript('forge', v56State);
     assert.ok(v56Script.includes('import bpy'));
     assert.ok(v56Script.includes('Historical Forge'));
+
+    const classicScript = buildClassicOutfitterRaytracerScript('blade', 12, 3, 1);
+    assert.ok(classicScript.includes('import bpy'));
+    assert.ok(classicScript.includes('BLADE'));
+  });
+
+  it('exports all 11 unique Overworld districts, 5 geo exports, and complete CLI hint verbs', () => {
+    assert.equal(REDSTONE_OVERWORLD_DISTRICTS.length, 11);
+    const ids = new Set(REDSTONE_OVERWORLD_DISTRICTS.map((d) => d.moduleId));
+    assert.equal(ids.size, 11);
+
+    assert.equal(OVERWORLD_GEO_EXPORTS.length, 5);
+    for (const verb of [
+      'MINECRAFT',
+      'REDSTONE',
+      'ENDLESS',
+      'ROBLOX',
+      'WORCESTER',
+      'OVERWORLD',
+      'MERCHANTS',
+      'RELIC',
+      'RELIC56',
+      'ODYSSEY',
+      'SIGNALWORKS',
+      'CORE',
+    ]) {
+      assert.ok(REDSTONE_CLI_HINT_TEXT.includes(verb), `CLI hint missing ${verb}`);
+      assert.equal(resolveCliRedstoneCommand(verb).matched, true, `CLI verb ${verb} failed to resolve`);
+    }
   });
 });

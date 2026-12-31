@@ -4,8 +4,10 @@ import {
   UNIFIED_COMFY_GRAPHS,
   UNIFIED_EXAMPLE_SCENES,
   UNIFIED_EXAMPLE_SCRIPTS,
+  UNIFIED_QUICK_SOLVERS,
   UNIFIED_SHADER_GRAPHS,
   buildExampleScenePlan,
+  runUnifiedQuickSolver,
 } from './studioUnifiedParity';
 import { BlenderRedstoneBridge } from './blenderRedstoneTools';
 
@@ -90,3 +92,14 @@ test('unified example scripts cover Redstone, Blender Sims, Quantum/Classical, a
     assert.ok(!/wine\s*glass|conveyor|hydraulic\s*arm|donut/i.test(s), `Unexpected tutorial item: ${s}`);
   }
 });
+
+test('all 6 unified Classical & Quantum quick solvers export valid PBR 3D scenes', () => {
+  assert.equal(UNIFIED_QUICK_SOLVERS.length, 6);
+  for (const spec of UNIFIED_QUICK_SOLVERS) {
+    const res = runUnifiedQuickSolver(spec.id);
+    assert.equal(res.domain, spec.domain);
+    assert.ok(res.scene.objects.length > 0, `Solver ${spec.id} must emit 3D objects`);
+    assert.ok(res.readout.length > 0 && res.status.length > 0);
+  }
+});
+

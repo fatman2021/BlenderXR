@@ -61,12 +61,19 @@ import {
   TebdQuenchSim,
 } from './researchQuantumSolvers';
 
+import {
+  ArticulatedRoboticsSim,
+  FractureDestructionSim,
+  GranularMpmSim,
+} from './blenderSimulationSuite';
+
 export type ClassicalLabId = AllClassicalLabId;
 export type QuantumLabId = AllQuantumLabId;
 
 export interface UnifiedLabsCallbacks {
   onProjectPointsTo3D?: (title: string, points: Array<[number, number, number]>, colorHex: string) => void;
   onExportScene3D?: (scene: SceneDescription3D, target: string) => string[];
+  onMountLiveSim?: (domain: 'classical' | 'quantum', labId: string, externalSolver?: unknown) => void;
 }
 
 export class UnifiedPhysicsLabsUI {
@@ -107,6 +114,9 @@ export class UnifiedPhysicsLabsUI {
   public darcy = new DarcyPorousFlowSim();
   public joule = new JouleThermalStressSim();
   public fsi = new FluidStructureInteractionSim();
+  public fracture = new FractureDestructionSim();
+  public granular = new GranularMpmSim();
+  public robotics = new ArticulatedRoboticsSim();
 
   // Live research-grade quantum solvers
   public qTraj = new QuantumTrajectorySim();
@@ -167,7 +177,7 @@ export class UnifiedPhysicsLabsUI {
           this.elapsed += 0.018;
         }
         this.draw();
-        if (this.renderer3D && !this.isLiveResearchActive()) {
+        if (this.renderer3D) {
           this.renderer3D.afterDraw(tick);
           return;
         }
@@ -269,9 +279,11 @@ export class UnifiedPhysicsLabsUI {
           <button type="button" class="dock-btn" id="ulab-dl-json-${this.mode}" style="font-size:10px; white-space:nowrap;" title="Download full 3D scene JSON">.json</button>
         </div>
         <div style="position:relative; width:100%; border:1px solid #1e293b; border-radius:4px; overflow:hidden; background:#090d16;">
-          <canvas id="ulab-canvas-${this.mode}" width="290" height="210" style="width:100%; height:210px; display:block;"></canvas>
-          <canvas id="ulab-research-canvas-${this.mode}" width="290" height="210" class="hidden" style="position:absolute; inset:0; width:100%; height:100%; display:block; background:#090d16;"></canvas>
-          <span style="position:absolute; right:5px; bottom:4px; font-size:9px; color:#94a3b8; pointer-events:none; text-shadow:0 1px 2px #000;">Drag: Orbit · Scroll: Zoom</span>
+          <div style="position:relative; width:100%;">
+            <canvas id="ulab-canvas-${this.mode}" width="290" height="210" style="width:100%; height:210px; display:block;"></canvas>
+            <span style="position:absolute; right:5px; bottom:4px; font-size:9px; color:#94a3b8; pointer-events:none; text-shadow:0 1px 2px #000;">Drag: Orbit · Scroll: Zoom</span>
+          </div>
+          <canvas id="ulab-research-canvas-${this.mode}" width="290" height="110" class="hidden" style="width:100%; height:110px; border-top:1px solid #1e293b; background:#090d16;"></canvas>
         </div>
         <div id="ulab-readout-${this.mode}" style="font-size:10px; color:#cbd5e1; font-variant-numeric:tabular-nums; line-height:1.4; background:#0f172a; padding:6px; border-radius:4px; border:1px solid #1e293b;"></div>
         <div id="ulab-controls-${this.mode}" style="display:flex; flex-direction:column; gap:5px;"></div>
@@ -294,7 +306,7 @@ export class UnifiedPhysicsLabsUI {
         this.renderer3D?.resize(w, h);
         if (this.researchCanvas) {
           this.researchCanvas.width = w;
-          this.researchCanvas.height = h;
+          this.researchCanvas.height = 110;
         }
       }
       (e.currentTarget as HTMLElement).textContent = this.expanded ? 'Compact' : 'Expand';
@@ -361,6 +373,9 @@ export class UnifiedPhysicsLabsUI {
       else if (this.classicalLab === 'porous_darcy') this.darcy.reset();
       else if (this.classicalLab === 'joule_thermal') this.joule.reset();
       else if (this.classicalLab === 'fsi_coupling') this.fsi.reset();
+      else if (this.classicalLab === 'fracture') this.fracture.reset();
+      else if (this.classicalLab === 'granular_mpm') this.granular.reset();
+      else if (this.classicalLab === 'robotics_mbd') this.robotics.reset();
     } else {
       if (this.quantumLab === 'schrodinger') this.schrodinger.resetWavepacket(-3.0, 0.75, 5.2);
       else if (this.quantumLab === 'circuit') {
@@ -410,6 +425,11 @@ export class UnifiedPhysicsLabsUI {
         else if (this.classicalLab === 'porous_darcy') this.darcy.step(4);
         else if (this.classicalLab === 'joule_thermal') this.joule.step(0.035);
         else if (this.classicalLab === 'fsi_coupling') this.fsi.step(0.018);
+        else if (this.classicalLab === 'fracture') {
+          if (!this.fracture.detonated && this.fracture.time > 0.08) this.fracture.triggerImpact();
+          this.fracture.step(0.016);
+        } else if (this.classicalLab === 'granular_mpm') this.granular.step(0.016);
+        else if (this.classicalLab === 'robotics_mbd') this.robotics.step(0.016);
       } else {
         if (this.quantumLab === 'schrodinger') this.schrodinger.step(0.015);
         else if (this.quantumLab === 'lindblad') {
@@ -768,6 +788,30 @@ export class UnifiedPhysicsLabsUI {
       radWorkEv: this.radWorkEv,
       radTempK: this.radTempK,
       radComptonDeg: this.radComptonDeg,
+      researchSolvers: {
+        continuum_fem: this.femBeam,
+        cfd_shock: this.eulerCfd,
+        heat_transfer: this.heat2D,
+        electromagnetism: this.maxwellFdtd,
+        molecular_dynamics: this.mdLj,
+        porous_darcy: this.darcy,
+        joule_thermal: this.joule,
+        fsi_coupling: this.fsi,
+        fracture: this.fracture,
+        granular_mpm: this.granular,
+        robotics_mbd: this.robotics,
+        mcwf_trajectories: this.qTraj,
+        bloch_redfield: this.qRedfield,
+        cavity_qed: this.qQed,
+        floquet_driven: this.qFloquet,
+        dft_orbital: this.qDft,
+        aimd_molecule: this.qAimd,
+        post_hf_gw: this.qGwBse,
+        spin_lattice: this.qIsing,
+        tebd_quench: this.qTebd,
+        clifford_stabilizer: this.qClifford,
+        pulse_control: this.qPulse,
+      },
     };
   }
 
@@ -1107,11 +1151,15 @@ export class UnifiedPhysicsLabsUI {
     this.updateReadout();
     if (!this.canvas || !this.isVisible()) return;
     if (this.isLiveResearchActive()) {
-      this.researchCanvas?.classList.remove('hidden');
+      if (this.researchCanvas) {
+        this.researchCanvas.classList.remove('hidden');
+        this.researchCanvas.style.display = 'block';
+      }
       this.drawResearchCanvas();
-      return;
+    } else if (this.researchCanvas) {
+      this.researchCanvas.classList.add('hidden');
+      this.researchCanvas.style.display = 'none';
     }
-    this.researchCanvas?.classList.add('hidden');
     if (!this.renderer3D) {
       try {
         this.renderer3D = new UnifiedPhysics3DRenderer(this.canvas);
@@ -1279,6 +1327,15 @@ export class UnifiedPhysicsLabsUI {
   }
 
   public exportActiveScene3D(target: string = 'blender') {
+    const activeLabId = this.mode === 'quantum' ? this.quantumLab : this.classicalLab;
+    // When targeting the main Blender XR 3D viewport, mount the REAL live solver!
+    if (target === 'blender' && this.cb.onMountLiveSim) {
+      this.cb.onMountLiveSim(this.mode, activeLabId);
+      if (this.readoutEl) {
+        this.readoutEl.textContent = `Mounted LIVE 3D sim (${activeLabId}) → Blender XR viewport`;
+      }
+      return this.buildExportScene3D();
+    }
     const scene = this.buildExportScene3D();
     if (this.cb.onExportScene3D) {
       const logs = this.cb.onExportScene3D(scene, target);

@@ -684,6 +684,7 @@ export function buildGemini3DScenePrompt(
     cameraHint,
     ...intelLines,
     'Use concrete multi-part composite object types whenever they match the prompt so the scene looks like a real AAA 3D environment instead of abstract floating shapes.',
+    'For multi-subject environments, craft lived-in vertical/multi-tier vignettes with weather- or era-aware lighting and accurate material physics hints (wood/grass 0.55–0.7 friction, metal conductive 0.35–0.45, ice 0.08, stone fixed anchors 0.75–0.9). For single-object prompts, emit only that exact object with zero extra filler.',
     'Keep ground y=0. Place large landmarks near the origin or midground and background elements (mountains, buildings, trees, clouds) further out. Set grounded=true for anything resting on the ground.',
     'Return ONLY a single valid JSON object matching this exact schema (no markdown explanation):',
     JSON.stringify({

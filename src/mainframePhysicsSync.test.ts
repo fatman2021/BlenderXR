@@ -7,6 +7,7 @@ import {
   scene3DToPhysicsScenarioJson,
 } from './procedural3dSceneBuilder';
 import { analyzeSceneComplexity, parseAiSceneBlueprint } from './aiContentEngine';
+import { resolveCollisionFreeLayout } from './sceneCompositionEngine';
 
 describe('Mainframe ↔ Physics Playground unified AI sync', () => {
   it('keeps simple prompts minimal instead of forcing 14+ objects', () => {
@@ -92,5 +93,72 @@ describe('Mainframe ↔ Physics Playground unified AI sync', () => {
     });
     const parsed = parseSceneDescription3D(legacy, 'tilted cube', 12);
     assert.ok(Math.abs(parsed.objects[0].rot[1] - 90) < 0.2, `Expected ~90 deg, got ${parsed.objects[0].rot[1]}`);
+  });
+
+  it('preserves exact domino spacing in resolveCollisionFreeLayout when physics metadata is explicit', () => {
+    const dominoScene = parseSceneDescription3D(
+      JSON.stringify({
+        title: 'Tight Domino Chain',
+        environment: 'studio',
+        objects: [
+          {
+            name: 'Domino_1',
+            type: 'box',
+            pos: [0, 0.7, 0],
+            rot: [0, 0, 0],
+            scale: [0.25, 1.2, 0.6],
+            material: { colorHex: '#ef4444', metalness: 0.1, roughness: 0.5, texture: 'none' },
+            grounded: false,
+            physics: { bodyType: 'dynamic', mass: 0.6, friction: 0.5, restitution: 0.1 },
+          },
+          {
+            name: 'Domino_2',
+            type: 'box',
+            pos: [0.65, 0.7, 0],
+            rot: [0, 0, 0],
+            scale: [0.25, 1.2, 0.6],
+            material: { colorHex: '#f59e0b', metalness: 0.1, roughness: 0.5, texture: 'none' },
+            grounded: false,
+            physics: { bodyType: 'dynamic', mass: 0.6, friction: 0.5, restitution: 0.1 },
+          },
+          {
+            name: 'Domino_3',
+            type: 'box',
+            pos: [1.3, 0.7, 0],
+            rot: [0, 0, 0],
+            scale: [0.25, 1.2, 0.6],
+            material: { colorHex: '#22c55e', metalness: 0.1, roughness: 0.5, texture: 'none' },
+            grounded: false,
+            physics: { bodyType: 'dynamic', mass: 0.6, friction: 0.5, restitution: 0.1 },
+          },
+        ],
+      }),
+      'domino chain',
+      33
+    );
+
+    const resolved = resolveCollisionFreeLayout(dominoScene, 33);
+    assert.equal(resolved.overlapsResolved, 0);
+    assert.equal(resolved.objects[0].pos[0], 0);
+    assert.equal(resolved.objects[1].pos[0], 0.65);
+    assert.equal(resolved.objects[2].pos[0], 1.3);
+  });
+
+  it('keeps simple rawPrompt distinct from wrapped schema prompt complexity', () => {
+    const rawSimple = 'a single red cube';
+    const wrappedSimple = buildGemini3DScenePrompt(rawSimple, 'image', 101);
+    assert.equal(analyzeSceneComplexity(rawSimple).tier, 'simple');
+    assert.notEqual(
+      analyzeSceneComplexity(wrappedSimple).tier,
+      'simple',
+      'Wrapped schema prompt inflates complexity; server must receive rawPrompt'
+    );
+
+    const rawUltra =
+      'Ultra-complex medieval fantasy harbor metropolis at sunset with towering lighthouse, stone citadel, arched bridge, pine forest, moored wooden ships, floating airships, flying dragon, vanguard knight, wolf warrior, ancient treant, market stalls, glowing lanterns, mountains, and dynamic physics crates';
+    const ultraComplexity = analyzeSceneComplexity(rawUltra);
+    assert.equal(ultraComplexity.tier, 'ultra_complex');
+    assert.ok(ultraComplexity.timeoutMs >= 75_000);
+    assert.ok(buildGemini3DScenePrompt(rawUltra, 'image', 202).includes('ULTRA-COMPLEX'));
   });
 });

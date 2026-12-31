@@ -6,6 +6,7 @@ import {
   getScenarioSpawnSpecs,
   GRAVITY_PRESETS,
   inferDefaultColliderShape,
+  inferPhysicsChemMaterial,
   PHYSICS_FLOOR_Y,
   PhysicsPlaygroundEngine,
 } from './physicsPlaygroundEngine';
@@ -181,3 +182,71 @@ test('Rapier3D ImpulseJoints swing pendulum bob and arena walls/timeScale work c
   (childB.material as THREE.Material).dispose();
   engine.dispose();
 });
+
+test('inferPhysicsChemMaterial classifies materials accurately', () => {
+  assert.equal(inferPhysicsChemMaterial('Steel_Girder'), 'metal');
+  assert.equal(inferPhysicsChemMaterial('Ancient_Oak_Crate'), 'wood');
+  assert.equal(inferPhysicsChemMaterial('Wild_Grass_Patch'), 'grass');
+  assert.equal(inferPhysicsChemMaterial('River_Water_Pool'), 'water');
+  assert.equal(inferPhysicsChemMaterial('Glacier_Ice_Slab'), 'ice');
+  assert.equal(inferPhysicsChemMaterial('Granite_Pillar'), 'stone');
+});
+
+test('PhysicsPlaygroundEngine elemental chemistry and weather friction work across Rapier bodies', async () => {
+  const engine = new PhysicsPlaygroundEngine();
+  await engine.ensureInitialized();
+
+  const woodBox = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), new THREE.MeshStandardMaterial());
+  woodBox.name = 'Oak_Wood_Crate';
+  woodBox.position.set(0, PHYSICS_FLOOR_Y + 0.25, -1.0);
+
+  const farMetal = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), new THREE.MeshStandardMaterial());
+  farMetal.name = 'Iron_Metal_Anvil';
+  // Distance from origin (0, floorY+1.0, -1.0) is ~14m — outside default 12m radius, inside 1.65x rain-boosted 19.8m radius
+  farMetal.position.set(14.0, PHYSICS_FLOOR_Y + 0.25, -1.0);
+
+  engine.registerObject('wood_1', woodBox, { bodyType: 'dynamic', shape: 'cuboid', mass: 1.0, friction: 0.7 });
+  engine.registerObject('metal_1', farMetal, { bodyType: 'dynamic', shape: 'cuboid', mass: 2.0, friction: 0.5 });
+
+  // Fire ignites wood in clear weather
+  const fireRes = engine.triggerElementalImpulse('fire');
+  assert.ok(fireRes.affected >= 1);
+  assert.equal(engine.getChemistryCounts().burning, 1);
+
+  // Wind pushes dynamic burning wood with thermal lift
+  const windRes = engine.triggerElementalImpulse('wind');
+  assert.ok(windRes.affected >= 1);
+  assert.ok(windRes.summary.includes('thermal lift'));
+
+  // Dry lightning misses farMetal at 14m (default radius 12m)
+  const dryShock = engine.triggerElementalImpulse('lightning');
+  assert.equal(dryShock.affected, 0);
+
+  // Rain extinguishes fire, lowers friction, and boosts lightning range so farMetal gets shocked
+  const rainMsg = engine.setWeatherMode('rain');
+  assert.equal(engine.getWeatherMode(), 'rain');
+  assert.equal(engine.getChemistryCounts().burning, 0);
+  assert.equal(engine.getChemistryCounts().wet, 2);
+  assert.ok(rainMsg.includes('extinguished 1'));
+  const woodFriction = engine.getRecord('wood_1')?.collider?.friction() ?? 1;
+  assert.ok(woodFriction < 0.7, `Expected rain to lower wood friction below 0.7, got ${woodFriction}`);
+
+  const rainShock = engine.triggerElementalImpulse('lightning');
+  assert.ok(rainShock.affected >= 2, 'Expected rain-boosted lightning to hit wet wood and distant metal');
+  assert.ok(rainShock.summary.includes('rain-boosted'));
+  assert.equal(engine.getChemistryCounts().electrified, 2);
+
+  // Frost chills/freezes bodies and drops friction to 0.08
+  const frostRes = engine.triggerElementalImpulse('frost');
+  assert.ok(frostRes.affected >= 1);
+  assert.equal(engine.getChemistryCounts().frozen, 1);
+  const frozenFriction = engine.getRecord('wood_1')?.collider?.friction() ?? 1;
+  assert.ok(Math.abs(frozenFriction - 0.08) < 1e-4, `Expected frost friction 0.08, got ${frozenFriction}`);
+
+  woodBox.geometry.dispose();
+  (woodBox.material as THREE.Material).dispose();
+  farMetal.geometry.dispose();
+  (farMetal.material as THREE.Material).dispose();
+  engine.dispose();
+});
+

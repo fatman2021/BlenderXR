@@ -10,13 +10,102 @@ import {
   type V56StudioKind,
 } from './relicRoadsV56Engine';
 import type { SimulatorEngineMode } from './redstoneLabView';
-import type { WorkspaceMode } from './types';
 
 export interface CliRedstoneResolution {
   matched: boolean;
   moduleId?: SimulatorEngineMode;
   label?: string;
 }
+
+export interface RedstoneOverworldDistrictItem {
+  moduleId: SimulatorEngineMode;
+  title: string;
+  desc: string;
+  primary?: boolean;
+}
+
+export const REDSTONE_CLI_HINT_TEXT =
+  'REDSTONE OVERWORLD CLI: Type MINECRAFT, REDSTONE, ENDLESS, ROBLOX, WORCESTER, OVERWORLD, MERCHANTS, RELIC, RELIC56, ODYSSEY, SIGNALWORKS, or CORE to open Redstone Lab cleanly.';
+
+export const REDSTONE_OVERWORLD_DISTRICTS: readonly RedstoneOverworldDistrictItem[] = [
+  {
+    moduleId: 'minecraft',
+    title: 'MC 1.21 Overworld',
+    desc: 'Level & Redstone Editors · Unified Hub',
+    primary: true,
+  },
+  {
+    moduleId: 'merchants_journey',
+    title: "Merchant's Journey",
+    desc: 'Open World · Atelier · Forge · Vespera',
+    primary: true,
+  },
+  {
+    moduleId: 'relic_roads_v56',
+    title: 'Relic Roads v56',
+    desc: '150 Levels · 12 Guilds · Road Time',
+    primary: true,
+  },
+  {
+    moduleId: 'relic_roads',
+    title: 'Relic Roads Classic',
+    desc: 'Caravanserai · Outfitter 3D Sync',
+  },
+  {
+    moduleId: 'robot_odyssey',
+    title: 'Robot Odyssey',
+    desc: 'Apple //e Lab · Sewer · Skyway + 3D PCB',
+  },
+  {
+    moduleId: 'hybrid_endless',
+    title: 'Endless 2D-3D World',
+    desc: 'Infinite MC 3D + 2D Odyssey Underworld',
+  },
+  {
+    moduleId: 'roblox',
+    title: 'Roblox Studio & Obby',
+    desc: 'DataModel Explorer · Constraints · Luau',
+  },
+  {
+    moduleId: 'redstone_voxel',
+    title: 'Volumetric Redstone',
+    desc: 'Copper Bulb · Crafter · Java QC',
+  },
+  {
+    moduleId: 'hybrid_game',
+    title: 'Tri-Realm Arena',
+    desc: 'Turret Defense · Upgrades · RF Bridge',
+  },
+  {
+    moduleId: 'worcester_walkthrough',
+    title: 'Worcester Datacenter',
+    desc: 'MSLR Exascale Reactor & Aquaponics',
+  },
+  {
+    moduleId: 'unified',
+    title: 'Full Unified Overworld',
+    desc: 'All Districts Lockstep Overview',
+  },
+];
+
+export type OverworldGeoExportId =
+  | 'merchant_atelier'
+  | 'merchant_forge'
+  | 'v56_atelier'
+  | 'v56_forge'
+  | 'classic_blade';
+
+export const OVERWORLD_GEO_EXPORTS: ReadonlyArray<{
+  id: OverworldGeoExportId;
+  label: string;
+  desc: string;
+}> = [
+  { id: 'merchant_atelier', label: 'Merchant Atelier Geo', desc: 'Read-only Blender/Cycles script' },
+  { id: 'merchant_forge', label: 'Merchant Forge Geo', desc: 'Read-only Blender/Cycles script' },
+  { id: 'v56_atelier', label: 'v56 Atelier Mesh', desc: 'RR_MESH_V1 read-only script' },
+  { id: 'v56_forge', label: 'v56 Forge Mesh', desc: 'RR_MESH_V1 read-only script' },
+  { id: 'classic_blade', label: 'Classic Outfitter', desc: 'Blade/Ward read-only script' },
+];
 
 export function resolveCliRedstoneCommand(rawCmd: string): CliRedstoneResolution {
   const token = rawCmd.trim().toUpperCase().replace(/\s+/g, '_');
@@ -145,307 +234,3 @@ export const TAB_SOURCE_LABELS: Record<string, string> = {
   physics_playground: 'Physics Tab',
   worcester: 'Worcester Campus',
 };
-
-export interface RedstoneTabBridgeHost {
-  openRedstoneDistrict: (sourceWs: WorkspaceMode, moduleId: SimulatorEngineMode) => void;
-  openWorkshopInBlenderXR: (kind: WorkshopKind) => void;
-  openRelicV56WorkshopInBlenderXR?: (kind: V56StudioKind) => void;
-  openRelicClassicWorkshopInBlenderXR?: (slot: 'blade' | 'pack' | 'ward') => void;
-  addOptInComfySignalworksNode: () => void;
-  exportOptInBlendwrightScript: (kind: WorkshopKind) => void;
-  exportOptInRelicV56Script?: (kind: V56StudioKind) => void;
-  exportOptInClassicScript?: (slot: 'blade' | 'pack' | 'ward') => void;
-  spawnOptInPhysicsTradeCrates: () => void;
-  appendMainframeHint: (text: string) => void;
-}
-
-const DISTRICT_ITEMS: Array<{
-  moduleId: SimulatorEngineMode;
-  title: string;
-  desc: string;
-  primary?: boolean;
-}> = [
-  {
-    moduleId: 'minecraft',
-    title: 'MC 1.21 Overworld',
-    desc: 'Level & Redstone Editors · Unified Hub',
-    primary: true,
-  },
-  {
-    moduleId: 'merchants_journey',
-    title: "Merchant's Journey",
-    desc: 'Open World · Atelier · Forge · Vespera',
-    primary: true,
-  },
-  {
-    moduleId: 'relic_roads_v56',
-    title: 'Relic Roads v56',
-    desc: '150 Levels · 12 Guilds · Road Time',
-    primary: true,
-  },
-  {
-    moduleId: 'relic_roads',
-    title: 'Relic Roads Classic',
-    desc: 'Caravanserai · Outfitter 3D Sync',
-  },
-  {
-    moduleId: 'robot_odyssey',
-    title: 'Robot Odyssey',
-    desc: 'Apple //e Lab · Sewer · Skyway + 3D PCB',
-  },
-  {
-    moduleId: 'hybrid_endless',
-    title: 'Endless 2D-3D World',
-    desc: 'Infinite MC 3D + 2D Odyssey Underworld',
-  },
-  {
-    moduleId: 'roblox',
-    title: 'Roblox Studio & Obby',
-    desc: 'DataModel Explorer · Constraints · Luau',
-  },
-  {
-    moduleId: 'redstone_voxel',
-    title: 'Volumetric Redstone',
-    desc: 'Copper Bulb · Crafter · Java QC',
-  },
-  {
-    moduleId: 'hybrid_game',
-    title: 'Tri-Realm Arena',
-    desc: 'Turret Defense · Upgrades · RF Bridge',
-  },
-  {
-    moduleId: 'worcester_walkthrough',
-    title: 'Worcester Datacenter',
-    desc: 'MSLR Exascale Reactor & Aquaponics',
-  },
-  {
-    moduleId: 'unified',
-    title: 'Full Unified Overworld',
-    desc: 'All Districts Lockstep Overview',
-  },
-];
-
-function esc(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-export class RedstoneTabBridge {
-  private readonly host: RedstoneTabBridgeHost;
-  private drawerEl: HTMLElement | null = null;
-  private isOpen = false;
-  private currentSourceWs: WorkspaceMode = 'layout';
-
-  constructor(host: RedstoneTabBridgeHost) {
-    this.host = host;
-  }
-
-  public toggleDrawer(sourceWs: WorkspaceMode): void {
-    if (this.isOpen && this.currentSourceWs === sourceWs) {
-      this.closeDrawer();
-    } else {
-      this.openDrawer(sourceWs);
-    }
-  }
-
-  public openDrawer(sourceWs: WorkspaceMode): void {
-    this.currentSourceWs = sourceWs;
-    this.isOpen = true;
-    this.renderDrawer();
-  }
-
-  public closeDrawer(): void {
-    this.isOpen = false;
-    if (this.drawerEl) {
-      this.drawerEl.classList.add('hidden');
-    }
-  }
-
-  private renderDrawer(): void {
-    if (!this.drawerEl) {
-      this.drawerEl = document.createElement('aside');
-      this.drawerEl.id = 'rs-tab-bridge-drawer';
-      this.drawerEl.className = 'rs-tab-bridge-drawer hidden';
-      document.body.appendChild(this.drawerEl);
-    }
-
-    if (!this.isOpen) {
-      this.drawerEl.classList.add('hidden');
-      return;
-    }
-
-    const sourceLabel = TAB_SOURCE_LABELS[this.currentSourceWs] || 'Studio Tab';
-    let optInHtml = '';
-    if (this.currentSourceWs === 'comfy') {
-      optInHtml = `
-        <button type="button" class="rs-tab-bridge-btn" id="btn-rs-bridge-comfy-node">
-          <strong>+ Add Signalworks Comfy Node</strong><br/>
-          <span>Explicit opt-in: does not modify existing nodes or chains</span>
-        </button>
-      `;
-    } else if (this.currentSourceWs === 'raytracer') {
-      optInHtml = `
-        <button type="button" class="rs-tab-bridge-btn" id="btn-rs-bridge-ray-atelier">
-          <strong>Export Merchant Atelier Geo</strong><br/>
-          <span>Read-only Blender/Cycles script</span>
-        </button>
-        <button type="button" class="rs-tab-bridge-btn" id="btn-rs-bridge-ray-forge">
-          <strong>Export Merchant Forge Geo</strong><br/>
-          <span>Read-only Blender/Cycles script</span>
-        </button>
-        <button type="button" class="rs-tab-bridge-btn" id="btn-rs-bridge-ray-v56-atelier">
-          <strong>Export v56 Atelier Mesh</strong><br/>
-          <span>RR_MESH_V1 read-only script</span>
-        </button>
-        <button type="button" class="rs-tab-bridge-btn" id="btn-rs-bridge-ray-v56-forge">
-          <strong>Export v56 Forge Mesh</strong><br/>
-          <span>RR_MESH_V1 read-only script</span>
-        </button>
-        <button type="button" class="rs-tab-bridge-btn" id="btn-rs-bridge-ray-classic">
-          <strong>Export Classic Outfitter</strong><br/>
-          <span>Blade/Ward read-only script</span>
-        </button>
-      `;
-    } else if (this.currentSourceWs === 'physics_playground') {
-      optInHtml = `
-        <button type="button" class="rs-tab-bridge-btn" id="btn-rs-bridge-phys-crates">
-          <strong>Spawn Standalone Trade Crates</strong><br/>
-          <span>Adds Rapier test boxes only — zero impact on Merchant or v56 saves</span>
-        </button>
-      `;
-    } else if (this.currentSourceWs === 'mainframe') {
-      optInHtml = `
-        <button type="button" class="rs-tab-bridge-btn" id="btn-rs-bridge-crt-guide">
-          <strong>Print Redstone CLI Verbs</strong><br/>
-          <span>Lists MINECRAFT / ENDLESS / ROBLOX / MERCHANTS / RELIC / RELIC56 / ODYSSEY</span>
-        </button>
-      `;
-    } else {
-      optInHtml = `
-        <button type="button" class="rs-tab-bridge-btn" id="btn-rs-bridge-3d-atelier">
-          <strong>Edit Merchant Atelier in 3D</strong><br/>
-          <span>Blue Blendwright Gear</span>
-        </button>
-        <button type="button" class="rs-tab-bridge-btn" id="btn-rs-bridge-3d-forge">
-          <strong>Edit Merchant Forge in 3D</strong><br/>
-          <span>Orange Blendwright Weapons</span>
-        </button>
-        <button type="button" class="rs-tab-bridge-btn" id="btn-rs-bridge-3d-v56-atelier">
-          <strong>Edit v56 Atelier in 3D</strong><br/>
-          <span>12 Guilds · RR_MESH_V1</span>
-        </button>
-        <button type="button" class="rs-tab-bridge-btn" id="btn-rs-bridge-3d-v56-forge">
-          <strong>Edit v56 Forge in 3D</strong><br/>
-          <span>Historical 6-Step Hearth</span>
-        </button>
-        <button type="button" class="rs-tab-bridge-btn" id="btn-rs-bridge-3d-classic-blade">
-          <strong>Edit Classic Outfitter 3D</strong><br/>
-          <span>Rustam Blade, Pack &amp; Ward</span>
-        </button>
-      `;
-    }
-
-    const useTwoColOptIn =
-      this.currentSourceWs === 'raytracer' ||
-      (!['comfy', 'physics_playground', 'mainframe'].includes(this.currentSourceWs));
-
-    this.drawerEl.className = 'rs-tab-bridge-drawer';
-    this.drawerEl.innerHTML = `
-      <div class="rs-tab-bridge-head">
-        <span>Redstone Lab Overworld Access</span>
-        <button type="button" class="rs-sim-icon-btn" id="btn-rs-bridge-close" title="Close">&times;</button>
-      </div>
-      <div class="rs-tab-bridge-sub">
-        From <strong>${esc(sourceLabel)}</strong> — isolated navigation (zero cross-contamination).
-        Clicking a district opens Redstone Lab with a <strong>&hookleftarrow; Return to ${esc(sourceLabel)}</strong> button.
-      </div>
-      <div class="rs-tab-bridge-grid">
-        ${DISTRICT_ITEMS.map(
-          (item) => `
-            <button type="button" class="rs-tab-bridge-btn ${item.primary ? 'primary' : ''}" data-rs-bridge-dist="${item.moduleId}">
-              <div>${esc(item.title)}</div>
-              <div style="font-size:9.5px; opacity:0.8; margin-top:2px;">${esc(item.desc)}</div>
-            </button>
-          `
-        ).join('')}
-      </div>
-      <div style="border-top:1px solid #2c3547; padding-top:7px;">
-        <div style="font-size:10px; font-weight:700; color:#94a3b8; text-transform:uppercase; margin-bottom:5px;">
-          Explicit Opt-In (${esc(sourceLabel)})
-        </div>
-        <div class="rs-tab-bridge-grid" style="${useTwoColOptIn ? '' : 'grid-template-columns:1fr;'}">
-          ${optInHtml}
-        </div>
-      </div>
-    `;
-
-    this.drawerEl.querySelector('#btn-rs-bridge-close')?.addEventListener('click', () => this.closeDrawer());
-
-    this.drawerEl.querySelectorAll<HTMLElement>('[data-rs-bridge-dist]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const mod = btn.dataset.rsBridgeDist as SimulatorEngineMode;
-        this.closeDrawer();
-        this.host.openRedstoneDistrict(this.currentSourceWs, mod);
-      });
-    });
-
-    this.drawerEl.querySelector('#btn-rs-bridge-comfy-node')?.addEventListener('click', () => {
-      this.host.addOptInComfySignalworksNode();
-      this.closeDrawer();
-    });
-    this.drawerEl.querySelector('#btn-rs-bridge-ray-atelier')?.addEventListener('click', () => {
-      this.host.exportOptInBlendwrightScript('atelier');
-      this.closeDrawer();
-    });
-    this.drawerEl.querySelector('#btn-rs-bridge-ray-forge')?.addEventListener('click', () => {
-      this.host.exportOptInBlendwrightScript('forge');
-      this.closeDrawer();
-    });
-    this.drawerEl.querySelector('#btn-rs-bridge-ray-v56-atelier')?.addEventListener('click', () => {
-      this.host.exportOptInRelicV56Script?.('workshop');
-      this.closeDrawer();
-    });
-    this.drawerEl.querySelector('#btn-rs-bridge-ray-v56-forge')?.addEventListener('click', () => {
-      this.host.exportOptInRelicV56Script?.('forge');
-      this.closeDrawer();
-    });
-    this.drawerEl.querySelector('#btn-rs-bridge-ray-classic')?.addEventListener('click', () => {
-      this.host.exportOptInClassicScript?.('blade');
-      this.closeDrawer();
-    });
-    this.drawerEl.querySelector('#btn-rs-bridge-phys-crates')?.addEventListener('click', () => {
-      this.host.spawnOptInPhysicsTradeCrates();
-      this.closeDrawer();
-    });
-    this.drawerEl.querySelector('#btn-rs-bridge-crt-guide')?.addEventListener('click', () => {
-      this.host.appendMainframeHint(
-        'REDSTONE OVERWORLD CLI: Type MINECRAFT, REDSTONE, ENDLESS, ROBLOX, WORCESTER, OVERWORLD, MERCHANTS, RELIC, RELIC56, ODYSSEY, SIGNALWORKS, or CORE to open Redstone Lab cleanly.'
-      );
-      this.closeDrawer();
-    });
-    this.drawerEl.querySelector('#btn-rs-bridge-3d-atelier')?.addEventListener('click', () => {
-      this.closeDrawer();
-      this.host.openWorkshopInBlenderXR('atelier');
-    });
-    this.drawerEl.querySelector('#btn-rs-bridge-3d-forge')?.addEventListener('click', () => {
-      this.closeDrawer();
-      this.host.openWorkshopInBlenderXR('forge');
-    });
-    this.drawerEl.querySelector('#btn-rs-bridge-3d-v56-atelier')?.addEventListener('click', () => {
-      this.closeDrawer();
-      this.host.openRelicV56WorkshopInBlenderXR?.('workshop');
-    });
-    this.drawerEl.querySelector('#btn-rs-bridge-3d-v56-forge')?.addEventListener('click', () => {
-      this.closeDrawer();
-      this.host.openRelicV56WorkshopInBlenderXR?.('forge');
-    });
-    this.drawerEl.querySelector('#btn-rs-bridge-3d-classic-blade')?.addEventListener('click', () => {
-      this.closeDrawer();
-      this.host.openRelicClassicWorkshopInBlenderXR?.('blade');
-    });
-  }
-}
-

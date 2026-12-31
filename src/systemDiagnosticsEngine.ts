@@ -8,6 +8,12 @@ import { WORLD_LOOT_META } from './worldLootDrops';
 import { RETRO_THEMES } from './retroCompositor';
 import { IMAGEN_FRAMES_PER_MIN, MIN_VIDEO_FPS, MIN_VIDEO_SECONDS } from './videoPipeline';
 import { CHARACTER_BUILDS, OPEN_ZONE_APPROACHES } from './aaaSystemsEngine';
+import {
+  ENGINE_TARGET_PROFILES,
+  FROZEN_STORY_VIGNETTES,
+  HANDCRAFTED_VILLAGE_ROSTER,
+  TIMELINE_ERAS,
+} from './aaa2027Engine';
 import { AI_FORMAT_LIST } from './aiContentEngine';
 
 export type RlcDampingRegime = 'underdamped' | 'critically_damped' | 'overdamped';
@@ -223,10 +229,10 @@ export function buildSystemHealthSnapshot(inputs: SystemHealthInputs = {}): Syst
     },
     {
       id: 'redstone_overworld',
-      label: 'Redstone Lab & Realms',
+      label: 'Redstone Lab & Realms (System-Wide)',
       domain: 'simulator',
       ready: true,
-      summary: `Active module: ${inputs.redstoneModule || 'minecraft_lab'} · Minecraft 1.21, Roblox, Relic Roads, Merchant's Journey`,
+      summary: `Active module: ${inputs.redstoneModule || 'minecraft_lab'} · All 11 districts & 5 3D workshops folded into View/Add menus, Mainframe CLI/RS CLI chip, ComfyUI (+ Signalworks Bus), Raytracer, Scripting, Worcester & Physics Playground`,
     },
     {
       id: 'werkkzeug_procedural',
@@ -251,10 +257,10 @@ export function buildSystemHealthSnapshot(inputs: SystemHealthInputs = {}): Syst
     },
     {
       id: 'aaa_systems_engine',
-      label: 'Modern AAA Systemic Gameplay',
+      label: 'Systemic Gameplay & Physics Architecture',
       domain: 'game',
       ready: true,
-      summary: `${Object.keys(OPEN_ZONE_APPROACHES).length} open-zone approaches · ${Object.keys(CHARACTER_BUILDS).length} live builds · reactive weather/alerts, non-QTE bosses, spatial audio & adaptive UX`,
+      summary: `${Object.keys(OPEN_ZONE_APPROACHES).length} approaches · ${Object.keys(CHARACTER_BUILDS).length} builds · ${HANDCRAFTED_VILLAGE_ROSTER.length} reactive villagers · ${TIMELINE_ERAS.length} eras (50yr) · ${FROZEN_STORY_VIGNETTES.length} vignettes · ${Object.keys(ENGINE_TARGET_PROFILES).length} engine targets · elemental chemistry & weather friction, vertical combat, CTB turn queues, node-board progression & airship traversal`,
     },
     {
       id: 'ai_content_studio',
@@ -262,6 +268,20 @@ export function buildSystemHealthSnapshot(inputs: SystemHealthInputs = {}): Syst
       domain: 'languages',
       ready: true,
       summary: `${AI_FORMAT_LIST.length} formats · Create / Edit / Merge / Download / Execute inline in Scripting, Mainframe & CRT, ComfyUI Graph, Raytracer & Scripts, Worcester Exascale, Redstone Lab & Physics Playground`,
+    },
+    {
+      id: 'unified_simulation_parity',
+      label: 'System-Wide Redstone & Physics Integration',
+      domain: 'simulator',
+      ready: true,
+      summary: '6 example scenes in Add menu & Physics Playground · 4 bridge scripts in Scripting/Raytracer/Mainframe · ComfyUI & Shader graphs · 53-block Redstone bridge (incl. Step +4) · Redstone 0–15 coupled Blender Sims · Classical & Quantum quick benchmark exporters',
+    },
+    {
+      id: 'webxr_stage_simulation',
+      label: 'WebXR Stage & Systemic Chemistry (System-Wide)',
+      domain: 'graphics',
+      ready: true,
+      summary: 'Folded natively into View menu, Properties → World inspector, Physics Playground, Mainframe CRT XR CLI, ComfyUI (+ XR Stage), Raytracer (Gen XR Stage), Scripting templates, Worcester Exascale & live 3D chemistry rig',
     },
     {
       id: 'video_pipeline_apollo',

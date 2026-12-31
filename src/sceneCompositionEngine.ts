@@ -90,6 +90,8 @@ export function resolveCollisionFreeLayout(
   for (let i = 0; i < objects.length; i++) {
     const o = objects[i];
     if (BACKDROP_SKIP_TYPES.has(String(o.type))) continue;
+    // Preserve exact authored coordinates for explicit rigid-body physics setups (domino lines, stacks, cradles)
+    if (o.physics) continue;
     // Skip elevated flyers from colliding with grounded entities below
     if (o.pos[1] >= 1.65) continue;
     // Only separate entities within the central interactive stage

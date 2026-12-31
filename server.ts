@@ -23,6 +23,7 @@ import {
 
 const GEMINI_CONTENT_MODEL = 'gemini-3.5-flash-lite';
 const MAX_AI_PROMPT_LEN = 32_000;
+const MAX_AI_SCENE_PROMPT_LEN = 48_000;
 const MAX_AI_CONTENT_LEN = 600_000;
 const MAX_AI_REQ_PER_MIN = 20;
 const GEMINI_TIMEOUT_MS = 75_000;
@@ -1005,20 +1006,27 @@ async function startServer(): Promise<void> {
       res.status(429).json({ error: 'AI scene rate limit reached. Please retry shortly.' });
       return;
     }
-    const body = (req.body ?? {}) as { prompt?: unknown; mediaKind?: unknown; seed?: unknown };
+    const body = (req.body ?? {}) as { prompt?: unknown; rawPrompt?: unknown; mediaKind?: unknown; seed?: unknown };
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
-    if (!prompt || prompt.length > MAX_AI_PROMPT_LEN) {
-      res.status(400).json({ error: `"prompt" must be a non-empty string up to ${MAX_AI_PROMPT_LEN} chars.` });
+    if (!prompt || prompt.length > MAX_AI_SCENE_PROMPT_LEN) {
+      res.status(400).json({ error: `"prompt" must be a non-empty string up to ${MAX_AI_SCENE_PROMPT_LEN} chars.` });
       return;
     }
+    const rawPrompt = typeof body.rawPrompt === 'string' ? body.rawPrompt.trim() : '';
+    const userPrompt = rawPrompt ? rawPrompt.slice(0, MAX_AI_PROMPT_LEN) : prompt;
     const rawSeed = typeof body.seed === 'number' && Number.isFinite(body.seed) && body.seed > 0 ? Math.floor(body.seed) : undefined;
     const mediaKind = body.mediaKind === 'video' ? 'video' : 'image';
-    const complexity = analyzeSceneComplexity(prompt);
+    const complexity = analyzeSceneComplexity(userPrompt);
+    const typeVocabulary =
+      'Allowed object types — primitives: box, sphere, cylinder, cone, torus, torus_knot, capsule, plane, icosahedron, ring, dodecahedron; composites: tree, pine_tree, cherry_tree, palm_tree, ancient_tree, wildflower_patch, glowing_mushroom, building, house, column, arch, bridge, dome, lighthouse, water_tower, altar, mountain, rock, coral_reef, lamp_post, gothic_lantern, vehicle, flying_car, airship, robot, clockwork_gear, reactor, biotech_pod, crystal, prism_crystal, portal_ring, dna_helix, mystic_statue, citrus_sculpture, table, chair, wheel, planet, cloud, black_hole, wormhole, fish_school, jellyfish, butterfly_swarm; living entities (natural & anthropomorphic): player_character, enemy_character, npc_character, animated_plant, anthro_plant, animated_animal, anthro_animal, animated_mineral, anthro_mineral, mythical_creature, anthro_mythical.';
     const systemInstruction = [
       'You are a Principal Technical Artist, Cinematographer, and Physics Simulation Architect inside Blender XR Studio.',
       'Stage subjects clearly with staggered non-overlapping footprints, frame them inside the lens frustum, pair warm key lighting with cool hemisphere fill for crisp shadows, and vary PBR roughness/metalness/transmission/clearcoat across adjacent surfaces.',
+      'For rich or multi-subject scenes, favor dense handcrafted environmental storytelling vignettes, vertical/multi-tier staging, and weather- or era-appropriate color grading (never apply extra clutter to simple single-object prompts).',
       'Convert the user prompt (from a single simple primitive to an ultra-complex multi-subject scene or rigid-body simulation) into a single valid JSON object matching the full SceneDescription3D PBR schema.',
-      'Include sky, fog, ground, lighting, camera, optics, and optional per-object physics hints ({bodyType:"dynamic"|"fixed",mass,friction,restitution}).',
+      'Include sky, fog, ground, lighting, camera, optics, and material-accurate per-object physics hints ({bodyType:"dynamic"|"fixed",mass,friction,restitution}): wood/grass flammable medium friction (0.55–0.7), metal conductive dense (0.35–0.45), ice/wet glass slick low friction (0.08–0.18), stone/architecture heavy fixed anchors (0.75–0.9).',
+      'Prefer matching composite and living-entity types over bare cubes/cones/cylinders/spheres whenever the prompt names landmarks, vegetation, vehicles, creatures, or characters. Use repeatCount and repeatSpread for dense clusters up to 160 total instances.',
+      typeVocabulary,
       complexity.targetHint,
       'Return ONLY the raw compact JSON object with zero markdown fences and zero conversational preamble.',
     ].join(' ');
@@ -1052,7 +1060,7 @@ async function startServer(): Promise<void> {
       }
       const content = stripMarkdownCodeFence(result.text, 'json');
       res.status(200).json({
-        title: prompt.slice(0, 140).trim(),
+        title: userPrompt.slice(0, 140).trim(),
         mediaKind,
         format: 'json',
         complexityTier: complexity.tier,

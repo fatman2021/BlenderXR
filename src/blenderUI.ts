@@ -50,18 +50,22 @@ import type { RelicRoadsV56Overlay } from './relicRoadsV56Overlay';
 import type { ClassicGearSlot } from './relicRoadsEngine';
 import type { RelicRoadsOverlay } from './relicRoadsOverlay';
 import {
-  RedstoneTabBridge,
+  OVERWORLD_GEO_EXPORTS,
+  REDSTONE_CLI_HINT_TEXT,
+  REDSTONE_OVERWORLD_DISTRICTS,
   TAB_SOURCE_LABELS,
   buildBlendwrightRaytracerScript,
   buildClassicOutfitterRaytracerScript,
   buildRelicV56RaytracerScript,
   resolveCliRedstoneCommand,
+  type OverworldGeoExportId,
 } from './redstoneTabBridge';
-import { UniversalLabDrawer } from './universalLabDrawer';
 import {
   UNIFIED_COMFY_GRAPHS,
+  UNIFIED_EXAMPLE_SCENES,
   UNIFIED_EXAMPLE_SCRIPTS,
   UNIFIED_SHADER_GRAPHS,
+  runUnifiedQuickSolver,
 } from './studioUnifiedParity';
 import {
   WorkspacesManager,
@@ -133,6 +137,12 @@ import {
   InteractiveUserHUDState,
   XRRealityMode,
 } from './xrInteractiveMode';
+import {
+  XR_STAGE_CLI_HINT_TEXT,
+  buildXrStageScript,
+  resolveCliXrCommand,
+  type XrStagePhysicsInput,
+} from './arStudioStageModel';
 import {
   evaluateFCurveNoise,
   generateDesyncArmNoiseSeeds,
@@ -359,6 +369,8 @@ export interface BlenderUIEvents {
   onPhysicsToggleArenaWalls?: (enabled: boolean) => void;
   onPhysicsTimeScaleChange?: (scale: number) => void;
   onPhysicsWakeAll?: () => void;
+  onPhysicsWeatherChange?: (mode: 'clear' | 'rain') => void;
+  onPhysicsElementalImpulse?: (element: 'fire' | 'lightning' | 'wind' | 'frost') => void;
   onExportedMovieControl?: (action: 'toggle_play' | 'toggle_cam' | 'reset' | 'seek', value?: number) => void;
   onPostFxChange?: (patch: Partial<PostProcessingConfig>) => void;
   onPostFxPresetChange?: (preset: PostProcessingPresetId) => void;
@@ -390,6 +402,7 @@ export interface BlenderUIEvents {
   onRedstoneSyncTo3D?: () => void;
   onRedstoneExportJson?: () => void;
   onProjectPhysicsTo3D?: (title: string, points: Array<[number, number, number]>, colorHex: string) => void;
+  onMountLiveSim?: (domain: 'blender' | 'classical' | 'quantum', labId: string, externalSolver?: unknown) => void;
   onBuildExampleScene?: (sceneId: string) => { ok: boolean; summary: string };
   onMaterialShaderChange?: (patch: {
     shaderType?: EditorShaderType;
@@ -414,6 +427,7 @@ export interface BlenderUIEvents {
   onOpenRelicClassicWorkshopInBlenderXR?: (slot: ClassicGearSlot, overlay: RelicRoadsOverlay) => void;
   onActiveMaterialMutated?: () => void;
   onSpawnTradeCratesInPhysics?: () => void;
+  onGetXrStagePhysicsInput?: () => XrStagePhysicsInput;
 }
 
 export class BlenderUI {
@@ -507,8 +521,6 @@ export class BlenderUI {
   private worcesterView!: HTMLElement;
   private redstoneView!: HTMLElement;
   public redstoneLabView!: RedstoneLabView;
-  public redstoneTabBridge!: RedstoneTabBridge;
-  public universalLabDrawer!: UniversalLabDrawer;
   private redstoneReturnSourceWs: WorkspaceMode | null = null;
   private locXEl: HTMLInputElement | null = null;
   private locYEl: HTMLInputElement | null = null;
@@ -555,7 +567,7 @@ export class BlenderUI {
   private dragPayload: { kind: 'object'; objId: string; fromColId: string } | { kind: 'collection'; colId: string } | null = null;
   private transferMenuMode: 'move' | 'link' = 'move';
   private outlinerContextTarget: { kind: 'empty' } | { kind: 'collection'; colId: string } | { kind: 'object'; objId: string; colId: string } | null = null;
-  private userHidARSimPanel: boolean = false;
+
   private lastARState: ARSimulationUIState | null = null;
   private savedPreRedstoneLayout: { leftToolbar: boolean; outliner: boolean; properties: boolean } | null = null;
   private hoveredResetKey: string | null = null;
@@ -765,7 +777,7 @@ export class BlenderUI {
 
               <div class="blender-menu-item" id="menu-view-btn">
                 <span>View</span>
-                <div class="blender-dropdown-menu" id="dropdown-view">
+                <div class="blender-dropdown-menu" id="dropdown-view" style="max-height:min(78vh,580px); overflow-y:auto; min-width:255px;">
                   <div class="menu-action" id="act-frame-selected">Frame Selected <span class="menu-shortcut">Num .</span></div>
                   <div class="menu-action" id="act-frame-all">Frame All <span class="menu-shortcut">Home</span></div>
                   <div class="menu-separator"></div>
@@ -779,6 +791,43 @@ export class BlenderUI {
                   <div class="menu-action" id="act-view-left">Left <span class="menu-shortcut">Ctrl Num 3</span></div>
                   <div class="menu-separator"></div>
                   <div class="menu-action" id="act-view-ortho">Perspective / Orthographic <span class="menu-shortcut">Num 5</span></div>
+                  <div class="menu-separator"></div>
+                  <div class="menu-header">VIEWPORT REALITY (AR / VR / XR)</div>
+                  <div class="menu-action" data-menu-xr-reality="ar">AR Passthrough <span class="menu-shortcut" id="menu-xr-mark-ar">●</span></div>
+                  <div class="menu-action" data-menu-xr-reality="vr">VR Horizon Dome <span class="menu-shortcut" id="menu-xr-mark-vr"></span></div>
+                  <div class="menu-action" data-menu-xr-reality="xr">Mixed XR Studio <span class="menu-shortcut" id="menu-xr-mark-xr"></span></div>
+                  <div class="menu-action" data-menu-xr-mode="Blender">Blender Viewport Orbit</div>
+                  <div class="menu-action" data-menu-xr-mode="User">XR User (Walk &amp; Look)</div>
+                  <div class="menu-action" data-menu-xr-mode="Navigation">XR Navigation</div>
+                  <div class="menu-action" data-menu-xr-mode="Hands">XR Hands</div>
+                  <div class="menu-action" data-menu-xr-mode="PointerLock">XR Pointer Lock</div>
+                  <div class="menu-action" data-menu-xr-mode="Editor">XR Editor</div>
+                  <div class="menu-action" id="act-menu-xr-reset-pose">Reset Camera Pose <span class="menu-shortcut">R</span></div>
+                  <div class="menu-action" id="act-menu-xr-enter-ar">Launch Immersive AR</div>
+                  <div class="menu-action" id="act-menu-xr-enter-vr">Launch Immersive VR</div>
+                  <div class="menu-action hidden" id="act-menu-xr-exit">Exit Active WebXR Session</div>
+                  <div class="menu-separator"></div>
+                  <div class="menu-header">AR ROOM ENVIRONMENT</div>
+                  <div id="dropdown-webxr-envs">
+                    ${FALLBACK_AR_ENVIRONMENTS.map(
+                      (env) => `<div class="menu-action" data-menu-xr-env="${env.index}">${this.escapeHtml(env.name)}</div>`
+                    ).join('')}
+                  </div>
+                  <div class="menu-action" id="act-menu-xr-reload">Reload Active Environment</div>
+                  <div class="menu-action" id="act-menu-xr-frame">Frame Environment</div>
+                  <div class="menu-action" id="act-menu-xr-open-world">Open World &amp; XR Inspector…</div>
+                  <div class="menu-separator"></div>
+                  <div class="menu-header">STAGE WEATHER &amp; CHEMISTRY</div>
+                  <div class="menu-action" id="act-menu-xr-rain">Toggle Rain (0.45× μ · 1.65× Arc)</div>
+                  <div class="menu-action" data-menu-xr-element="fire">Trigger Fire Plume</div>
+                  <div class="menu-action" data-menu-xr-element="lightning">Trigger Lightning Arc</div>
+                  <div class="menu-action" data-menu-xr-element="wind">Trigger Wind Gust</div>
+                  <div class="menu-action" data-menu-xr-element="frost">Trigger Cryo Frost</div>
+                  <div class="menu-separator"></div>
+                  <div class="menu-header">REALMS &amp; DISTRICTS (11)</div>
+                  ${REDSTONE_OVERWORLD_DISTRICTS.map(
+                    (d) => `<div class="menu-action" data-open-overworld-district="${d.moduleId}" title="${d.desc.replace(/"/g, '&quot;')}">${d.title.replace(/&/g, '&amp;').replace(/</g, '&lt;')}${d.primary ? ' <span class="menu-shortcut">★</span>' : ''}</div>`
+                  ).join('')}
                 </div>
               </div>
 
@@ -860,6 +909,16 @@ export class BlenderUI {
                   <div class="menu-header">GUIDES &amp; HELPERS</div>
                   <div class="menu-action" data-add="grid">Floor Grid &amp; Axes</div>
                   <div class="menu-action" data-add="cursor">3D Cursor</div>
+                  <div class="menu-separator"></div>
+                  <div class="menu-header">SIMULATION &amp; REDSTONE SCENES</div>
+                  ${UNIFIED_EXAMPLE_SCENES.map((s) => `<div class="menu-action" data-add-example-scene="${s.id}" title="${s.description.replace(/"/g, '&quot;')}">${s.category}: ${s.label}</div>`).join('')}
+                  <div class="menu-separator"></div>
+                  <div class="menu-header">OVERWORLD 3D WORKSHOPS</div>
+                  <div class="menu-action" id="act-overworld-3d-atelier" title="Blue Blendwright Gear">Edit Merchant Atelier in 3D</div>
+                  <div class="menu-action" id="act-overworld-3d-forge" title="Orange Blendwright Weapons">Edit Merchant Forge in 3D</div>
+                  <div class="menu-action" id="act-overworld-3d-v56-atelier" title="12 Guilds · RR_MESH_V1">Edit v56 Atelier in 3D</div>
+                  <div class="menu-action" id="act-overworld-3d-v56-forge" title="Historical 6-Step Hearth">Edit v56 Forge in 3D</div>
+                  <div class="menu-action" id="act-overworld-3d-classic-blade" title="Rustam Blade, Pack &amp; Ward">Edit Classic Outfitter 3D</div>
                 </div>
               </div>
 
@@ -910,19 +969,8 @@ export class BlenderUI {
             </nav>
           </div>
 
-          <!-- Topbar Right: AR Quick Switch, Redstone Bridge, Mode & Shading -->
+          <!-- Topbar Right: Mode & Shading -->
           <div class="blender-topbar-right">
-            <button type="button" class="topbar-ar-pill" id="btn-topbar-redstone-bridge" title="Open Redstone Lab Overworld from Blender XR without cross-contamination">
-              <span>Overworld ↗</span>
-            </button>
-            <button type="button" class="topbar-ar-pill" id="btn-topbar-lab-creator" title="Open Universal Redstone &amp; Physics Creator from any workspace">
-              <span class="material-symbols-outlined" style="font-size:14px;">science</span>
-              <span>RS / Physics</span>
-            </button>
-            <button type="button" class="topbar-ar-pill" id="btn-topbar-ar-sim" title="Toggle AR Simulations & XR Panel">
-              <span class="material-symbols-outlined" style="font-size:14px;">view_in_ar</span>
-              <span id="topbar-ar-label">AR: Studio</span>
-            </button>
             <div class="mode-selector-wrapper">
               <select id="mode-select" class="blender-select" aria-label="Interaction Mode">
                 <option value="object">Object Mode</option>
@@ -1366,8 +1414,15 @@ export class BlenderUI {
                   <button class="crt-btn btn-action" id="btn-crt-regs">REGS (R)</button>
                   <button class="crt-btn" id="btn-crt-disasm">DISASM (U)</button>
                   <span class="crt-mf-badge" id="mainframe-scene-sync-pill" style="margin-left:auto;">3D: 3 objs · material</span>
-                  <button type="button" class="crt-btn" id="btn-mainframe-redstone-bridge" title="Access Redstone Lab Overworld without altering $C000">Overworld ↗</button>
-                  <button type="button" class="crt-btn" id="btn-mainframe-lab-creator" title="Open Universal Redstone &amp; Physics Creator">RS / Physics Lab</button>
+                  <select id="select-mainframe-xr-reality" class="crt-mf-select" aria-label="WebXR Stage Reality Mode" style="font-size:11px;" title="Sync WebXR stage reality mode without altering $C000">
+                    <option value="ar">AR</option>
+                    <option value="vr">VR</option>
+                    <option value="xr">XR</option>
+                  </select>
+                  <select id="select-mainframe-overworld-district" class="crt-mf-select" aria-label="Open Redstone Lab Overworld District" style="font-size:11px;" title="Isolated jump to Redstone Lab district without altering $C000">
+                    <option value="">Overworld…</option>
+                    ${REDSTONE_OVERWORLD_DISTRICTS.map((d) => `<option value="${d.moduleId}">${d.title.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</option>`).join('')}
+                  </select>
                   <select id="select-mainframe-export-target" class="crt-mf-select" aria-label="Export Scene Target Workspace" style="font-size:11px;">
                     <option value="blender" selected>Blender XR</option>
                     <option value="all">All Workspaces</option>
@@ -1401,6 +1456,11 @@ export class BlenderUI {
                   <button class="crt-chip" data-cmd="POKE 49232, 200">POKE 49232, 200 (Clamp)</button>
                   <button class="crt-chip" data-cmd="VARS">VARS</button>
                   <button class="crt-chip" data-cmd="RUN">RUN</button>
+                  <button class="crt-chip" data-cmd="RS STATS">RS STATS</button>
+                  <button class="crt-chip" data-cmd="QUANTUM BELL">QUANTUM BELL</button>
+                  <button class="crt-chip" data-cmd="SCENE BUILD rs_logic_lamp">BUILD RS</button>
+                  <button class="crt-chip" data-cmd="RS CLI" title="List Redstone Lab Overworld CLI verbs">RS CLI</button>
+                  <button class="crt-chip" data-cmd="XR CLI" title="List WebXR Stage &amp; Chemistry CLI verbs">XR CLI</button>
                   <button class="crt-chip" data-cmd="CLS">CLS</button>
                 </div>
 
@@ -1763,8 +1823,12 @@ READY.
                 </button>
                 <button class="dock-btn" id="btn-comfy-reset-view" style="white-space:nowrap;">Fit</button>
                 <button class="dock-btn" id="btn-comfy-reset-default" style="white-space:nowrap;">Reset</button>
-                <button class="dock-btn" id="btn-comfy-lab-creator" style="white-space:nowrap;" title="Open Universal Redstone &amp; Physics Creator">RS / Physics Lab</button>
-                <button class="dock-btn" id="btn-comfy-redstone-bridge" style="white-space:nowrap;" title="Access Redstone Lab Overworld without altering Comfy graph">Overworld ↗</button>
+                <button class="dock-btn" id="btn-comfy-add-signalworks" style="white-space:nowrap;" title="Explicit opt-in: adds a Signalworks 3x3 Matrix Bus node without modifying existing chains">+ Signalworks Bus</button>
+                <button class="dock-btn" id="btn-comfy-add-xr-node" style="white-space:nowrap;" title="Add live WebXR Stage &amp; Chemistry node reflecting active room, reality mode, and weather">+ XR Stage</button>
+                <select id="select-comfy-overworld-district" class="blender-select" aria-label="Open Redstone Lab Overworld District" style="max-width:140px; font-size:11px;" title="Isolated jump to Redstone Lab district without altering Comfy graph">
+                  <option value="">Overworld…</option>
+                  ${REDSTONE_OVERWORLD_DISTRICTS.map((d) => `<option value="${d.moduleId}">${d.title.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</option>`).join('')}
+                </select>
                 <select id="select-comfy-export-target" class="blender-select" aria-label="Export Scene Target Workspace" style="max-width:140px; font-size:11px;">
                   <option value="blender" selected>Blender XR</option>
                   <option value="all">All Workspaces</option>
@@ -1819,8 +1883,10 @@ READY.
                     <button class="dock-btn" id="btn-reset-raytrace">Reset</button>
                     <button class="dock-btn" id="btn-raytracer-save-cache" title="Capture path-traced frame into Mainframe AI Cache">Save to Cache</button>
                     <button class="dock-btn" id="btn-raytracer-download-png" title="Download current raytraced frame as PNG">Download PNG</button>
-                    <button class="dock-btn" id="btn-raytracer-lab-creator" title="Open Universal Redstone &amp; Physics Creator">RS / Physics Lab</button>
-                    <button class="dock-btn" id="btn-raytracer-redstone-bridge" title="Access Redstone Lab Overworld without altering Raytracer">Overworld ↗</button>
+                    <select id="select-raytracer-overworld-district" class="blender-select" aria-label="Open Redstone Lab Overworld District" style="max-width:140px; font-size:11px;" title="Isolated jump to Redstone Lab district without altering Raytracer">
+                      <option value="">Overworld…</option>
+                      ${REDSTONE_OVERWORLD_DISTRICTS.map((d) => `<option value="${d.moduleId}">${d.title.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</option>`).join('')}
+                    </select>
                     <select id="select-raytracer-export-target" class="blender-select" aria-label="Export Scene Target Workspace" style="max-width:140px; font-size:11px;">
                       <option value="blender" selected>Blender XR</option>
                       <option value="all">All Workspaces</option>
@@ -1862,9 +1928,14 @@ READY.
                     <button class="dock-btn" data-quick-lang="cobol">COBOL</button>
                     <button class="dock-btn" data-quick-lang="rr_cpp">RelicRoads C++20</button>
                     <select id="select-raytracer-example-script" class="blender-select" aria-label="Example Redstone and Physics Scripts" style="max-width:210px;">
-                      <option value="">-- RS / Physics Script --</option>
+                      <option value="">-- Example Script --</option>
                       ${UNIFIED_EXAMPLE_SCRIPTS.map((s) => `<option value="${s.id}">${s.name}</option>`).join('')}
                     </select>
+                    <select id="select-raytracer-export-geo" class="blender-select" aria-label="Export Read-Only Overworld Cycles Scripts" style="max-width:185px;" title="Load read-only Blender Cycles script preview for Overworld workshops">
+                      <option value="">-- Export Geo… --</option>
+                      ${OVERWORLD_GEO_EXPORTS.map((g) => `<option value="${g.id}" title="${g.desc}">${g.label}</option>`).join('')}
+                    </select>
+                    <button class="dock-btn" id="btn-raytracer-gen-xr" title="Generate Cycles metadata script synced with live WebXR stage, room, weather &amp; chemistry">Gen XR Stage</button>
                     <button class="dock-btn btn-primary" id="btn-run-raytracer-script">Run in 3D Scene</button>
                     <button class="dock-btn btn-action" id="btn-copy-script">Copy Script</button>
                   </div>
@@ -1977,7 +2048,17 @@ READY.
                   <canvas id="worcester-mini-3d-canvas" width="128" height="72" style="border-radius:4px; border:1px solid #334155; background:#141418;"></canvas>
                   <button class="dock-btn btn-primary" id="btn-worcester-sync-3d">Spawn / Sync 3D Twin</button>
                   <button class="dock-btn btn-primary" id="btn-worcester-walkthrough">Open 3D Walkthrough Sim</button>
-                  <button class="dock-btn" id="btn-worcester-lab-creator" title="Open Universal Redstone &amp; Physics Creator">RS / Physics Lab</button>
+                  <select id="select-worcester-xr-reality" class="blender-select" aria-label="Worcester WebXR Reality Mode" style="width:68px; font-size:11px;" title="Switch WebXR stage reality mode">
+                    <option value="ar">AR</option>
+                    <option value="vr">VR</option>
+                    <option value="xr">XR</option>
+                  </select>
+                  <select id="select-worcester-overworld-district" class="blender-select" aria-label="Open Redstone Lab Overworld District" style="max-width:140px; font-size:11px;" title="Isolated jump to any Redstone Lab district">
+                    <option value="">Overworld…</option>
+                    ${REDSTONE_OVERWORLD_DISTRICTS.map((d) => `<option value="${d.moduleId}">${d.title.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</option>`).join('')}
+                  </select>
+                  <button type="button" class="dock-btn" id="btn-worcester-quantum-bell" title="Run 2-qubit Bell |Φ+⟩ circuit and export animated PBR 3D scene">Bell |Φ+⟩ → 3D</button>
+                  <button type="button" class="dock-btn" id="btn-worcester-quantum-chsh" title="Run CHSH Bell inequality test and export animated PBR 3D scene">CHSH → 3D</button>
                   <select id="select-worcester-export-target" class="blender-select" aria-label="Export Scene Target Workspace" style="max-width:140px; font-size:11px;">
                     <option value="blender" selected>Blender XR</option>
                     <option value="all">All Workspaces</option>
@@ -2552,6 +2633,98 @@ READY.
                   <div class="prop-field-row"><label for="world-bg-color">Color</label><input type="color" id="world-bg-color" value="#1e1e24" class="blender-color-picker" /></div>
                   <div class="prop-field-row"><label for="world-bg-strength">Strength</label><input type="number" id="world-bg-strength" class="blender-num-input" value="1.0" min="0" max="3" step="0.1" /></div>
                   <div class="prop-field-row"><label for="world-ao-toggle">Ambient Occlusion</label><input type="checkbox" id="world-ao-toggle" checked /></div>
+
+                  <div class="prop-section-header" style="margin-top:12px;">WebXR Stage &amp; AR Environment</div>
+                  <div class="ar-sim-body" id="ar-world-panel" style="padding:0; gap:6px;">
+                    <div class="ar-env-header-row">
+                      <label class="ar-field-label" for="ar-env-select">Environment</label>
+                      <select id="ar-env-select" class="blender-select ar-compact-select" aria-label="AR Simulation Environment">
+                        ${FALLBACK_AR_ENVIRONMENTS.map(
+                          (env) => `<option value="${env.index}">${this.escapeHtml(env.name)}</option>`
+                        ).join('')}
+                      </select>
+                    </div>
+                    <div class="ar-env-grid" id="ar-env-grid">
+                      ${FALLBACK_AR_ENVIRONMENTS.map(
+                        (env, idx) =>
+                          `<button type="button" class="dock-btn ar-env-btn${idx === 0 ? ' active' : ''}" data-ar-env-idx="${env.index}" title="${this.escapeHtml(env.name)}">${this.escapeHtml(env.name)}</button>`
+                      ).join('')}
+                    </div>
+                    <div class="ar-actions-row">
+                      <button type="button" class="dock-btn" id="btn-ar-reload" title="Reload active AR simulation environment">Reload Env</button>
+                      <button type="button" class="dock-btn" id="btn-ar-frame" title="Frame AR environment in 3D viewport">Frame Env</button>
+                    </div>
+                    <div class="ar-env-header-row">
+                      <label class="ar-field-label" for="ar-control-mode-select">Sim Mode</label>
+                      <select id="ar-control-mode-select" class="blender-select ar-compact-select" aria-label="Simulator Control Mode">
+                        <option value="Blender">Blender Viewport</option>
+                        <option value="User">XR User (Walk &amp; Look)</option>
+                        <option value="Navigation">XR Navigation</option>
+                        <option value="Hands">XR Hands</option>
+                        <option value="PointerLock">XR Pointer Lock</option>
+                        <option value="Editor">XR Editor</option>
+                      </select>
+                      <button type="button" class="dock-btn ar-mini-btn" id="btn-ar-enter-user" title="Enter Interactive User Mode">User Mode</button>
+                    </div>
+                    <div class="ar-reality-row">
+                      <span class="ar-field-label">Reality</span>
+                      <div class="ar-segmented-group" id="ar-reality-group">
+                        <button type="button" class="dock-btn ar-seg-btn active" id="btn-reality-ar" data-reality-mode="ar" title="AR Passthrough Room">AR</button>
+                        <button type="button" class="dock-btn ar-seg-btn" id="btn-reality-vr" data-reality-mode="vr" title="Full VR Horizon Dome">VR</button>
+                        <button type="button" class="dock-btn ar-seg-btn" id="btn-reality-xr" data-reality-mode="xr" title="Mixed XR Studio">XR</button>
+                      </div>
+                      <button type="button" class="dock-btn ar-mini-btn" id="btn-ar-reset-pose" title="Reset Camera to Room Interior Spawn (R)">Reset Pose</button>
+                    </div>
+                    <div class="ar-webxr-row">
+                      <button type="button" class="dock-btn ar-mini-btn" id="btn-enter-ar" title="Launch WebXR Immersive AR Headset Session">Enter AR</button>
+                      <button type="button" class="dock-btn ar-mini-btn" id="btn-enter-vr" title="Launch WebXR Immersive VR Headset Session">Enter VR</button>
+                      <button type="button" class="dock-btn btn-danger ar-mini-btn hidden" id="btn-exit-xr" title="Exit active WebXR Session">Exit XR</button>
+                    </div>
+                    <div class="ar-lighting-section" id="ar-lighting-section">
+                      <label class="checkbox-row ar-check-row" for="ar-daynight-toggle">
+                        <input type="checkbox" id="ar-daynight-toggle" />
+                        <span>Day / Night Lighting</span>
+                      </label>
+                      <div class="slider-row">
+                        <label for="ar-timeofday-slider">Time of Day</label>
+                        <input type="range" id="ar-timeofday-slider" min="0" max="1" step="0.01" value="0" class="blender-slider" />
+                        <span class="val-readout" id="ar-timeofday-val">0.00</span>
+                      </div>
+                    </div>
+
+                    <div class="prop-section-header" style="margin-top:8px;">Stage Weather &amp; Chemistry</div>
+                    <label class="checkbox-row ar-check-row" for="xr-stage-weather-rain" title="Enable live rain precipitation column, wet surface friction (0.45x), and 1.65x lightning range on the WebXR stage">
+                      <input type="checkbox" id="xr-stage-weather-rain" />
+                      <span>Rain (Wet 0.45× μ · 1.65× Arc)</span>
+                    </label>
+                    <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:4px;">
+                      <button type="button" class="dock-btn ar-mini-btn" data-xr-stage-element="fire" title="Ignite flammable bodies &amp; trigger thermal ember plume">Fire</button>
+                      <button type="button" class="dock-btn ar-mini-btn" data-xr-stage-element="lightning" title="Trigger conductive arc discharge across metal &amp; wet bodies">Lightning</button>
+                      <button type="button" class="dock-btn ar-mini-btn" data-xr-stage-element="wind" title="Apply directional gust &amp; thermal lift across dynamic stage bodies">Wind</button>
+                      <button type="button" class="dock-btn ar-mini-btn" data-xr-stage-element="frost" title="Quench fire, freeze bodies &amp; drop stage friction to 0.08">Frost</button>
+                    </div>
+                    <div id="xr-stage-chem-readout" style="font-size:10px; font-family:monospace; color:#7dd3fc; line-height:1.35; background:#090d16; border:1px solid #1e293b; border-radius:4px; padding:5px 6px;">
+                      Weather: CLEAR · Temp 21.0°C | Burn:0 Shock:0 Ice:0 Wet:0
+                    </div>
+
+                    <div class="ar-xr-footer-row">
+                      <div class="ar-footer-checks">
+                        <label class="checkbox-row ar-check-row" for="ar-handphysics-toggle" title="Toggle XR Simulator Hand Physics">
+                          <input type="checkbox" id="ar-handphysics-toggle" />
+                          <span>Hand Physics</span>
+                        </label>
+                        <label class="checkbox-row ar-check-row" for="ar-touchhud-toggle" title="Show On-Screen Touchscreen Joystick & Action Pad">
+                          <input type="checkbox" id="ar-touchhud-toggle" />
+                          <span>Touch HUD</span>
+                        </label>
+                      </div>
+                      <div class="ar-footer-btns">
+                        <button type="button" class="dock-btn ar-mini-btn" id="btn-ar-instructions" title="Open XR Blocks Simulator Instructions">Help</button>
+                        <button type="button" class="dock-btn ar-mini-btn" id="btn-ar-gear" title="Toggle XR Blocks Simulator Settings Popup">XR Gear</button>
+                      </div>
+                    </div>
+                    <div class="ar-sim-status" id="ar-sim-status">Living Room · Initializing...</div>
+                  </div>
                 </div>
 
                 <!-- Tab: Object Transform (Active Default) -->
@@ -2822,7 +2995,9 @@ READY.
                     <button type="button" class="dock-btn btn-primary" id="btn-rs-place">Place Block</button>
                     <button type="button" class="dock-btn" id="btn-rs-interact">Interact / Toggle</button>
                     <button type="button" class="dock-btn" id="btn-rs-step">Step Tick +1</button>
+                    <button type="button" class="dock-btn" id="btn-rs-step4">Step +4 Ticks</button>
                     <button type="button" class="dock-btn" id="btn-rs-sync3d">Sync → 3D</button>
+                    <button type="button" class="dock-btn" id="btn-rs-open-lab">Open Redstone Lab ↗</button>
                   </div>
                   <button type="button" class="dock-btn" id="btn-rs-export" style="width:100%; margin-top:4px;">Export Blueprint JSON</button>
                   <div id="rs-status-readout" style="font-size:10px; color:#94a3b8; margin-top:4px; line-height:1.35;">
@@ -2992,7 +3167,6 @@ READY.
               </select>
               <button class="dock-btn" id="btn-node-zoom-fit">Zoom to Fit</button>
               <button class="dock-btn btn-primary" id="btn-node-compile">Compile Material</button>
-              <button class="dock-btn" id="btn-shader-lab-creator" title="Open Universal Redstone &amp; Physics Creator">RS / Physics Lab</button>
               <span class="node-hint">Drag nodes to move. Drag sockets to connect cables.</span>
             </div>
             <div class="node-canvas-container" id="node-canvas-wrapper">
@@ -3145,84 +3319,7 @@ READY.
             </div>
           </div>
 
-          <!-- FLOATING DOCK: XR BLOCKS AR SIMULATIONS & XR CONTROLS -->
-          <div class="floating-dock dockable-panel ar-simulations-dock" id="ar-simulations-dock" data-panel-id="ar-simulations">
-            ${this.dockHeaderHtml('ar-simulations', 'view_in_ar', 'AR Simulations & XR')}
-            <div class="dock-body ar-sim-body">
-              <div class="ar-env-header-row">
-                <label class="ar-field-label" for="ar-env-select">Environment</label>
-                <select id="ar-env-select" class="blender-select ar-compact-select" aria-label="AR Simulation Environment">
-                  ${FALLBACK_AR_ENVIRONMENTS.map(
-                    (env) => `<option value="${env.index}">${this.escapeHtml(env.name)}</option>`
-                  ).join('')}
-                </select>
-              </div>
-              <div class="ar-env-grid" id="ar-env-grid">
-                ${FALLBACK_AR_ENVIRONMENTS.map(
-                  (env, idx) =>
-                    `<button type="button" class="dock-btn ar-env-btn${idx === 0 ? ' active' : ''}" data-ar-env-idx="${env.index}" title="${this.escapeHtml(env.name)}">${this.escapeHtml(env.name)}</button>`
-                ).join('')}
-              </div>
-              <div class="ar-actions-row">
-                <button type="button" class="dock-btn" id="btn-ar-reload" title="Reload active AR simulation environment">Reload Env</button>
-                <button type="button" class="dock-btn" id="btn-ar-frame" title="Frame AR environment in 3D viewport">Frame Env</button>
-              </div>
-              <div class="ar-env-header-row">
-                <label class="ar-field-label" for="ar-control-mode-select">Sim Mode</label>
-                <select id="ar-control-mode-select" class="blender-select ar-compact-select" aria-label="Simulator Control Mode">
-                  <option value="Blender">Blender Viewport</option>
-                  <option value="User">XR User (Walk &amp; Look)</option>
-                  <option value="Navigation">XR Navigation</option>
-                  <option value="Hands">XR Hands</option>
-                  <option value="PointerLock">XR Pointer Lock</option>
-                  <option value="Editor">XR Editor</option>
-                </select>
-                <button type="button" class="dock-btn ar-mini-btn" id="btn-ar-enter-user" title="Enter Interactive User Mode">User Mode</button>
-              </div>
-              <div class="ar-reality-row">
-                <span class="ar-field-label">Reality</span>
-                <div class="ar-segmented-group" id="ar-reality-group">
-                  <button type="button" class="dock-btn ar-seg-btn active" id="btn-reality-ar" data-reality-mode="ar" title="AR Passthrough Room">AR</button>
-                  <button type="button" class="dock-btn ar-seg-btn" id="btn-reality-vr" data-reality-mode="vr" title="Full VR Horizon Dome">VR</button>
-                  <button type="button" class="dock-btn ar-seg-btn" id="btn-reality-xr" data-reality-mode="xr" title="Mixed XR Studio">XR</button>
-                </div>
-                <button type="button" class="dock-btn ar-mini-btn" id="btn-ar-reset-pose" title="Reset Camera to Room Interior Spawn (R)">Reset Pose</button>
-              </div>
-              <div class="ar-webxr-row">
-                <button type="button" class="dock-btn ar-mini-btn" id="btn-enter-ar" title="Launch WebXR Immersive AR Headset Session">Enter AR</button>
-                <button type="button" class="dock-btn ar-mini-btn" id="btn-enter-vr" title="Launch WebXR Immersive VR Headset Session">Enter VR</button>
-                <button type="button" class="dock-btn btn-danger ar-mini-btn hidden" id="btn-exit-xr" title="Exit active WebXR Session">Exit XR</button>
-              </div>
-              <div class="ar-lighting-section" id="ar-lighting-section">
-                <label class="checkbox-row ar-check-row" for="ar-daynight-toggle">
-                  <input type="checkbox" id="ar-daynight-toggle" />
-                  <span>Day / Night Lighting</span>
-                </label>
-                <div class="slider-row">
-                  <label for="ar-timeofday-slider">Time of Day</label>
-                  <input type="range" id="ar-timeofday-slider" min="0" max="1" step="0.01" value="0" class="blender-slider" />
-                  <span class="val-readout" id="ar-timeofday-val">0.00</span>
-                </div>
-              </div>
-              <div class="ar-xr-footer-row">
-                <div class="ar-footer-checks">
-                  <label class="checkbox-row ar-check-row" for="ar-handphysics-toggle" title="Toggle XR Simulator Hand Physics">
-                    <input type="checkbox" id="ar-handphysics-toggle" />
-                    <span>Hand Physics</span>
-                  </label>
-                  <label class="checkbox-row ar-check-row" for="ar-touchhud-toggle" title="Show On-Screen Touchscreen Joystick & Action Pad">
-                    <input type="checkbox" id="ar-touchhud-toggle" />
-                    <span>Touch HUD</span>
-                  </label>
-                </div>
-                <div class="ar-footer-btns">
-                  <button type="button" class="dock-btn ar-mini-btn" id="btn-ar-instructions" title="Open XR Blocks Simulator Instructions">Help</button>
-                  <button type="button" class="dock-btn ar-mini-btn" id="btn-ar-gear" title="Toggle XR Blocks Simulator Settings Popup">XR Gear</button>
-                </div>
-              </div>
-              <div class="ar-sim-status" id="ar-sim-status">Living Room · Initializing...</div>
-            </div>
-          </div>
+          <!-- AR Simulations & XR controls live natively in Properties → World -->
 
           <!-- FLOATING DOCK: NICO'S ROBOTIC ARM IK CONTROLS -->
           <div class="floating-dock dockable-panel" id="robotic-rig-dock" data-panel-id="robotic-rig">
@@ -3613,77 +3710,6 @@ READY.
       );
     }
 
-    this.redstoneTabBridge = new RedstoneTabBridge({
-      openRedstoneDistrict: (sourceWs, moduleId) => {
-        this.openRedstoneDistrictFromTab(sourceWs, moduleId);
-      },
-      openWorkshopInBlenderXR: (kind) => {
-        if (!this.redstoneLabView) return;
-        this.redstoneLabView.openDistrictAndOptionalWorkshop('merchants_journey', null);
-        const overlay = this.redstoneLabView.merchantsJourneyOverlay;
-        if (overlay) {
-          this.callbacks.onOpenWorkshopInBlenderXR?.(kind, overlay);
-        }
-      },
-      openRelicV56WorkshopInBlenderXR: (kind) => {
-        if (!this.redstoneLabView) return;
-        this.redstoneLabView.openDistrictAndOptionalWorkshop('relic_roads_v56', null);
-        const overlay = this.redstoneLabView.relicRoadsV56Overlay;
-        if (overlay) {
-          this.callbacks.onOpenRelicV56WorkshopInBlenderXR?.(kind, overlay);
-        }
-      },
-      openRelicClassicWorkshopInBlenderXR: (slot) => {
-        if (!this.redstoneLabView) return;
-        this.redstoneLabView.openDistrictAndOptionalWorkshop('relic_roads', null);
-        const overlay = this.redstoneLabView.relicRoadsOverlay;
-        if (overlay) {
-          this.callbacks.onOpenRelicClassicWorkshopInBlenderXR?.(slot, overlay);
-        }
-      },
-      addOptInComfySignalworksNode: () => {
-        this.comfyGraph.addNode('SYSTEM', 'Signalworks 3x3 Matrix Bus');
-        this.comfyGraph.draw();
-      },
-      exportOptInBlendwrightScript: (kind) => {
-        const display = this.container.querySelector('#generated-script-display') as HTMLTextAreaElement | null;
-        if (display) {
-          display.value = buildBlendwrightRaytracerScript(
-            kind,
-            this.redstoneLabView?.merchantsJourneyOverlay?.state ?? null
-          );
-        }
-      },
-      exportOptInRelicV56Script: (kind) => {
-        const display = this.container.querySelector('#generated-script-display') as HTMLTextAreaElement | null;
-        if (display) {
-          display.value = buildRelicV56RaytracerScript(
-            kind,
-            this.redstoneLabView?.relicRoadsV56Overlay?.state ?? null
-          );
-        }
-      },
-      exportOptInClassicScript: (slot) => {
-        const display = this.container.querySelector('#generated-script-display') as HTMLTextAreaElement | null;
-        if (display) {
-          const inv = this.redstoneLabView?.relicRoadsOverlay?.state.inventory;
-          display.value = buildClassicOutfitterRaytracerScript(
-            slot,
-            inv?.copper ?? 0,
-            inv?.silver ?? 0,
-            inv?.gold ?? 0
-          );
-        }
-      },
-      spawnOptInPhysicsTradeCrates: () => {
-        this.callbacks.onSpawnTradeCratesInPhysics?.();
-      },
-      appendMainframeHint: (text) => {
-        this.setCrtTab('console');
-        this.appendCrtOutput(text);
-      },
-    });
-
     // Populate Program Dropdown
     const progSelect = this.container.querySelector('#crt-program-select') as HTMLSelectElement;
     if (progSelect) {
@@ -3738,8 +3764,6 @@ READY.
             this.raytracerEngine.setExportedScenePreview(previewUrl, scene.title);
           }
           this.workspaceEditors?.setPhysicsExportedScene(scene, previewUrl);
-          const mfPill = this.container.querySelector('#mainframe-scene-sync-pill');
-          if (mfPill) mfPill.textContent = `3D: ${scene.objects.length} objs · Physics Sync`;
           const vidPrompt = this.container.querySelector('#video-ai-prompt') as HTMLInputElement | null;
           if (vidPrompt && scene.title) vidPrompt.value = scene.title;
           const detailedRes = this.callbacks.onSpawnDetailedScene3D?.(
@@ -3752,6 +3776,8 @@ READY.
               ? detailedRes
               : (this.callbacks.onSpawnAiSceneBlueprint?.(primitives, title || scene.title) ?? []);
           this.callbacks.onPhysicsSyncScene?.();
+          const mfPill = this.container.querySelector('#mainframe-scene-sync-pill');
+          if (mfPill) mfPill.textContent = `3D: ${scene.objects.length} objs · Physics Sync`;
           return [
             ...outLogs,
             `Synced "${scene.title}" (${scene.objects.length} objects) with Physics Playground & Mainframe.`,
@@ -3796,61 +3822,27 @@ READY.
         onPhysicsToggleArenaWalls: (en) => this.callbacks.onPhysicsToggleArenaWalls?.(en),
         onPhysicsTimeScaleChange: (s) => this.callbacks.onPhysicsTimeScaleChange?.(s),
         onPhysicsWakeAll: () => this.callbacks.onPhysicsWakeAll?.(),
+        onPhysicsWeatherChange: (mode) => this.callbacks.onPhysicsWeatherChange?.(mode),
+        onPhysicsElementalImpulse: (el) => this.callbacks.onPhysicsElementalImpulse?.(el),
         onExportedMovieControl: (action, value) => this.callbacks.onExportedMovieControl?.(action, value),
-        onOpenRedstoneBridge: () => this.redstoneTabBridge.toggleDrawer('physics_playground'),
+        onOpenRedstoneDistrict: (moduleId) => this.openRedstoneDistrictFromTab('physics_playground', moduleId),
+        onSpawnPhysicsTradeCrates: () => this.callbacks.onSpawnTradeCratesInPhysics?.(),
+        onSetXRRealityMode: (mode) => this.callbacks.onSetXRRealityMode?.(mode),
+        onSwitchAREnvironment: (index) => this.callbacks.onSwitchAREnvironment?.(index),
+        onToggleXRUserMode: () => {
+          const next: ARSimulationMode =
+            this.lastARState?.controlMode === 'Blender' ? 'User' : 'Blender';
+          this.callbacks.onSetARControlMode?.(next);
+        },
         onProjectPhysicsTo3D: (title, pts, col) => this.callbacks.onProjectPhysicsTo3D?.(title, pts, col),
+        onMountLiveSim: (domain, labId, solver) => this.callbacks.onMountLiveSim?.(domain, labId, solver),
         onExportPhysicsScene3D: (scene, target) =>
           this.importSceneIntoWorkspaces((target || 'blender') as SceneImportTarget, scene, true),
-        onOpenUniversalLabDrawer: (tab) => this.universalLabDrawer?.toggle(tab),
+        onBuildExampleScene: (sceneId) => this.callbacks.onBuildExampleScene?.(sceneId) ?? { ok: false, summary: 'Scene builder unavailable' },
+        onBuildXrStageScript: () => buildXrStageScript(this.getLiveXrStagePhysicsInput()),
+        onBuildOverworldGeoScript: (id) => this.buildOverworldGeoScriptText(id),
       }
     );
-    this.universalLabDrawer = new UniversalLabDrawer(this.container, {
-      onBuildExampleScene: (sceneId) => this.callbacks.onBuildExampleScene?.(sceneId) ?? { ok: false, summary: 'Scene builder unavailable' },
-      onLoadScript: (scriptId, runNow) => {
-        const sc = UNIFIED_EXAMPLE_SCRIPTS.find((x) => x.id === scriptId);
-        if (!sc) return;
-        this.setWorkspace('scripting');
-        const ta = this.container.querySelector('#script-text-editor') as HTMLTextAreaElement | null;
-        if (ta) {
-          ta.value = sc.code;
-          ta.dispatchEvent(new Event('input'));
-        }
-        const langSel = this.container.querySelector('#script-lang-select') as HTMLSelectElement | null;
-        if (langSel) langSel.value = sc.lang;
-        if (runNow) {
-          if (sc.lang === 'basic') {
-            this.activeProgramSource = sc.code;
-          }
-          const lines = this.callbacks.onExecuteRaytracerScript?.(sc.code, sc.lang) ?? [];
-          const outPre = this.container.querySelector('#script-console-output');
-          if (outPre && lines.length > 0) {
-            outPre.textContent += `\n>>> [Ran ${sc.name}]\n${lines.join('\n')}`;
-          }
-        }
-      },
-      onLoadComfyGraph: (graphId, executeNow) => {
-        this.setWorkspace('comfy');
-        this.comfyGraph.loadExampleGraph(graphId);
-        if (executeNow) {
-          this.callbacks.onExecuteComfyGraph3D?.();
-        }
-      },
-      onLoadShaderGraph: (graphId) => {
-        this.setWorkspace('shading');
-        this.showBottomView('shader_nodes');
-        this.nodeGraph.loadExampleShaderGraph(graphId);
-        this.callbacks.onActiveMaterialMutated?.();
-      },
-      onRedstonePlace: (bt, f, x, y, z) => this.callbacks.onRedstonePlaceBlock?.(bt, f, x, y, z),
-      onRedstoneInteract: (x, y, z) => this.callbacks.onRedstoneInteractBlock?.(x, y, z),
-      onRedstoneStep: (t) => this.callbacks.onRedstoneStepTicks?.(t),
-      onRedstoneSync3D: () => this.callbacks.onRedstoneSyncTo3D?.(),
-      onRedstoneExportJson: () => this.callbacks.onRedstoneExportJson?.(),
-      onProjectPhysicsTo3D: (title, pts, col) => this.callbacks.onProjectPhysicsTo3D?.(title, pts, col),
-      onExportScene3D: (scene, target) =>
-        this.importSceneIntoWorkspaces((target || 'blender') as SceneImportTarget, scene, true),
-      onOpenWorkspace: (ws) => this.setWorkspace(ws),
-    });
     this.renderWorkspaceTabs();
   }
 
@@ -4180,25 +4172,76 @@ READY.
       this.callbacks.onDocOckControl?.({ kind: 'fps24', value: (e.target as HTMLInputElement).checked });
     });
 
-    // AR Simulations & XR Panel + Topbar Quick Toggle
-    this.container.querySelector('#btn-topbar-ar-sim')?.addEventListener('click', () => {
-      const panel = this.layoutEngine.getPanel('ar-simulations');
-      const isExpandedAndVisible = Boolean(panel?.visible && !panel?.collapsed);
-      if (!isExpandedAndVisible) {
-        this.userHidARSimPanel = false;
-        this.layoutEngine.setPanelVisible('ar-simulations', true);
-        this.layoutEngine.setCollapsed('ar-simulations', false);
-        this.layoutEngine.bringToFront('ar-simulations');
-        this.applyDomLayout();
-        this.container.querySelector('#btn-topbar-ar-sim')?.classList.add('active');
-      } else {
-        this.userHidARSimPanel = true;
-        this.layoutEngine.setPanelVisible('ar-simulations', false);
-        this.applyDomLayout();
-        this.container
-          .querySelector('#btn-topbar-ar-sim')
-          ?.classList.toggle('active', Boolean(this.lastARState?.arEnvironmentActive));
-      }
+    // WebXR Stage & AR Environment (system-wide Topbar WebXR menu + Properties → World)
+    const openWorldXrInspector = () => {
+      this.layoutEngine.setPanelVisible('properties', true);
+      this.layoutEngine.setCollapsed('properties', false);
+      this.applyDomLayout();
+      const worldBtn = this.container.querySelector('.prop-tab-btn[data-ptab="world"]') as HTMLButtonElement | null;
+      worldBtn?.click();
+    };
+    this.container.querySelector('#act-menu-xr-open-world')?.addEventListener('click', openWorldXrInspector);
+    this.container.querySelectorAll<HTMLElement>('[data-menu-xr-reality]').forEach((item) => {
+      item.addEventListener('click', () => {
+        const mode = item.getAttribute('data-menu-xr-reality') as XRRealityMode | null;
+        if (mode) this.callbacks.onSetXRRealityMode?.(mode);
+      });
+    });
+    this.container.querySelectorAll<HTMLElement>('[data-menu-xr-mode]').forEach((item) => {
+      item.addEventListener('click', () => {
+        const mode = item.getAttribute('data-menu-xr-mode') as ARSimulationMode | null;
+        if (mode) this.callbacks.onSetARControlMode?.(mode);
+      });
+    });
+    this.container.querySelector('#dropdown-webxr-envs')?.addEventListener('click', (e) => {
+      const item = (e.target as HTMLElement | null)?.closest('[data-menu-xr-env]') as HTMLElement | null;
+      if (!item) return;
+      const idx = parseInt(item.getAttribute('data-menu-xr-env') || '', 10);
+      if (Number.isFinite(idx)) this.callbacks.onSwitchAREnvironment?.(idx);
+    });
+    this.container.querySelector('#act-menu-xr-reset-pose')?.addEventListener('click', () => {
+      this.callbacks.onResetXRUserPose?.();
+    });
+    this.container.querySelector('#act-menu-xr-enter-ar')?.addEventListener('click', () => {
+      this.callbacks.onEnterWebXRSession?.('immersive-ar');
+    });
+    this.container.querySelector('#act-menu-xr-enter-vr')?.addEventListener('click', () => {
+      this.callbacks.onEnterWebXRSession?.('immersive-vr');
+    });
+    this.container.querySelector('#act-menu-xr-exit')?.addEventListener('click', () => {
+      this.callbacks.onExitWebXRSession?.();
+    });
+    this.container.querySelector('#act-menu-xr-reload')?.addEventListener('click', () => {
+      this.callbacks.onReloadAREnvironment?.();
+    });
+    this.container.querySelector('#act-menu-xr-frame')?.addEventListener('click', () => {
+      this.callbacks.onFrameAREnvironment?.();
+    });
+    this.container.querySelector('#act-menu-xr-rain')?.addEventListener('click', () => {
+      const xrRain = this.container.querySelector('#xr-stage-weather-rain') as HTMLInputElement | null;
+      const nextRain = !(xrRain?.checked ?? false);
+      if (xrRain) xrRain.checked = nextRain;
+      const pgRain = this.container.querySelector('#phys-weather-rain') as HTMLInputElement | null;
+      if (pgRain) pgRain.checked = nextRain;
+      this.callbacks.onPhysicsWeatherChange?.(nextRain ? 'rain' : 'clear');
+    });
+    this.container.querySelectorAll<HTMLElement>('[data-menu-xr-element]').forEach((item) => {
+      item.addEventListener('click', () => {
+        const el = item.getAttribute('data-menu-xr-element') as 'fire' | 'lightning' | 'wind' | 'frost' | null;
+        if (el) this.callbacks.onPhysicsElementalImpulse?.(el);
+      });
+    });
+    this.container.querySelector('#xr-stage-weather-rain')?.addEventListener('change', (e) => {
+      const checked = (e.target as HTMLInputElement).checked;
+      const pgRain = this.container.querySelector('#phys-weather-rain') as HTMLInputElement | null;
+      if (pgRain) pgRain.checked = checked;
+      this.callbacks.onPhysicsWeatherChange?.(checked ? 'rain' : 'clear');
+    });
+    this.container.querySelectorAll('[data-xr-stage-element]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const el = btn.getAttribute('data-xr-stage-element') as 'fire' | 'lightning' | 'wind' | 'frost' | null;
+        if (el) this.callbacks.onPhysicsElementalImpulse?.(el);
+      });
     });
     this.container.querySelector('#ar-env-grid')?.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement | null)?.closest('[data-ar-env-idx]') as HTMLElement | null;
@@ -4680,8 +4723,14 @@ READY.
     this.container.querySelector('#btn-rs-step')?.addEventListener('click', () => {
       this.callbacks.onRedstoneStepTicks?.(1);
     });
+    this.container.querySelector('#btn-rs-step4')?.addEventListener('click', () => {
+      this.callbacks.onRedstoneStepTicks?.(4);
+    });
     this.container.querySelector('#btn-rs-sync3d')?.addEventListener('click', () => {
       this.callbacks.onRedstoneSyncTo3D?.();
+    });
+    this.container.querySelector('#btn-rs-open-lab')?.addEventListener('click', () => {
+      this.setWorkspace('redstone');
     });
     this.container.querySelector('#btn-rs-export')?.addEventListener('click', () => {
       this.callbacks.onRedstoneExportJson?.();
@@ -4692,7 +4741,9 @@ READY.
       bxrSimHost.setAttribute('data-mounted', '1');
       const suite = new BlenderSimSuiteUI(bxrSimHost, {
         idPrefix: 'bxr',
+        showRedstoneSlider: true,
         onSyncTo3D: (title, pts, col) => this.callbacks.onProjectPhysicsTo3D?.(title, pts, col),
+        onMountLiveSim: (domain, labId, solver) => this.callbacks.onMountLiveSim?.(domain, labId, solver),
         onExportScene3D: (scene, target) =>
           this.importSceneIntoWorkspaces((target || 'blender') as SceneImportTarget, scene, true),
       });
@@ -5065,6 +5116,15 @@ READY.
         this.callbacks.onAddMesh(type);
       });
     });
+    this.container.querySelectorAll('[data-add-example-scene]').forEach((act) => {
+      act.addEventListener('click', (e) => {
+        const sceneId = (e.currentTarget as HTMLElement).getAttribute('data-add-example-scene') || '';
+        this.container.querySelectorAll('.blender-menu-item.open').forEach((m) => m.classList.remove('open'));
+        if (sceneId) {
+          this.callbacks.onBuildExampleScene?.(sceneId);
+        }
+      });
+    });
 
     // Timeline transport controls
     this.playPauseBtn?.addEventListener('click', () => {
@@ -5137,9 +5197,6 @@ READY.
       this.nodeGraph.loadExampleShaderGraph(sel.value);
       this.callbacks.onActiveMaterialMutated?.();
       sel.value = '';
-    });
-    this.container.querySelector('#btn-shader-lab-creator')?.addEventListener('click', () => {
-      this.universalLabDrawer?.toggle('graphs');
     });
 
     // Toggle Drawer Button
@@ -5815,6 +5872,16 @@ READY.
             this.setCrtMode('ispf');
             return;
           }
+          if (cmd === 'RS CLI') {
+            this.setCrtTab('console');
+            this.appendCrtOutput(REDSTONE_CLI_HINT_TEXT);
+            return;
+          }
+          if (cmd === 'XR CLI') {
+            this.setCrtTab('console');
+            this.appendCrtOutput(XR_STAGE_CLI_HINT_TEXT);
+            return;
+          }
           this.appendCrtOutput(`> ${cmd}`);
           if (this.crtInputEl) this.crtInputEl.value = '';
           if (cmd === 'RUN') {
@@ -5841,6 +5908,13 @@ READY.
             this.appendCrtOutput(`> ${cmd}\nOpening ${cliRedstone.label} (Zero $C000 mutation)...`);
             this.crtInputEl.value = '';
             this.openRedstoneDistrictFromTab('mainframe', cliRedstone.moduleId);
+            return;
+          }
+          const cliXr = resolveCliXrCommand(cmd);
+          if (cliXr.matched && cliXr.action) {
+            this.crtInputEl.value = '';
+            this.appendCrtOutput(`> ${cmd}\n[WebXR] ${cliXr.label}`);
+            this.executeCliXrAction(cliXr.action);
             return;
           }
           if (cmd.toUpperCase() === 'ISPF' || cmd.toUpperCase() === 'TSO') {
@@ -6878,29 +6952,72 @@ READY.
       }
     });
 
-    this.container.querySelector('#btn-topbar-redstone-bridge')?.addEventListener('click', () => {
-      this.redstoneTabBridge.toggleDrawer(this.activeWorkspace);
+    this.container.querySelectorAll<HTMLElement>('[data-open-overworld-district]').forEach((item) => {
+      item.addEventListener('click', () => {
+        const mod = item.dataset.openOverworldDistrict as SimulatorEngineMode | undefined;
+        if (mod) this.openRedstoneDistrictFromTab(this.activeWorkspace, mod);
+      });
     });
-    this.container.querySelector('#btn-mainframe-redstone-bridge')?.addEventListener('click', () => {
-      this.redstoneTabBridge.toggleDrawer('mainframe');
+    this.container.querySelector('#act-overworld-3d-atelier')?.addEventListener('click', () => {
+      this.openOverworldWorkshopInBlenderXR('merchant_atelier');
     });
-    this.container.querySelector('#btn-comfy-redstone-bridge')?.addEventListener('click', () => {
-      this.redstoneTabBridge.toggleDrawer('comfy');
+    this.container.querySelector('#act-overworld-3d-forge')?.addEventListener('click', () => {
+      this.openOverworldWorkshopInBlenderXR('merchant_forge');
     });
-    this.container.querySelector('#btn-raytracer-redstone-bridge')?.addEventListener('click', () => {
-      this.redstoneTabBridge.toggleDrawer('raytracer');
+    this.container.querySelector('#act-overworld-3d-v56-atelier')?.addEventListener('click', () => {
+      this.openOverworldWorkshopInBlenderXR('v56_atelier');
     });
-    this.container.querySelector('#btn-topbar-lab-creator')?.addEventListener('click', () => {
-      this.universalLabDrawer?.toggle('scenes');
+    this.container.querySelector('#act-overworld-3d-v56-forge')?.addEventListener('click', () => {
+      this.openOverworldWorkshopInBlenderXR('v56_forge');
     });
-    this.container.querySelector('#btn-mainframe-lab-creator')?.addEventListener('click', () => {
-      this.universalLabDrawer?.toggle('redstone');
+    this.container.querySelector('#act-overworld-3d-classic-blade')?.addEventListener('click', () => {
+      this.openOverworldWorkshopInBlenderXR('classic_blade');
     });
-    this.container.querySelector('#btn-comfy-lab-creator')?.addEventListener('click', () => {
-      this.universalLabDrawer?.toggle('graphs');
+    this.container.querySelector('#select-mainframe-xr-reality')?.addEventListener('change', (e) => {
+      const mode = (e.target as HTMLSelectElement).value as XRRealityMode;
+      if (mode) this.callbacks.onSetXRRealityMode?.(mode);
     });
-    this.container.querySelector('#btn-raytracer-lab-creator')?.addEventListener('click', () => {
-      this.universalLabDrawer?.toggle('scripts');
+    this.container.querySelector('#select-mainframe-overworld-district')?.addEventListener('change', (e) => {
+      const sel = e.target as HTMLSelectElement;
+      if (!sel.value) return;
+      this.openRedstoneDistrictFromTab('mainframe', sel.value as SimulatorEngineMode);
+      sel.value = '';
+    });
+    this.container.querySelector('#btn-comfy-add-signalworks')?.addEventListener('click', () => {
+      this.comfyGraph.addNode('SYSTEM', 'Signalworks 3x3 Matrix Bus');
+      this.comfyGraph.draw();
+    });
+    this.container.querySelector('#btn-comfy-add-xr-node')?.addEventListener('click', () => {
+      const snap = this.getLiveXrStagePhysicsInput();
+      this.comfyGraph.addNode(
+        'SYSTEM',
+        `WebXR Stage (${snap.realityMode.toUpperCase()} · ${snap.environmentName} · ${snap.weatherMode.toUpperCase()})`
+      );
+      this.comfyGraph.draw();
+    });
+    this.container.querySelector('#select-comfy-overworld-district')?.addEventListener('change', (e) => {
+      const sel = e.target as HTMLSelectElement;
+      if (!sel.value) return;
+      this.openRedstoneDistrictFromTab('comfy', sel.value as SimulatorEngineMode);
+      sel.value = '';
+    });
+    this.container.querySelector('#select-raytracer-overworld-district')?.addEventListener('change', (e) => {
+      const sel = e.target as HTMLSelectElement;
+      if (!sel.value) return;
+      this.openRedstoneDistrictFromTab('raytracer', sel.value as SimulatorEngineMode);
+      sel.value = '';
+    });
+    this.container.querySelector('#select-raytracer-export-geo')?.addEventListener('change', (e) => {
+      const sel = e.target as HTMLSelectElement;
+      if (!sel.value) return;
+      this.exportOverworldGeoScript(sel.value as OverworldGeoExportId);
+      sel.value = '';
+    });
+    this.container.querySelector('#btn-raytracer-gen-xr')?.addEventListener('click', () => {
+      const display = this.container.querySelector('#generated-script-display') as HTMLTextAreaElement | null;
+      if (display) {
+        display.value = buildXrStageScript(this.getLiveXrStagePhysicsInput());
+      }
     });
     this.container.querySelector('#select-load-comfy-example')?.addEventListener('change', (e) => {
       const sel = e.target as HTMLSelectElement;
@@ -7130,8 +7247,25 @@ READY.
       this.setWorkspace('redstone');
       this.redstoneLabView?.setModule('worcester_walkthrough');
     });
-    this.container.querySelector('#btn-worcester-lab-creator')?.addEventListener('click', () => {
-      this.universalLabDrawer?.toggle('physics');
+    const runWorcesterQuantum = (solverId: 'q_bell' | 'q_chsh') => {
+      const sel = this.container.querySelector('#select-worcester-export-target') as HTMLSelectElement | null;
+      const target = (sel?.value || 'blender') as SceneImportTarget;
+      const res = runUnifiedQuickSolver(solverId);
+      const logs = this.importSceneIntoWorkspaces(target, res.scene, true);
+      const pill = this.container.querySelector('#worcester-scene-sync-pill');
+      if (pill) pill.textContent = logs[logs.length - 1] || res.status;
+    };
+    this.container.querySelector('#btn-worcester-quantum-bell')?.addEventListener('click', () => runWorcesterQuantum('q_bell'));
+    this.container.querySelector('#btn-worcester-quantum-chsh')?.addEventListener('click', () => runWorcesterQuantum('q_chsh'));
+    this.container.querySelector('#select-worcester-xr-reality')?.addEventListener('change', (e) => {
+      const mode = (e.target as HTMLSelectElement).value as XRRealityMode;
+      if (mode) this.callbacks.onSetXRRealityMode?.(mode);
+    });
+    this.container.querySelector('#select-worcester-overworld-district')?.addEventListener('change', (e) => {
+      const sel = e.target as HTMLSelectElement;
+      if (!sel.value) return;
+      this.openRedstoneDistrictFromTab('worcester', sel.value as SimulatorEngineMode);
+      sel.value = '';
     });
     this.container.querySelector('#btn-worcester-export-scene')?.addEventListener('click', () => {
       const sel = this.container.querySelector('#select-worcester-export-target') as HTMLSelectElement | null;
@@ -7666,8 +7800,59 @@ READY.
     this.redstoneLabView?.openDistrictAndOptionalWorkshop(moduleId);
   }
 
+  private openOverworldWorkshopInBlenderXR(id: OverworldGeoExportId): void {
+    if (!this.redstoneLabView) return;
+    if (id === 'merchant_atelier' || id === 'merchant_forge') {
+      this.redstoneLabView.openDistrictAndOptionalWorkshop('merchants_journey', null);
+      const overlay = this.redstoneLabView.merchantsJourneyOverlay;
+      if (overlay) {
+        this.callbacks.onOpenWorkshopInBlenderXR?.(id === 'merchant_forge' ? 'forge' : 'atelier', overlay);
+      }
+      return;
+    }
+    if (id === 'v56_atelier' || id === 'v56_forge') {
+      this.redstoneLabView.openDistrictAndOptionalWorkshop('relic_roads_v56', null);
+      const overlay = this.redstoneLabView.relicRoadsV56Overlay;
+      if (overlay) {
+        this.callbacks.onOpenRelicV56WorkshopInBlenderXR?.(id === 'v56_forge' ? 'forge' : 'workshop', overlay);
+      }
+      return;
+    }
+    this.redstoneLabView.openDistrictAndOptionalWorkshop('relic_roads', null);
+    const overlay = this.redstoneLabView.relicRoadsOverlay;
+    if (overlay) {
+      this.callbacks.onOpenRelicClassicWorkshopInBlenderXR?.('blade', overlay);
+    }
+  }
+
+  private buildOverworldGeoScriptText(id: OverworldGeoExportId): string {
+    if (id === 'merchant_atelier' || id === 'merchant_forge') {
+      return buildBlendwrightRaytracerScript(
+        id === 'merchant_forge' ? 'forge' : 'atelier',
+        this.redstoneLabView?.merchantsJourneyOverlay?.state ?? null
+      );
+    }
+    if (id === 'v56_atelier' || id === 'v56_forge') {
+      return buildRelicV56RaytracerScript(
+        id === 'v56_forge' ? 'forge' : 'workshop',
+        this.redstoneLabView?.relicRoadsV56Overlay?.state ?? null
+      );
+    }
+    const inv = this.redstoneLabView?.relicRoadsOverlay?.state.inventory;
+    return buildClassicOutfitterRaytracerScript(
+      'blade',
+      inv?.copper ?? 0,
+      inv?.silver ?? 0,
+      inv?.gold ?? 0
+    );
+  }
+
+  private exportOverworldGeoScript(id: OverworldGeoExportId): void {
+    const display = this.container.querySelector('#generated-script-display') as HTMLTextAreaElement | null;
+    if (display) display.value = this.buildOverworldGeoScriptText(id);
+  }
+
   public setWorkspace(wsOrTabId: string) {
-    this.redstoneTabBridge?.closeDrawer();
     const tab = this.workspacesMgr.setActiveTab(wsOrTabId);
     const ws = tab.kind;
     this.activeWorkspace = ws;
@@ -7704,14 +7889,6 @@ READY.
     if (viewportOverlays) {
       viewportOverlays.classList.toggle('hidden', isFullOverlay);
     }
-
-    const showArSim = !isFullOverlay && !this.userHidARSimPanel && ws !== 'physics_playground';
-    this.layoutEngine.setPanelVisible('ar-simulations', showArSim);
-    const arPanel = this.layoutEngine.getPanel('ar-simulations');
-    const isArPillLit = Boolean(
-      this.lastARState?.arEnvironmentActive || (showArSim && arPanel && !arPanel.collapsed)
-    );
-    this.container.querySelector('#btn-topbar-ar-sim')?.classList.toggle('active', isArPillLit);
 
     // Show/hide workspace editor panels (UV, Texture Paint, Shading File Browser, Anim Camera, Render, Compositor, Scripting, 2D, VFX)
     this.workspaceEditors?.showWorkspacePanels(ws, null);
@@ -8981,11 +9158,10 @@ READY.
     this.dockDropOverlayEl = this.container.querySelector('#viewport-dock-drop-overlay');
     this.dockDropLabelEl = this.container.querySelector('#dock-drop-label');
 
-    const idToSelector: Record<PanelId, string> = {
+    const idToSelector: Partial<Record<PanelId, string>> = {
       'left-toolbar': '#blender-left-toolbar',
       'split-editor': '#ws-left-split-dock',
       'n-panel': '#blender-n-panel',
-      'ar-simulations': '#ar-simulations-dock',
       'robotic-rig': '#robotic-rig-dock',
       'sculpt-settings': '#sculpt-settings-dock',
       outliner: '#outliner-panel',
@@ -8993,7 +9169,9 @@ READY.
       'bottom-drawer': '#bottom-drawer',
     };
     (Object.keys(idToSelector) as PanelId[]).forEach((id) => {
-      const el = this.container.querySelector(idToSelector[id]) as HTMLElement | null;
+      const sel = idToSelector[id];
+      if (!sel) return;
+      const el = this.container.querySelector(sel) as HTMLElement | null;
       if (el) this.panelElements.set(id, el);
     });
 
@@ -9232,18 +9410,56 @@ READY.
       state.environments.length > 0 ? state.environments : FALLBACK_AR_ENVIRONMENTS;
 
     const envActive = state.arEnvironmentActive !== false;
-    const topLabel = this.container.querySelector('#topbar-ar-label');
-    if (topLabel) {
-      const activeEnv = envs.find((e) => e.index === state.activeEnvironmentIndex) || envs[0];
-      topLabel.textContent = state.loading
-        ? `AR: Loading...`
-        : envActive
-          ? `AR: ${activeEnv?.name || state.activeEnvironmentName || 'Scene'}`
-          : 'AR: Studio';
+    (['ar', 'vr', 'xr'] as const).forEach((rm) => {
+      const mark = this.container.querySelector(`#menu-xr-mark-${rm}`);
+      if (mark) mark.textContent = state.realityMode === rm ? '●' : '';
+    });
+    const menuExitXr = this.container.querySelector('#act-menu-xr-exit');
+    if (menuExitXr) menuExitXr.classList.toggle('hidden', !state.xrSessionActive);
+
+    const menuEnvList = this.container.querySelector('#dropdown-webxr-envs');
+    if (menuEnvList) {
+      const curCount = menuEnvList.querySelectorAll('[data-menu-xr-env]').length;
+      if (curCount !== envs.length) {
+        menuEnvList.innerHTML = envs
+          .map(
+            (env) =>
+              `<div class="menu-action" data-menu-xr-env="${env.index}">${this.escapeHtml(env.name)}</div>`
+          )
+          .join('');
+      }
+      menuEnvList.querySelectorAll<HTMLElement>('[data-menu-xr-env]').forEach((item) => {
+        const idx = parseInt(item.getAttribute('data-menu-xr-env') || '-1', 10);
+        const active = envActive && idx === state.activeEnvironmentIndex;
+        const env = envs.find((e) => e.index === idx);
+        if (env) {
+          item.innerHTML = `${this.escapeHtml(env.name)}${active ? ' <span class="menu-shortcut">●</span>' : ''}`;
+        }
+      });
     }
-    const arPanel = this.layoutEngine.getPanel('ar-simulations');
-    const isArPillLit = Boolean(envActive || (arPanel?.visible && !arPanel?.collapsed));
-    this.container.querySelector('#btn-topbar-ar-sim')?.classList.toggle('active', isArPillLit);
+
+    const pgReality = this.container.querySelector('#pg-xr-reality-select') as HTMLSelectElement | null;
+    if (pgReality && pgReality.value !== state.realityMode) pgReality.value = state.realityMode;
+    const mfReality = this.container.querySelector('#select-mainframe-xr-reality') as HTMLSelectElement | null;
+    if (mfReality && mfReality.value !== state.realityMode) mfReality.value = state.realityMode;
+    const wReality = this.container.querySelector('#select-worcester-xr-reality') as HTMLSelectElement | null;
+    if (wReality && wReality.value !== state.realityMode) wReality.value = state.realityMode;
+    const pgEnv = this.container.querySelector('#pg-xr-env-select') as HTMLSelectElement | null;
+    if (pgEnv) {
+      if (pgEnv.options.length !== envs.length) {
+        pgEnv.innerHTML = envs
+          .map((env) => `<option value="${env.index}">${this.escapeHtml(env.name)}</option>`)
+          .join('');
+      }
+      pgEnv.value = String(state.activeEnvironmentIndex);
+      pgEnv.disabled = state.loading;
+    }
+    const pgUserBtn = this.container.querySelector('#btn-pg-xr-user') as HTMLButtonElement | null;
+    if (pgUserBtn) {
+      const inXR = state.controlMode !== 'Blender';
+      pgUserBtn.classList.toggle('btn-primary', inXR);
+      pgUserBtn.textContent = inXR ? 'Exit XR' : 'XR Walk';
+    }
 
     const select = this.container.querySelector('#ar-env-select') as HTMLSelectElement | null;
     if (select) {
@@ -11278,7 +11494,7 @@ READY.
     const adjTop = adjBottom - cardH;
     let leftPx = 14;
 
-    const blockerIds: PanelId[] = ['ar-simulations', 'robotic-rig', 'sculpt-settings'];
+    const blockerIds: PanelId[] = ['robotic-rig', 'sculpt-settings'];
     for (const pid of blockerIds) {
       const p = this.layoutEngine.getPanel(pid);
       if (!p || !p.visible || p.zone !== 'floating') continue;
@@ -11957,7 +12173,12 @@ READY.
         }, 1000)
       : null;
     try {
-      const rec = await requestGeminiScene3D(buildGemini3DScenePrompt(composedPrompt, mediaKind, seed), mediaKind, seed);
+      const rec = await requestGeminiScene3D(
+        buildGemini3DScenePrompt(composedPrompt, mediaKind, seed),
+        mediaKind,
+        seed,
+        composedPrompt
+      );
       const parsed = parseSceneDescription3D(rec.content, composedPrompt, seed);
       const scene3d = ensureUniqueSceneProvenance(
         { ...parsed, optics: { ...(parsed.optics || {}), imagingMode: selectedImg }, negativeConstraints: intel.negativeReconciliation.active.slice(0, 28) },
@@ -12060,6 +12281,12 @@ READY.
     }
     this.renderAiCacheGrid();
     this.syncActiveSceneToPhysicsPlayground(res.scene3d, url || null);
+    this.callbacks.onSpawnDetailedScene3D?.(
+      res.scene3d,
+      this.videoPipeline.activePipelineMode,
+      this.videoPipeline.activeQualityStandard
+    );
+    this.callbacks.onPhysicsSyncScene?.();
     const mfPill = this.container.querySelector('#mainframe-scene-sync-pill');
     if (mfPill) mfPill.textContent = `3D: ${res.scene3d.objects.length} objs · Synced`;
     const intelSummary = formatPromptTelemetrySummary(analyzePromptIntelligence(prompt, '', ar));
@@ -12076,7 +12303,7 @@ READY.
     const shortT = scene.title.length > 48 ? `${scene.title.slice(0, 48)}…` : scene.title;
     this.workspaceEditors?.setPhysicsScenarioJson(
       physJson,
-      `Synced "${shortT}" (${scene.objects.length} objects) from Mainframe — click Run to load & simulate.`
+      `Synced "${shortT}" (${scene.objects.length} objects) from Mainframe — 3D viewport & Physics ready.`
     );
     this.workspaceEditors?.setPhysicsExportedScene(scene, previewUrl ?? this.lastScenePreviewDataUrl);
   }
@@ -12094,6 +12321,12 @@ READY.
         this.activeScene3d = res.scene3d;
         this.activeVisualSpec = res.visualSpec;
         this.syncActiveSceneToPhysicsPlayground(res.scene3d);
+        this.callbacks.onSpawnDetailedScene3D?.(
+          res.scene3d,
+          this.videoPipeline.activePipelineMode,
+          this.videoPipeline.activeQualityStandard
+        );
+        this.callbacks.onPhysicsSyncScene?.();
         const mfPill = this.container.querySelector('#mainframe-scene-sync-pill');
         if (mfPill) mfPill.textContent = `3D: ${res.scene3d.objects.length} objs · Synced`;
         const modelLabel = res.fromGemini
@@ -13142,6 +13375,51 @@ READY.
       `
         )
         .join('');
+    }
+  }
+
+  private getLiveXrStagePhysicsInput(): XrStagePhysicsInput {
+    const provided = this.callbacks.onGetXrStagePhysicsInput?.();
+    if (provided) return provided;
+    const rainChecked = (this.container.querySelector('#xr-stage-weather-rain') as HTMLInputElement | null)?.checked ?? false;
+    return {
+      weatherMode: rainChecked ? 'rain' : 'clear',
+      chemistry: { burning: 0, electrified: 0, frozen: 0, wet: 0 },
+      activeBodyCount: 0,
+      dynamicBodyCount: 0,
+      collisionCount: 0,
+      totalKineticEnergyJ: 0,
+      gravityY: -9.81,
+      timeOfDay: this.lastARState?.timeOfDay ?? 0,
+      realityMode: this.lastARState?.realityMode ?? 'ar',
+      environmentName: this.lastARState?.arEnvironmentActive ? (this.lastARState.activeEnvironmentName || 'Living Room') : 'Studio Stage',
+    };
+  }
+
+  private executeCliXrAction(action: NonNullable<ReturnType<typeof resolveCliXrCommand>['action']>): void {
+    switch (action.kind) {
+      case 'help':
+        this.setCrtTab('console');
+        this.appendCrtOutput(XR_STAGE_CLI_HINT_TEXT);
+        break;
+      case 'reality':
+        this.callbacks.onSetXRRealityMode?.(action.mode);
+        break;
+      case 'control_mode':
+        this.callbacks.onSetARControlMode?.(action.mode);
+        break;
+      case 'switch_env':
+        this.callbacks.onSwitchAREnvironment?.(action.index);
+        break;
+      case 'weather':
+        this.callbacks.onPhysicsWeatherChange?.(action.mode);
+        break;
+      case 'element':
+        this.callbacks.onPhysicsElementalImpulse?.(action.element);
+        break;
+      case 'reset_pose':
+        this.callbacks.onResetXRUserPose?.();
+        break;
     }
   }
 }

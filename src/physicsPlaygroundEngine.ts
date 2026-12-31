@@ -16,6 +16,28 @@ export type PhysicsScenarioId =
   | 'cradle';
 export type PhysicsPrimitiveKind = 'cube' | 'sphere' | 'cylinder' | 'cone' | 'torus';
 export type PhysicsJointKind = 'spherical' | 'revolute' | 'fixed';
+export type PhysicsChemMaterial = 'stone' | 'metal' | 'wood' | 'grass' | 'water' | 'ice';
+export type PhysicsElementKind = 'fire' | 'lightning' | 'wind' | 'frost';
+export type PhysicsWeatherMode = 'clear' | 'rain';
+
+export interface PhysicsChemState {
+  material: PhysicsChemMaterial;
+  burning: boolean;
+  electrified: boolean;
+  frozen: boolean;
+  wet: boolean;
+  baseFriction: number;
+}
+
+export function inferPhysicsChemMaterial(name: string): PhysicsChemMaterial {
+  const n = name.toLowerCase();
+  if (/metal|iron|steel|brass|copper|gold|robot|gear|airship|sword|armor|lamp|lantern|portal|domino|ball|cradle|pendulum/.test(n)) return 'metal';
+  if (/water|pond|lake|river|ocean|wave|fountain/.test(n)) return 'water';
+  if (/ice|snow|glacier|frost|crystal/.test(n)) return 'ice';
+  if (/wood|timber|crate|tree|pine|cherry|palm|chair|table|house|ship|bridge|plank/.test(n)) return 'wood';
+  if (/grass|leaf|bush|moss|plant|flower|meadow/.test(n)) return 'grass';
+  return 'stone';
+}
 
 export interface PhysicsBodyConfig {
   bodyType: RigidBodyKind;
@@ -37,6 +59,7 @@ export interface PhysicsBodyRecord {
   rigidBody: RAPIER.RigidBody | null;
   collider: RAPIER.Collider | null;
   isPlaygroundSpawned: boolean;
+  chem: PhysicsChemState;
 }
 
 export interface PhysicsJointSpec {
@@ -411,6 +434,8 @@ export class PhysicsPlaygroundEngine {
   public world: RAPIER.World | null = null;
   private eventQueue: RAPIER.EventQueue | null = null;
   private floorBody: RAPIER.RigidBody | null = null;
+  private floorY: number = PHYSICS_FLOOR_Y;
+  private floorHalfExtent: number = 12.0;
   private arenaWallBodies: RAPIER.RigidBody[] = [];
   private records: Map<string, PhysicsBodyRecord> = new Map();
   private joints: Map<string, PhysicsJointRecord> = new Map();
@@ -421,6 +446,7 @@ export class PhysicsPlaygroundEngine {
   public gravityY = GRAVITY_PRESETS.earth;
   public gravityPreset: PhysicsGravityPreset | 'custom' = 'earth';
   public timeScale = 1.0;
+  public weatherMode: PhysicsWeatherMode = 'clear';
   public arenaWallsEnabled = false;
   public toolMode: PhysicsToolMode = 'select';
   public showDebugWireframes = false;
@@ -482,15 +508,32 @@ export class PhysicsPlaygroundEngine {
     }
   }
 
+  public setFloorConfig(floorY: number, halfExtent = 12.0) {
+    const nextY = Number.isFinite(floorY) ? floorY : PHYSICS_FLOOR_Y;
+    const nextHalf = Number.isFinite(halfExtent) ? Math.max(12.0, Math.min(260, halfExtent)) : 12.0;
+    const changed = Math.abs(nextY - this.floorY) > 1e-4 || Math.abs(nextHalf - this.floorHalfExtent) > 1e-2;
+    this.floorY = nextY;
+    this.floorHalfExtent = nextHalf;
+    if (changed && this.world) {
+      this.createFloorCollider();
+      if (this.arenaWallsEnabled) this.rebuildArenaWalls();
+      this.refreshDebugGeometry();
+    }
+  }
+
+  public getFloorConfig(): { floorY: number; halfExtent: number } {
+    return { floorY: this.floorY, halfExtent: this.floorHalfExtent };
+  }
+
   private createFloorCollider() {
     if (!this.world) return;
     if (this.floorBody) {
       this.world.removeRigidBody(this.floorBody);
       this.floorBody = null;
     }
-    const floorDesc = RAPIER.RigidBodyDesc.fixed().setTranslation(0, PHYSICS_FLOOR_Y - 0.25, 0);
+    const floorDesc = RAPIER.RigidBodyDesc.fixed().setTranslation(0, this.floorY - 0.25, 0);
     this.floorBody = this.world.createRigidBody(floorDesc);
-    const colliderDesc = RAPIER.ColliderDesc.cuboid(12.0, 0.25, 12.0)
+    const colliderDesc = RAPIER.ColliderDesc.cuboid(this.floorHalfExtent, 0.25, this.floorHalfExtent)
       .setFriction(0.75)
       .setRestitution(0.2);
     this.world.createCollider(colliderDesc, this.floorBody);
@@ -518,7 +561,7 @@ export class PhysicsPlaygroundEngine {
     const halfSpan = 2.6;
     const wallHeight = 1.6;
     const wallThick = 0.1;
-    const wallY = PHYSICS_FLOOR_Y + wallHeight * 0.5;
+    const wallY = this.floorY + wallHeight * 0.5;
     const defs: Array<[number, number, number, number, number, number]> = [
       [-halfSpan, wallY, centerZ, wallThick, wallHeight * 0.5, halfSpan],
       [halfSpan, wallY, centerZ, wallThick, wallHeight * 0.5, halfSpan],
@@ -533,7 +576,15 @@ export class PhysicsPlaygroundEngine {
     }
   }
 
-  private computeLocalHalfExtents(obj: THREE.Object3D): { hx: number; hy: number; hz: number; hullPoints: Float32Array | null } {
+  private computeLocalHalfExtents(obj: THREE.Object3D): {
+    hx: number;
+    hy: number;
+    hz: number;
+    cx: number;
+    cy: number;
+    cz: number;
+    hullPoints: Float32Array | null;
+  } {
     let minX = Infinity, minY = Infinity, minZ = Infinity;
     let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     const sampleVerts: number[] = [];
@@ -602,15 +653,21 @@ export class PhysicsPlaygroundEngine {
     });
 
     if (!Number.isFinite(minX)) {
-      return { hx: 0.15 * sx, hy: 0.15 * sy, hz: 0.15 * sz, hullPoints: null };
+      return { hx: 0.15 * sx, hy: 0.15 * sy, hz: 0.15 * sz, cx: 0, cy: 0, cz: 0, hullPoints: null };
     }
     const hx = Math.max(0.015, (maxX - minX) * 0.5);
     const hy = Math.max(0.015, (maxY - minY) * 0.5);
     const hz = Math.max(0.015, (maxZ - minZ) * 0.5);
+    const cx = (minX + maxX) * 0.5;
+    const cy = (minY + maxY) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
     return {
       hx,
       hy,
       hz,
+      cx,
+      cy,
+      cz,
       hullPoints: sampleVerts.length >= 12 ? new Float32Array(sampleVerts) : null,
     };
   }
@@ -619,8 +676,9 @@ export class PhysicsPlaygroundEngine {
     config: PhysicsBodyConfig,
     obj: THREE.Object3D
   ): RAPIER.ColliderDesc {
-    const { hx, hy, hz, hullPoints } = this.computeLocalHalfExtents(obj);
+    const { hx, hy, hz, cx, cy, cz, hullPoints } = this.computeLocalHalfExtents(obj);
     let desc: RAPIER.ColliderDesc | null = null;
+    let isHull = false;
     if (config.shape === 'ball') {
       desc = RAPIER.ColliderDesc.ball(Math.max(0.02, Math.max(hx, hy, hz)));
     } else if (config.shape === 'cylinder') {
@@ -629,9 +687,15 @@ export class PhysicsPlaygroundEngine {
       desc = RAPIER.ColliderDesc.cone(hy, Math.max(0.02, Math.max(hx, hz)));
     } else if (config.shape === 'hull' && hullPoints) {
       desc = RAPIER.ColliderDesc.convexHull(hullPoints);
+      isHull = Boolean(desc);
     }
     if (!desc) {
       desc = RAPIER.ColliderDesc.cuboid(hx, hy, hz);
+      isHull = false;
+    }
+    // Offset analytic colliders to the local bounding-box center so bottom-grounded meshes don't sink halfway underground.
+    if (!isHull && (Math.abs(cx) > 1e-4 || Math.abs(cy) > 1e-4 || Math.abs(cz) > 1e-4)) {
+      desc.setTranslation(cx, cy, cz);
     }
     desc
       .setFriction(THREE.MathUtils.clamp(config.friction, 0, 2))
@@ -655,6 +719,16 @@ export class PhysicsPlaygroundEngine {
       ...configPatch,
     });
 
+    const inferredMat = inferPhysicsChemMaterial(objectRef.name || objectId);
+    const baseChem: PhysicsChemState = existing?.chem ?? {
+      material: inferredMat,
+      burning: false,
+      electrified: false,
+      frozen: inferredMat === 'ice',
+      wet: this.weatherMode === 'rain',
+      baseFriction: config.friction,
+    };
+
     const record: PhysicsBodyRecord = existing ?? {
       objectId,
       objectRef,
@@ -665,9 +739,11 @@ export class PhysicsPlaygroundEngine {
       rigidBody: null,
       collider: null,
       isPlaygroundSpawned: Boolean(options.isPlaygroundSpawned),
+      chem: baseChem,
     };
     record.config = config;
     record.objectRef = objectRef;
+    record.chem = { ...baseChem, baseFriction: config.friction };
     if (options.isPlaygroundSpawned !== undefined) {
       record.isPlaygroundSpawned = options.isPlaygroundSpawned;
     }
@@ -892,6 +968,133 @@ export class PhysicsPlaygroundEngine {
     this.lastImpactSummary = 'All rigid bodies woken.';
   }
 
+  public setWeatherMode(mode: PhysicsWeatherMode): string {
+    this.weatherMode = mode;
+    let extinguished = 0;
+    for (const rec of this.records.values()) {
+      rec.chem.wet = mode === 'rain';
+      if (mode === 'rain' && rec.chem.burning) {
+        rec.chem.burning = false;
+        extinguished++;
+      }
+      if (rec.collider) {
+        const nextFriction = rec.chem.frozen
+          ? 0.08
+          : mode === 'rain'
+            ? Math.max(0.12, rec.chem.baseFriction * 0.45)
+            : rec.chem.baseFriction;
+        rec.collider.setFriction(nextFriction);
+      }
+    }
+    this.lastImpactSummary =
+      mode === 'rain'
+        ? `Rain active — slick friction applied${extinguished > 0 ? `, extinguished ${extinguished} burning body(ies)` : ''}.`
+        : 'Weather cleared — nominal surface friction restored.';
+    return this.lastImpactSummary;
+  }
+
+  public getWeatherMode(): PhysicsWeatherMode {
+    return this.weatherMode;
+  }
+
+  public getChemistryCounts(): { burning: number; electrified: number; frozen: number; wet: number } {
+    let burning = 0, electrified = 0, frozen = 0, wet = 0;
+    for (const rec of this.records.values()) {
+      if (rec.chem.burning) burning++;
+      if (rec.chem.electrified) electrified++;
+      if (rec.chem.frozen) frozen++;
+      if (rec.chem.wet) wet++;
+    }
+    return { burning, electrified, frozen, wet };
+  }
+
+  public triggerElementalImpulse(
+    element: PhysicsElementKind,
+    center?: THREE.Vector3,
+    radius = 12.0
+  ): { affected: number; summary: string } {
+    this.initSyncIfReady();
+    const origin = center ?? new THREE.Vector3(0, this.floorY + 1.0, -1.0);
+    const effectiveRadius = element === 'lightning' && this.weatherMode === 'rain' ? radius * 1.65 : radius;
+    let affected = 0;
+    let stateChanges = 0;
+
+    for (const rec of this.records.values()) {
+      const rb = rec.rigidBody;
+      if (!rb) continue;
+      const t = rb.translation();
+      const dist = Math.hypot(t.x - origin.x, t.y - origin.y, t.z - origin.z);
+      if (dist > effectiveRadius) continue;
+      const isDyn = rec.config.bodyType === 'dynamic';
+      if (isDyn) rb.wakeUp();
+
+      if (element === 'fire') {
+        if (rec.chem.frozen) {
+          rec.chem.frozen = false;
+          rec.chem.wet = true;
+          stateChanges++;
+        } else if (
+          this.weatherMode !== 'rain' &&
+          (rec.chem.material === 'wood' || rec.chem.material === 'grass') &&
+          !rec.chem.burning
+        ) {
+          rec.chem.burning = true;
+          stateChanges++;
+        }
+        if (isDyn) {
+          rb.applyImpulse({ x: 0, y: 1.4, z: 0 }, true);
+        }
+        this.spawnImpactPulse(t.x, t.y, t.z, 0.9);
+        affected++;
+      } else if (element === 'lightning') {
+        const conductive =
+          rec.chem.material === 'metal' || rec.chem.material === 'water' || rec.chem.wet;
+        if (conductive) {
+          rec.chem.electrified = true;
+          stateChanges++;
+          if (isDyn) {
+            const dx = t.x - origin.x;
+            const dz = t.z - origin.z;
+            const dLen = Math.max(0.25, Math.hypot(dx, dz));
+            rb.applyImpulse({ x: (dx / dLen) * 3.2, y: 2.6, z: (dz / dLen) * 3.2 }, true);
+          }
+          this.spawnImpactPulse(t.x, t.y, t.z, 1.6);
+          affected++;
+        }
+      } else if (element === 'wind') {
+        if (isDyn) {
+          const lift = rec.chem.burning ? 3.1 : 1.1;
+          rb.applyImpulse({ x: 3.4, y: lift, z: -0.6 }, true);
+        }
+        affected++;
+      } else if (element === 'frost') {
+        if (rec.chem.burning) {
+          rec.chem.burning = false;
+          stateChanges++;
+        }
+        if (!rec.chem.frozen) {
+          rec.chem.frozen = true;
+          rec.chem.electrified = false;
+          rec.collider?.setFriction(0.08);
+          stateChanges++;
+        }
+        this.spawnImpactPulse(t.x, t.y, t.z, 0.65);
+        affected++;
+      }
+    }
+
+    const summary =
+      element === 'fire'
+        ? `Fire impulse: ${affected} body(ies) pushed, ${stateChanges} ignited/melted.`
+        : element === 'lightning'
+          ? `Lightning arc${this.weatherMode === 'rain' ? ' (rain-boosted)' : ''}: ${affected} conductive body(ies) shocked.`
+          : element === 'wind'
+            ? `Wind gust: ${affected} dynamic body(ies) pushed${this.getChemistryCounts().burning > 0 ? ' with thermal lift' : ''}.`
+            : `Frost wave: ${affected} body(ies) chilled/frozen (slick ice friction 0.08).`;
+    this.lastImpactSummary = summary;
+    return { affected, summary };
+  }
+
   public setPlaying(playing: boolean) {
     this.isPlaying = playing;
     if (playing) {
@@ -954,7 +1157,7 @@ export class PhysicsPlaygroundEngine {
         latestPair = `${nameA} ↔ ${nameB}`;
 
         // Estimate world contact point & intensity for bloom-reactive impact rings
-        let ix = 0, iy = PHYSICS_FLOOR_Y + 0.02, iz = -1.3;
+        let ix = 0, iy = this.floorY + 0.02, iz = -1.3;
         let intensity = 0.5;
         if (recA?.rigidBody && recB?.rigidBody) {
           const ta = recA.rigidBody.translation();
@@ -969,14 +1172,14 @@ export class PhysicsPlaygroundEngine {
           const ta = recA.rigidBody.translation();
           const va = recA.rigidBody.linvel();
           ix = ta.x;
-          iy = Math.max(PHYSICS_FLOOR_Y + 0.015, ta.y - 0.12);
+          iy = Math.max(this.floorY + 0.015, ta.y - 0.12);
           iz = ta.z;
           intensity = Math.min(2.0, Math.hypot(va.x, va.y, va.z) * 0.22);
         } else if (recB?.rigidBody) {
           const tb = recB.rigidBody.translation();
           const vb = recB.rigidBody.linvel();
           ix = tb.x;
-          iy = Math.max(PHYSICS_FLOOR_Y + 0.015, tb.y - 0.12);
+          iy = Math.max(this.floorY + 0.015, tb.y - 0.12);
           iz = tb.z;
           intensity = Math.min(2.0, Math.hypot(vb.x, vb.y, vb.z) * 0.22);
         }
@@ -990,6 +1193,34 @@ export class PhysicsPlaygroundEngine {
       }
     } else {
       this.world.step();
+    }
+    // Lightweight systemic chemistry loop: burning bodies rise on thermal updrafts & ignite touching flammable neighbors
+    if (this.stepCount % 12 === 0) {
+      const burningPositions: THREE.Vector3[] = [];
+      for (const rec of this.records.values()) {
+        if (rec.chem.burning && rec.rigidBody) {
+          const t = rec.rigidBody.translation();
+          burningPositions.push(new THREE.Vector3(t.x, t.y, t.z));
+          if (rec.config.bodyType === 'dynamic') {
+            rec.rigidBody.applyImpulse({ x: 0, y: 0.35, z: 0 }, true);
+          }
+        }
+      }
+      if (burningPositions.length > 0 && this.weatherMode !== 'rain') {
+        for (const rec of this.records.values()) {
+          if (
+            rec.chem.burning ||
+            !rec.rigidBody ||
+            (rec.chem.material !== 'wood' && rec.chem.material !== 'grass')
+          ) {
+            continue;
+          }
+          const t = rec.rigidBody.translation();
+          if (burningPositions.some((bp) => bp.distanceToSquared(new THREE.Vector3(t.x, t.y, t.z)) < 4.5)) {
+            rec.chem.burning = true;
+          }
+        }
+      }
     }
     this.stepCount++;
   }

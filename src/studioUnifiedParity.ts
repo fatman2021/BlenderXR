@@ -22,6 +22,11 @@ import {
   computeRelativity,
   hydrogenOrbitalProbDensity,
 } from './unifiedPhysicsEngine';
+import {
+  exportClassicalLabToScene3D,
+  exportQuantumLabToScene3D,
+} from './physicsSceneExporter';
+import type { SceneDescription3D } from './procedural3dSceneBuilder';
 
 export interface UnifiedSceneRedstoneOp {
   blockType: VoxelBlockType;
@@ -700,3 +705,133 @@ export function buildExampleScenePlan(sceneId: string): BuiltExampleScenePlan | 
     summary: summaryParts.join(' · ') || def.label,
   };
 }
+
+export type UnifiedQuickSolverId =
+  | 'q_bell'
+  | 'q_chsh'
+  | 'q_tdse'
+  | 'c_nbody'
+  | 'c_lorentz'
+  | 'c_relativity';
+
+export interface UnifiedQuickSolverSpec {
+  id: UnifiedQuickSolverId;
+  domain: 'quantum' | 'classical';
+  label: string;
+  fallbackTitle: string;
+  fallbackColor: string;
+}
+
+export const UNIFIED_QUICK_SOLVERS: UnifiedQuickSolverSpec[] = [
+  { id: 'q_bell', domain: 'quantum', label: 'Bell |Φ+⟩ Circuit → 3D', fallbackTitle: 'Quantum_Bell_Circuit', fallbackColor: '#a855f7' },
+  { id: 'q_chsh', domain: 'quantum', label: 'CHSH Bell Test → 3D', fallbackTitle: 'Quantum_CHSH_Bell', fallbackColor: '#c084fc' },
+  { id: 'q_tdse', domain: 'quantum', label: '1D TDSE Barrier → 3D', fallbackTitle: 'Quantum_TDSE_Barrier', fallbackColor: '#a855f7' },
+  { id: 'c_nbody', domain: 'classical', label: 'N-Body Orrery → 3D', fallbackTitle: 'Classical_NBody_Orrery', fallbackColor: '#fbbf24' },
+  { id: 'c_lorentz', domain: 'classical', label: 'Lorentz Helix → 3D', fallbackTitle: 'Classical_Lorentz_Helix', fallbackColor: '#34d399' },
+  { id: 'c_relativity', domain: 'classical', label: 'Relativity (0.8c) → 3D', fallbackTitle: 'Classical_Relativity_LightCone', fallbackColor: '#38bdf8' },
+];
+
+export interface UnifiedQuickSolverResult {
+  id: UnifiedQuickSolverId;
+  domain: 'quantum' | 'classical';
+  scene: SceneDescription3D;
+  fallbackTitle: string;
+  fallbackColor: string;
+  readout: string;
+  status: string;
+}
+
+/**
+ * Pure-TS executor for the 6 Classical & Quantum benchmark solvers, returning
+ * full PBR SceneDescription3D payloads plus formatted physics telemetry.
+ */
+export function runUnifiedQuickSolver(solverId: UnifiedQuickSolverId): UnifiedQuickSolverResult {
+  if (solverId === 'q_bell') {
+    const qc = new QuantumCircuitSim(2);
+    qc.applySingleGate(0, 'H');
+    qc.applyCNOT(0, 1);
+    const s = qc.getQubitEntanglementEntropy(0);
+    const p = qc.getProbabilities().map((v) => v.toFixed(3)).join(', ');
+    const scene = exportQuantumLabToScene3D({ labId: 'circuit', circuit: qc });
+    return {
+      id: solverId,
+      domain: 'quantum',
+      scene,
+      fallbackTitle: 'Quantum_Bell_Circuit',
+      fallbackColor: '#a855f7',
+      readout: `Bell |Φ+⟩ = (|00⟩+|11⟩)/√2\nVon Neumann Entropy S = ${s.toFixed(3)} bits · P = [${p}]`,
+      status: `Bell |Φ+⟩ exported · S=${s.toFixed(3)} bits`,
+    };
+  }
+  if (solverId === 'q_chsh') {
+    const ch = computeChshBell(0, 90, 45, 135);
+    const absS = Math.abs(ch.S);
+    const scene = exportQuantumLabToScene3D({ labId: 'chsh', chshA: 0, chshAp: 90, chshB: 45, chshBp: 135 });
+    return {
+      id: solverId,
+      domain: 'quantum',
+      scene,
+      fallbackTitle: 'Quantum_CHSH_Bell',
+      fallbackColor: '#c084fc',
+      readout: `CHSH S = ${ch.S.toFixed(4)} | |S| = ${absS.toFixed(4)}\nClassical limit = 2.000 · Violates = ${ch.violatesLocalRealism}`,
+      status: `CHSH |S|=${absS.toFixed(4)} exported`,
+    };
+  }
+  if (solverId === 'q_tdse') {
+    const tdse = new Schrodinger1DSim(120, -8, 8);
+    tdse.potentialKind = 'barrier_tunneling';
+    tdse.resetWavepacket(-3.0, 0.75, 5.2);
+    for (let i = 0; i < 28; i++) tdse.step(0.015);
+    const scene = exportQuantumLabToScene3D({ labId: 'schrodinger', schrodinger: tdse });
+    const tel = tdse.getTelemetry();
+    return {
+      id: solverId,
+      domain: 'quantum',
+      scene,
+      fallbackTitle: 'Quantum_TDSE_Barrier',
+      fallbackColor: '#a855f7',
+      readout: `1D Schrödinger Crank-Nicolson\nNorm = ${tel.norm.toFixed(5)} · T = ${(tel.transmissionProb * 100).toFixed(1)}%`,
+      status: `Exported TDSE barrier (${scene.objects.length} PBR objs)`,
+    };
+  }
+  if (solverId === 'c_nbody') {
+    const nb = new NBodyGravitationSim();
+    for (let i = 0; i < 60; i++) nb.step(0.015);
+    const scene = exportClassicalLabToScene3D({ labId: 'nbody', nbody: nb });
+    return {
+      id: solverId,
+      domain: 'classical',
+      scene,
+      fallbackTitle: 'Classical_NBody_Orrery',
+      fallbackColor: '#fbbf24',
+      readout: `Velocity Verlet 3-Body Orrery\nTotal Energy E = ${nb.getTelemetry().totalEnergy.toFixed(4)}`,
+      status: `Exported N-Body Orrery (${scene.objects.length} PBR objs)`,
+    };
+  }
+  if (solverId === 'c_lorentz') {
+    const lor = new LorentzParticleSim();
+    for (let i = 0; i < 70; i++) lor.step(0.025);
+    const scene = exportClassicalLabToScene3D({ labId: 'lorentz', lorentz: lor });
+    return {
+      id: solverId,
+      domain: 'classical',
+      scene,
+      fallbackTitle: 'Classical_Lorentz_Helix',
+      fallbackColor: '#34d399',
+      readout: `Boris Pusher Lorentz E×B Helix`,
+      status: `Exported Lorentz Helix (${scene.objects.length} PBR objs)`,
+    };
+  }
+  const rel = computeRelativity(0.8);
+  const scene = exportClassicalLabToScene3D({ labId: 'relativity', beta: 0.8 });
+  return {
+    id: 'c_relativity',
+    domain: 'classical',
+    scene,
+    fallbackTitle: 'Classical_Relativity_LightCone',
+    fallbackColor: '#38bdf8',
+    readout: `Special Relativity (β = 0.800c)\nγ = ${rel.gamma.toFixed(4)} · Dilated t' = ${rel.dilatedTimeS.toFixed(4)}s · Contracted L' = ${rel.contractedLengthM.toFixed(4)}m`,
+    status: `Relativity γ(0.8c)=${rel.gamma.toFixed(3)} exported`,
+  };
+}
+
