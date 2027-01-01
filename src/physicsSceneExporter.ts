@@ -15,15 +15,17 @@
  *    Raytracer/Scripts, ComfyUI, Physics Playground JSON, Mainframe CRT, Worcester)
  */
 
-import type {
-  SceneDescription3D,
-  SceneEnvironmentType,
-  SceneGroundType,
-  SceneObject3D,
-  SceneObjectAnimation,
-  SceneObjectType,
-  ScenePointLight3D,
-  SceneTextureKind,
+import {
+  computeDefaultSimulationManifest,
+  computeSceneDetailManifest,
+  type SceneDescription3D,
+  type SceneEnvironmentType,
+  type SceneGroundType,
+  type SceneObject3D,
+  type SceneObjectAnimation,
+  type SceneObjectType,
+  type ScenePointLight3D,
+  type SceneTextureKind,
 } from './procedural3dSceneBuilder';
 import {
   HarmonicOscillatorSim,
@@ -172,7 +174,7 @@ export const RESEARCH_LAB_IDS: ReadonlySet<string> = new Set([
 ]);
 
 function r2(n: number): number {
-  return Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
+  return Math.round((Number.isFinite(n) ? n : 0) * 10000) / 10000;
 }
 
 function clamp(n: number, lo: number, hi: number): number {
@@ -370,8 +372,25 @@ function finalizePhysicsScene(config: {
   const contrasted = polishMaterialContrast(base);
   const withObjects: SceneDescription3D = { ...base, objects: contrasted.objects };
   const provenanced = ensureUniqueSceneProvenance(withObjects, uniqueSeed, 'procedural_scratch');
-  const qualityAudit = auditSceneQuality(provenanced, 0, false, contrasted.adjustedCount);
-  return { ...provenanced, qualityAudit };
+  const sceneDetailManifest = computeSceneDetailManifest(provenanced);
+  const simulationManifest = computeDefaultSimulationManifest({ ...provenanced, sceneDetailManifest });
+  const enriched: SceneDescription3D = {
+    ...provenanced,
+    sceneDetailManifest,
+    simulationManifest: {
+      ...simulationManifest,
+      keywords: config.keywords,
+      telemetrySummary: config.summary,
+    },
+    materialNotes: [
+      'PBR anti-washout lab lighting with spectral color separation',
+      'Grounded multi-part apparatus geometry built directly from live numerical solver state',
+      `High-precision 4-decimal state snapshot (${provenanced.objects.length} elements, ${sceneDetailManifest.estimatedTriangles} est. triangles)`,
+      `Domain=${simulationManifest.domain}, solverFamily=${simulationManifest.solverFamily}, scheme=${simulationManifest.integrationScheme}`,
+    ],
+  };
+  const qualityAudit = auditSceneQuality(enriched, 0, false, contrasted.adjustedCount);
+  return { ...enriched, qualityAudit };
 }
 
 // ============================================================================
@@ -718,7 +737,7 @@ export function exportClassicalLabToScene3D(
         texture: 'metal',
       }),
     ];
-    const atoms = snap.gas.particles.slice(0, 28);
+    const atoms = snap.gas.particles.slice(0, 256);
     atoms.forEach((a, i) => {
       const spd = Math.hypot(a.vx, a.vy);
       const hot = spd > 1.8;
@@ -2899,7 +2918,7 @@ export function exportBlenderSimToScene3D(
         texture: 'glass',
       }),
     ];
-    const pts = sim.liquid.particles.slice(0, 32);
+    const pts = sim.liquid.particles.slice(0, 256);
     pts.forEach((p, i) => {
       objs.push(
         makeObj(`LiquidDrop_${i + 1}`, 'sphere', [p.x * 1.45, 0.42 + p.y, p.z * 1.45], [0.34, 0.34, 0.34], '#0ea5e9', {
@@ -3048,7 +3067,7 @@ export function exportBlenderSimToScene3D(
       makeObj('Containment_Rim_S', 'box', [0, 0.55, 2.1], [4.4, 0.46, 0.18], '#334155', { metalness: 0.78, roughness: 0.34, texture: 'metal' }),
       makeObj('Containment_Rim_W', 'box', [-2.1, 0.55, 0], [0.18, 0.46, 4.4], '#334155', { metalness: 0.78, roughness: 0.34, texture: 'metal' }),
       makeObj('Containment_Rim_E', 'box', [2.1, 0.55, 0], [0.18, 0.46, 4.4], '#334155', { metalness: 0.78, roughness: 0.34, texture: 'metal' }),
-      ...gm.grains.slice(0, 36).map((g, i) =>
+      ...gm.grains.slice(0, 256).map((g, i) =>
         makeObj(
           `Grain_${i + 1}`,
           'sphere',
@@ -3144,7 +3163,7 @@ export function exportBlenderSimToScene3D(
 
   // Unified rich fallback for remaining Blender Sim Suite solvers using live exported points
   const exp = sim.exportTo3DPoints();
-  const sampleStep = Math.max(1, Math.floor(exp.points.length / 28));
+  const sampleStep = Math.max(1, Math.floor(exp.points.length / 180));
   const objs: SceneObject3D[] = [
     ...buildLabStage(exp.colorHex, 7.6, 5.6),
   ];

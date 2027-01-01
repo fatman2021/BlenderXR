@@ -169,8 +169,14 @@ export function computeSceneUniquenessHash(desc: SceneDescription3D): string {
     String(desc.objects.length),
   ];
   for (const o of desc.objects) {
+    const texSig = o.material.proceduralTexture
+      ? `${o.material.proceduralTexture.pattern}@${o.material.proceduralTexture.seed}`
+      : o.material.texture;
+    const meshSig = o.customMesh
+      ? `${o.customMesh.kind}${o.customMesh.kind === 'parametric_surface' ? `:${o.customMesh.variant}` : ''}`
+      : 'preset';
     parts.push(
-      `${o.type}:${o.pos.map((n) => n.toFixed(2)).join(',')}:${o.rot.map((n) => n.toFixed(1)).join(',')}:${o.scale.map((n) => n.toFixed(2)).join(',')}:${o.material.colorHex.toLowerCase()}:${o.repeatCount ?? 1}`,
+      `${o.type}[${meshSig}]:${texSig}:${o.pos.map((n) => n.toFixed(2)).join(',')}:${o.rot.map((n) => n.toFixed(1)).join(',')}:${o.scale.map((n) => n.toFixed(2)).join(',')}:${o.material.colorHex.toLowerCase()}:${o.repeatCount ?? 1}`,
     );
   }
   const joined = parts.join('|');

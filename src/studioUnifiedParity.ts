@@ -40,7 +40,7 @@ export interface UnifiedSceneRedstoneOp {
 export interface UnifiedExampleScene {
   id: string;
   label: string;
-  category: 'Redstone Lab' | 'Blender 13-Sim' | 'Classical Physics' | 'Quantum Physics';
+  category: 'Redstone Lab' | 'Blender 16-Sim' | 'Classical Physics' | 'Quantum Physics';
   description: string;
   accentHex: string;
   redstoneOps?: UnifiedSceneRedstoneOp[];
@@ -72,7 +72,7 @@ export interface UnifiedScriptExample {
   id: string;
   name: string;
   lang: PolyglotLanguage;
-  category: 'Redstone Lab' | 'Blender 13-Sim' | 'Classical & Quantum' | 'Mainframe BASIC';
+  category: 'Redstone Lab' | 'Blender 16-Sim' | 'Classical & Quantum' | 'Mainframe BASIC';
   code: string;
 }
 
@@ -116,7 +116,7 @@ export const UNIFIED_EXAMPLE_SCENES: UnifiedExampleScene[] = [
   {
     id: 'cloth_wind_collider',
     label: 'Cloth XPBD Wind Tunnel & Collider',
-    category: 'Blender 13-Sim',
+    category: 'Blender 16-Sim',
     description: 'XPBD cloth sheet with wind loading, tearing threshold, and spherical collision deflector.',
     accentHex: '#38bdf8',
     simKind: 'cloth',
@@ -126,7 +126,7 @@ export const UNIFIED_EXAMPLE_SCENES: UnifiedExampleScene[] = [
   {
     id: 'ocean_gerstner_foam',
     label: 'Gerstner Ocean & Crest Foam',
-    category: 'Blender 13-Sim',
+    category: 'Blender 16-Sim',
     description: '4-octave directional Gerstner wave spectrum with Jacobian crest foam mask projected into 3D.',
     accentHex: '#06b6d4',
     simKind: 'ocean',
@@ -136,7 +136,7 @@ export const UNIFIED_EXAMPLE_SCENES: UnifiedExampleScene[] = [
   {
     id: 'gas_fire_plume',
     label: 'Eulerian Fire & Smoke Plume',
-    category: 'Blender 13-Sim',
+    category: 'Blender 16-Sim',
     description: 'Buoyant advection, vorticity confinement, and blackbody combustion field solver.',
     accentHex: '#f97316',
     simKind: 'fluid_gas',
@@ -215,7 +215,7 @@ export const UNIFIED_COMFY_GRAPHS: UnifiedComfyGraphPreset[] = [
   },
   {
     id: 'blender_sim_pipeline',
-    label: 'Blender 13-Sim → 3D Viewport Mesh',
+    label: 'Blender 16-Sim → 3D Viewport Mesh',
     description: 'Force Field Generator → Cloth/Gas/Ocean Solver → Particle Deflector → 3D Viewport Projection.',
     nodes: [
       {
@@ -557,9 +557,9 @@ print('Redstone circuit synced to 3D:', JSON.stringify(stats));`,
   },
   {
     id: 'ts_blender_sim_suite',
-    name: 'TypeScript > Blender 13-System Sim Suite',
+    name: 'TypeScript > Blender 16-System Sim Suite',
     lang: 'ts',
-    category: 'Blender 13-Sim',
+    category: 'Blender 16-Sim',
     code: `// Drives Cloth, Gerstner Ocean & Fire/Smoke solvers and projects to 3D
 const clothRes = app.physics.runBlenderSim?.('cloth', 24, { redstonePower: 9 });
 const oceanRes = app.physics.runBlenderSim?.('ocean', 20, { redstonePower: 11 });
@@ -734,6 +734,7 @@ export const UNIFIED_QUICK_SOLVERS: UnifiedQuickSolverSpec[] = [
 export interface UnifiedQuickSolverResult {
   id: UnifiedQuickSolverId;
   domain: 'quantum' | 'classical';
+  liveLabId: string;
   scene: SceneDescription3D;
   fallbackTitle: string;
   fallbackColor: string;
@@ -753,28 +754,32 @@ export function runUnifiedQuickSolver(solverId: UnifiedQuickSolverId): UnifiedQu
     const s = qc.getQubitEntanglementEntropy(0);
     const p = qc.getProbabilities().map((v) => v.toFixed(3)).join(', ');
     const scene = exportQuantumLabToScene3D({ labId: 'circuit', circuit: qc });
+    scene.liveSim = { domain: 'quantum', labId: 'circuit' };
     return {
       id: solverId,
       domain: 'quantum',
+      liveLabId: 'circuit',
       scene,
       fallbackTitle: 'Quantum_Bell_Circuit',
       fallbackColor: '#a855f7',
       readout: `Bell |Φ+⟩ = (|00⟩+|11⟩)/√2\nVon Neumann Entropy S = ${s.toFixed(3)} bits · P = [${p}]`,
-      status: `Bell |Φ+⟩ exported · S=${s.toFixed(3)} bits`,
+      status: `Bell |Φ+⟩ LIVE 3D · S=${s.toFixed(3)} bits`,
     };
   }
   if (solverId === 'q_chsh') {
     const ch = computeChshBell(0, 90, 45, 135);
     const absS = Math.abs(ch.S);
     const scene = exportQuantumLabToScene3D({ labId: 'chsh', chshA: 0, chshAp: 90, chshB: 45, chshBp: 135 });
+    scene.liveSim = { domain: 'quantum', labId: 'chsh' };
     return {
       id: solverId,
       domain: 'quantum',
+      liveLabId: 'chsh',
       scene,
       fallbackTitle: 'Quantum_CHSH_Bell',
       fallbackColor: '#c084fc',
       readout: `CHSH S = ${ch.S.toFixed(4)} | |S| = ${absS.toFixed(4)}\nClassical limit = 2.000 · Violates = ${ch.violatesLocalRealism}`,
-      status: `CHSH |S|=${absS.toFixed(4)} exported`,
+      status: `CHSH |S|=${absS.toFixed(4)} LIVE 3D`,
     };
   }
   if (solverId === 'q_tdse') {
@@ -783,55 +788,63 @@ export function runUnifiedQuickSolver(solverId: UnifiedQuickSolverId): UnifiedQu
     tdse.resetWavepacket(-3.0, 0.75, 5.2);
     for (let i = 0; i < 28; i++) tdse.step(0.015);
     const scene = exportQuantumLabToScene3D({ labId: 'schrodinger', schrodinger: tdse });
+    scene.liveSim = { domain: 'quantum', labId: 'schrodinger' };
     const tel = tdse.getTelemetry();
     return {
       id: solverId,
       domain: 'quantum',
+      liveLabId: 'schrodinger',
       scene,
       fallbackTitle: 'Quantum_TDSE_Barrier',
       fallbackColor: '#a855f7',
       readout: `1D Schrödinger Crank-Nicolson\nNorm = ${tel.norm.toFixed(5)} · T = ${(tel.transmissionProb * 100).toFixed(1)}%`,
-      status: `Exported TDSE barrier (${scene.objects.length} PBR objs)`,
+      status: `Mounted LIVE 3D TDSE barrier`,
     };
   }
   if (solverId === 'c_nbody') {
     const nb = new NBodyGravitationSim();
     for (let i = 0; i < 60; i++) nb.step(0.015);
     const scene = exportClassicalLabToScene3D({ labId: 'nbody', nbody: nb });
+    scene.liveSim = { domain: 'classical', labId: 'nbody' };
     return {
       id: solverId,
       domain: 'classical',
+      liveLabId: 'nbody',
       scene,
       fallbackTitle: 'Classical_NBody_Orrery',
       fallbackColor: '#fbbf24',
       readout: `Velocity Verlet 3-Body Orrery\nTotal Energy E = ${nb.getTelemetry().totalEnergy.toFixed(4)}`,
-      status: `Exported N-Body Orrery (${scene.objects.length} PBR objs)`,
+      status: `Mounted LIVE 3D N-Body Orrery`,
     };
   }
   if (solverId === 'c_lorentz') {
     const lor = new LorentzParticleSim();
     for (let i = 0; i < 70; i++) lor.step(0.025);
     const scene = exportClassicalLabToScene3D({ labId: 'lorentz', lorentz: lor });
+    scene.liveSim = { domain: 'classical', labId: 'lorentz' };
     return {
       id: solverId,
       domain: 'classical',
+      liveLabId: 'lorentz',
       scene,
       fallbackTitle: 'Classical_Lorentz_Helix',
       fallbackColor: '#34d399',
       readout: `Boris Pusher Lorentz E×B Helix`,
-      status: `Exported Lorentz Helix (${scene.objects.length} PBR objs)`,
+      status: `Mounted LIVE 3D Lorentz Helix`,
     };
   }
   const rel = computeRelativity(0.8);
   const scene = exportClassicalLabToScene3D({ labId: 'relativity', beta: 0.8 });
+  scene.liveSim = { domain: 'classical', labId: 'relativity' };
   return {
     id: 'c_relativity',
     domain: 'classical',
+    liveLabId: 'relativity',
     scene,
     fallbackTitle: 'Classical_Relativity_LightCone',
     fallbackColor: '#38bdf8',
     readout: `Special Relativity (β = 0.800c)\nγ = ${rel.gamma.toFixed(4)} · Dilated t' = ${rel.dilatedTimeS.toFixed(4)}s · Contracted L' = ${rel.contractedLengthM.toFixed(4)}m`,
-    status: `Relativity γ(0.8c)=${rel.gamma.toFixed(3)} exported`,
+    status: `Relativity γ(0.8c)=${rel.gamma.toFixed(3)} LIVE 3D`,
   };
 }
 

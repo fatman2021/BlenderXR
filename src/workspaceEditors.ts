@@ -1243,11 +1243,24 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
       if (fmt === 'json' || (rawCode.startsWith('{') && rawCode.includes('"objects"'))) {
         try {
           const primitives = parseAiSceneBlueprint(rawCode);
-          const lines = this.cb.onSpawnAiSceneBlueprint?.(primitives, 'Scripting JSON Blueprint') || [
-            `>>> Parsed ${primitives.length} scene object(s).`,
-          ];
-          appendToConsole(lines);
-          setAiStatus(`Spawned ${primitives.length} obj(s)`, 'ok');
+          if (this.cb.onApplyPhysicsBlueprint) {
+            const parsedScene = parseSceneDescription3D(rawCode, 'Scripting JSON Scene');
+            const normalizedJson = scene3DToPhysicsScenarioJson(parsedScene);
+            const lines = this.cb.onApplyPhysicsBlueprint(
+              parsedScene,
+              primitives,
+              normalizedJson,
+              parsedScene.title || 'Scripting JSON Scene'
+            );
+            appendToConsole(lines);
+            setAiStatus(`Synced "${parsedScene.title}" (${parsedScene.objects.length} unbounded objs)`, 'ok');
+          } else {
+            const lines = this.cb.onSpawnAiSceneBlueprint?.(primitives, 'Scripting JSON Blueprint') || [
+              `>>> Parsed ${primitives.length} scene object(s).`,
+            ];
+            appendToConsole(lines);
+            setAiStatus(`Spawned ${primitives.length} obj(s)`, 'ok');
+          }
         } catch (err) {
           const msg = err instanceof Error ? err.message : 'Invalid scene JSON.';
           appendToConsole([`>>> Scene JSON error: ${msg}`]);
@@ -2119,9 +2132,16 @@ Full API: app.objects, app.edit, app.sculpt, app.materials, app.modifiers, app.p
           const res = runUnifiedQuickSolver(solverId);
           const target = getTarget();
           let expMsg = '';
-          if (this.cb.onExportPhysicsScene3D) {
+          if ((target === 'blender' || target === 'all') && this.cb.onMountLiveSim) {
+            this.cb.onMountLiveSim(res.domain, res.liveLabId);
+            expMsg = `Mounted LIVE 3D sim (${res.liveLabId}) → Blender XR viewport`;
+            if (target === 'all' && this.cb.onExportPhysicsScene3D) {
+              this.cb.onExportPhysicsScene3D(res.scene, target);
+              expMsg = `Mounted LIVE 3D sim (${res.liveLabId}) across all workspaces`;
+            }
+          } else if (this.cb.onExportPhysicsScene3D) {
             this.cb.onExportPhysicsScene3D(res.scene, target);
-            expMsg = `Exported ${res.scene.objects.length} PBR 3D objs → ${target} (${res.scene.qualityAudit?.score ?? 90}/100)`;
+            expMsg = `Exported LIVE ${res.liveLabId} → ${target} (${res.scene.objects.length} objs)`;
           } else {
             this.cb.onProjectPhysicsTo3D?.(
               res.fallbackTitle,

@@ -1285,7 +1285,7 @@ export class UnifiedPhysicsLabsUI {
 
   public buildExportScene3D(): SceneDescription3D {
     if (this.mode === 'quantum') {
-      return exportQuantumLabToScene3D({
+      const s = exportQuantumLabToScene3D({
         labId: this.quantumLab,
         schrodinger: this.schrodinger,
         circuit: this.circuit,
@@ -1307,8 +1307,10 @@ export class UnifiedPhysicsLabsUI {
         radComptonDeg: this.radComptonDeg,
         elapsed: this.elapsed,
       });
+      s.liveSim = { domain: 'quantum', labId: this.quantumLab };
+      return s;
     }
-    return exportClassicalLabToScene3D({
+    const s = exportClassicalLabToScene3D({
       labId: this.classicalLab,
       nbody: this.nbody,
       oscillator: this.oscillator,
@@ -1324,27 +1326,28 @@ export class UnifiedPhysicsLabsUI {
       projDrag: this.projDrag,
       elapsed: this.elapsed,
     });
+    s.liveSim = { domain: 'classical', labId: this.classicalLab };
+    return s;
   }
 
   public exportActiveScene3D(target: string = 'blender') {
     const activeLabId = this.mode === 'quantum' ? this.quantumLab : this.classicalLab;
-    // When targeting the main Blender XR 3D viewport, mount the REAL live solver!
-    if (target === 'blender' && this.cb.onMountLiveSim) {
+    // When targeting the main Blender XR 3D viewport (or all workspaces), mount the REAL live solver!
+    if ((target === 'blender' || target === 'all') && this.cb.onMountLiveSim) {
       this.cb.onMountLiveSim(this.mode, activeLabId);
       if (this.readoutEl) {
         this.readoutEl.textContent = `Mounted LIVE 3D sim (${activeLabId}) → Blender XR viewport`;
       }
-      return this.buildExportScene3D();
+      if (target === 'blender') return this.buildExportScene3D();
     }
     const scene = this.buildExportScene3D();
     if (this.cb.onExportScene3D) {
       const logs = this.cb.onExportScene3D(scene, target);
       if (this.readoutEl && logs.length > 0) {
-        this.readoutEl.textContent = `Exported ${scene.objects.length} PBR 3D objs → ${target} (${scene.qualityAudit?.score ?? 90}/100)`;
+        this.readoutEl.textContent = `Exported LIVE ${activeLabId} → ${target} (${scene.objects.length} objs)`;
       }
       return scene;
     }
-    // Fallback if mounted standalone without full scene exporter
     const pts = scene.objects.map((o) => o.pos as [number, number, number]);
     const colorHex = scene.objects[0]?.material.colorHex || '#38bdf8';
     this.cb.onProjectPointsTo3D?.(scene.title, pts, colorHex);

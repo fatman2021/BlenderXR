@@ -3708,6 +3708,9 @@ READY.
       this.redstoneLabView.setOnExportPhysicsScene3D((scene, target) =>
         this.importSceneIntoWorkspaces((target || 'blender') as SceneImportTarget, scene, true)
       );
+      this.redstoneLabView.setOnMountLiveSim((domain, labId, solver) =>
+        this.callbacks.onMountLiveSim?.(domain, labId, solver)
+      );
     }
 
     // Populate Program Dropdown
@@ -3772,7 +3775,12 @@ READY.
             this.videoPipeline.activeQualityStandard
           );
           const outLogs =
-            detailedRes && detailedRes.length > 0
+            scene.liveSim && this.callbacks.onMountLiveSim
+              ? (() => {
+                  this.callbacks.onMountLiveSim!(scene.liveSim!.domain, scene.liveSim!.labId);
+                  return [`Mounted LIVE 3D sim (${scene.liveSim!.domain}:${scene.liveSim!.labId})`];
+                })()
+              : detailedRes && detailedRes.length > 0
               ? detailedRes
               : (this.callbacks.onSpawnAiSceneBlueprint?.(primitives, title || scene.title) ?? []);
           this.callbacks.onPhysicsSyncScene?.();
@@ -6820,9 +6828,11 @@ READY.
       const rtFmt = (this.container.querySelector('#rt-ai-format') as HTMLSelectElement | null)?.value;
       if (rtFmt === 'json' || (code.trim().startsWith('{') && code.includes('"objects"'))) {
         try {
-          const primitives = parseAiSceneBlueprint(code);
-          const lines = this.callbacks.onSpawnAiSceneBlueprint?.(primitives, 'Raytracer JSON Blueprint') ?? [];
-          if (statusEl) statusEl.textContent = lines[lines.length - 1] || `Spawned ${primitives.length} objects.`;
+          const parsed = parseSceneDescription3D(code, 'Raytracer JSON Scene', this.activeVisualSeed);
+          const logs = this.importSceneIntoWorkspaces('blender', parsed, false);
+          if (statusEl) {
+            statusEl.textContent = logs[logs.length - 1] || `Synced "${parsed.title}" (${parsed.objects.length} unbounded objs).`;
+          }
         } catch (err) {
           if (statusEl) statusEl.textContent = err instanceof Error ? err.message : 'Invalid JSON scene blueprint.';
         }
@@ -7251,8 +7261,16 @@ READY.
       const sel = this.container.querySelector('#select-worcester-export-target') as HTMLSelectElement | null;
       const target = (sel?.value || 'blender') as SceneImportTarget;
       const res = runUnifiedQuickSolver(solverId);
-      const logs = this.importSceneIntoWorkspaces(target, res.scene, true);
       const pill = this.container.querySelector('#worcester-scene-sync-pill');
+      if ((target === 'blender' || target === 'all') && this.callbacks.onMountLiveSim) {
+        this.callbacks.onMountLiveSim(res.domain, res.liveLabId);
+        if (target === 'blender') {
+          this.setWorkspace('layout');
+          if (pill) pill.textContent = res.status;
+          return;
+        }
+      }
+      const logs = this.importSceneIntoWorkspaces(target, res.scene, true);
       if (pill) pill.textContent = logs[logs.length - 1] || res.status;
     };
     this.container.querySelector('#btn-worcester-quantum-bell')?.addEventListener('click', () => runWorcesterQuantum('q_bell'));
@@ -12591,20 +12609,29 @@ READY.
       img.src = previewUrl;
     };
 
+    if (scene.pacingProfile) {
+      this.redstoneLabView?.setPacingEconomy(scene.pacingProfile);
+    }
     for (const t of targets) {
       if (t === 'blender') {
-        const detailedRes = this.callbacks.onSpawnDetailedScene3D?.(
-          scene,
-          this.videoPipeline.activePipelineMode,
-          this.videoPipeline.activeQualityStandard
-        );
-        if (detailedRes && detailedRes.length > 0) {
+        if (scene.liveSim && this.callbacks.onMountLiveSim) {
+          this.callbacks.onMountLiveSim(scene.liveSim.domain, scene.liveSim.labId);
           spawnedInBlender = true;
-          logs.push(`Blender XR (${scene.objects.length} AAA objs)`);
+          logs.push(`Blender XR (LIVE ${scene.liveSim.domain}:${scene.liveSim.labId})`);
         } else {
-          const primitives = scene3DToAiPrimitives(scene);
-          const res = this.callbacks.onSpawnAiSceneBlueprint?.(primitives, scene.title) ?? [];
-          logs.push(res.length > 0 ? `Blender XR (${primitives.length} objs)` : 'Blender XR (queued)');
+          const detailedRes = this.callbacks.onSpawnDetailedScene3D?.(
+            scene,
+            this.videoPipeline.activePipelineMode,
+            this.videoPipeline.activeQualityStandard
+          );
+          if (detailedRes && detailedRes.length > 0) {
+            spawnedInBlender = true;
+            logs.push(`Blender XR (${scene.objects.length} AAA unbounded objs)`);
+          } else {
+            const primitives = scene3DToAiPrimitives(scene);
+            const res = this.callbacks.onSpawnAiSceneBlueprint?.(primitives, scene.title) ?? [];
+            logs.push(res.length > 0 ? `Blender XR (${primitives.length} objs)` : 'Blender XR (queued)');
+          }
         }
       } else if (t === 'mainframe') {
         this.activeScene3d = scene;
@@ -12707,11 +12734,15 @@ READY.
         logs.push(res?.ok ? `Redstone (${res.blockCount} voxels + 3D PBR)` : 'Redstone (3D PBR)');
       } else if (t === 'physics') {
         if (!spawnedInBlender) {
-          this.callbacks.onSpawnDetailedScene3D?.(
-            scene,
-            this.videoPipeline.activePipelineMode,
-            this.videoPipeline.activeQualityStandard
-          );
+          if (scene.liveSim && this.callbacks.onMountLiveSim) {
+            this.callbacks.onMountLiveSim(scene.liveSim.domain, scene.liveSim.labId);
+          } else {
+            this.callbacks.onSpawnDetailedScene3D?.(
+              scene,
+              this.videoPipeline.activePipelineMode,
+              this.videoPipeline.activeQualityStandard
+            );
+          }
           spawnedInBlender = true;
         }
         const physJson = scene3DToPhysicsScenarioJson(scene);

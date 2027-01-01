@@ -185,3 +185,27 @@ test('beam/bond rotations export exact degrees (never radian leaks) and bench tr
   const bond = dftScene.objects.find((o) => o.name === 'Covalent_Bond_1')!;
   assert.ok(bond && Math.max(...bond.rot.map(Math.abs)) >= 80, `Expected horizontal benzene bond (~90 deg), got ${bond?.rot}`);
 });
+
+test('exported simulations attach rich manifests and lift particle truncation caps', () => {
+  const base = createClassicalBase();
+  const gasScene = exportClassicalLabToScene3D({ ...base, labId: 'gas' });
+  assert.ok(gasScene.simulationManifest && gasScene.simulationManifest.schemaVersion === 'ultra-sim-json-v1');
+  assert.ok(gasScene.sceneDetailManifest && gasScene.sceneDetailManifest.schemaVersion === 'ultra-scene-json-v1');
+  const gasAtoms = gasScene.objects.filter((o) => o.name.startsWith('GasAtom_'));
+  assert.ok(gasAtoms.length > 40, `Expected >40 gas atoms exported (no 28 cap), got ${gasAtoms.length}`);
+
+  const qScene = exportQuantumLabToScene3D({ ...createQuantumBase(), labId: 'schrodinger' });
+  assert.equal(qScene.simulationManifest?.domain, 'quantum');
+  assert.ok((qScene.simulationManifest?.governingEquations.length ?? 0) >= 1);
+
+  const sim = new BlenderSimSuiteController();
+  sim.activeKind = 'fluid_liquid';
+  for (let i = 0; i < 4; i++) sim.step(0.018);
+  const liquidScene = exportBlenderSimToScene3D(sim);
+  assert.equal(liquidScene.simulationManifest?.domain, 'blender');
+  const drops = liquidScene.objects.filter((o) => o.name.startsWith('LiquidDrop_'));
+  assert.ok(drops.length > 32, `Expected >32 liquid drops exported (no 32 cap), got ${drops.length}`);
+
+  const jsonStr = scene3DToPhysicsScenarioJson(gasScene);
+  assert.ok(jsonStr.length > 35_000, `Expected rich simulation JSON >35KB, got ${jsonStr.length} bytes`);
+});

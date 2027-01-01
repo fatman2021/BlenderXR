@@ -22,11 +22,11 @@ import {
 } from './src/aiContentEngine.ts';
 
 const GEMINI_CONTENT_MODEL = 'gemini-3.5-flash-lite';
-const MAX_AI_PROMPT_LEN = 32_000;
-const MAX_AI_SCENE_PROMPT_LEN = 48_000;
-const MAX_AI_CONTENT_LEN = 600_000;
+const MAX_AI_PROMPT_LEN = 64_000;
+const MAX_AI_SCENE_PROMPT_LEN = 96_000;
+const MAX_AI_CONTENT_LEN = 2_000_000;
 const MAX_AI_REQ_PER_MIN = 20;
-const GEMINI_TIMEOUT_MS = 75_000;
+const GEMINI_TIMEOUT_MS = 120_000;
 const aiRateBuckets = new Map<string, number[]>();
 
 let cachedGeminiClient: GoogleGenAI | null = null;
@@ -77,6 +77,7 @@ function buildSystemInstruction(format: AiArtifactFormat, task: 'create' | 'edit
 interface GeminiInteractionOptions {
   thinkingLevel?: 'minimal' | 'low' | 'medium' | 'high';
   seed?: number;
+  maxOutputTokens?: number;
   responseFormat?: Record<string, unknown>;
   timeoutMs?: number;
 }
@@ -101,6 +102,9 @@ async function runGeminiInteraction(
     try {
       const generationConfig: Record<string, unknown> = {};
       if (options?.thinkingLevel) generationConfig.thinking_level = options.thinkingLevel;
+      if (typeof options?.maxOutputTokens === 'number' && Number.isFinite(options.maxOutputTokens) && options.maxOutputTokens > 0) {
+        generationConfig.max_output_tokens = Math.floor(options.maxOutputTokens);
+      }
       if (typeof options?.seed === 'number' && Number.isFinite(options.seed) && options.seed > 0) {
         generationConfig.seed = Math.floor(options.seed) % 2147483000;
       }
@@ -974,6 +978,8 @@ async function startServer(): Promise<void> {
                 transmission: { type: 'number' },
                 opacity: { type: 'number' },
                 texture: { type: 'string' },
+                proceduralTexture: { type: 'object' },
+                customMaterial: { type: 'object' },
               },
               required: ['colorHex', 'metalness', 'roughness', 'texture'],
             },
@@ -982,6 +988,7 @@ async function startServer(): Promise<void> {
             grounded: { type: 'boolean' },
             repeatCount: { type: 'number' },
             repeatSpread: { type: 'number' },
+            customMesh: { type: 'object' },
             physics: {
               type: 'object',
               properties: {
@@ -991,10 +998,21 @@ async function startServer(): Promise<void> {
                 restitution: { type: 'number' },
               },
             },
+            lodProfile: { type: 'object' },
+            uvChannels: { type: 'array', items: { type: 'string' } },
+            solverBinding: { type: 'object' },
+            surfaceDetailNotes: { type: 'string' },
           },
           required: ['name', 'type', 'pos', 'rot', 'scale', 'material', 'grounded'],
         },
       },
+      materialNotes: { type: 'array', items: { type: 'string' } },
+      negativeConstraints: { type: 'array', items: { type: 'string' } },
+      sourceKeywords: { type: 'array', items: { type: 'string' } },
+      liveSim: { type: 'object' },
+      pacingProfile: { type: 'string' },
+      narrativePacing: { type: 'object' },
+      simulationManifest: { type: 'object' },
     },
     required: ['title', 'summary', 'environment', 'sky', 'fog', 'ground', 'lighting', 'camera', 'objects'],
   };
@@ -1023,18 +1041,19 @@ async function startServer(): Promise<void> {
       'You are a Principal Technical Artist, Cinematographer, and Physics Simulation Architect inside Blender XR Studio.',
       'Stage subjects clearly with staggered non-overlapping footprints, frame them inside the lens frustum, pair warm key lighting with cool hemisphere fill for crisp shadows, and vary PBR roughness/metalness/transmission/clearcoat across adjacent surfaces.',
       'For rich or multi-subject scenes, favor dense handcrafted environmental storytelling vignettes, vertical/multi-tier staging, and weather- or era-appropriate color grading (never apply extra clutter to simple single-object prompts).',
-      'Convert the user prompt (from a single simple primitive to an ultra-complex multi-subject scene or rigid-body simulation) into a single valid JSON object matching the full SceneDescription3D PBR schema.',
-      'Include sky, fog, ground, lighting, camera, optics, and material-accurate per-object physics hints ({bodyType:"dynamic"|"fixed",mass,friction,restitution}): wood/grass flammable medium friction (0.55–0.7), metal conductive dense (0.35–0.45), ice/wet glass slick low friction (0.08–0.18), stone/architecture heavy fixed anchors (0.75–0.9).',
-      'Prefer matching composite and living-entity types over bare cubes/cones/cylinders/spheres whenever the prompt names landmarks, vegetation, vehicles, creatures, or characters. Use repeatCount and repeatSpread for dense clusters up to 160 total instances.',
+      'Convert the user prompt (from a single simple primitive to an ultra-complex multi-subject scene or multiphysics simulation) into the LONGEST, most exhaustively detailed valid JSON object matching the full SceneDescription3D PBR + simulation schema.',
+      'Include comprehensive multi-paragraph summary, sky, fog, ground, lighting, camera, optics, materialNotes, negativeConstraints, sourceKeywords, narrativePacing, simulationManifest, and material-accurate per-object customMesh, material.proceduralTexture, material.customMaterial, lodProfile, uvChannels, solverBinding, surfaceDetailNotes, and physics hints ({bodyType:"dynamic"|"fixed",mass,friction,restitution}): wood/grass flammable medium friction (0.55–0.7), metal conductive dense (0.35–0.45), ice/wet glass slick low friction (0.08–0.18), stone/architecture heavy fixed anchors (0.75–0.9).',
+      'Prefer bespoke unbounded procedural mesh/texture/material specs and matching composite/living-entity types over bare primitives. Use repeatCount and repeatSpread for dense clusters up to 512 total instances.',
       typeVocabulary,
       complexity.targetHint,
-      'Return ONLY the raw compact JSON object with zero markdown fences and zero conversational preamble.',
+      'Return ONLY the complete, richly populated, un-abbreviated JSON object with zero markdown fences and zero conversational preamble.',
     ].join(' ');
     try {
       let result: { text: string; model: string };
       try {
         result = await runGeminiInteraction(prompt, systemInstruction, {
           seed: rawSeed,
+          maxOutputTokens: 65536,
           timeoutMs: complexity.timeoutMs,
           responseFormat: {
             type: 'text',
@@ -1044,8 +1063,8 @@ async function startServer(): Promise<void> {
         });
       } catch (schemaErr) {
         const msg = schemaErr instanceof Error ? schemaErr.message : String(schemaErr);
-        // Retry once with unconstrained JSON mode only for schema rejection errors
-        if (/schema|INVALID_ARGUMENT/i.test(msg) && !/API_KEY|PERMISSION/i.test(msg)) {
+        // Retry once with unconstrained JSON mode only for schema or max_output_tokens rejection errors
+        if (/schema|max_output_tokens|INVALID_ARGUMENT/i.test(msg) && !/API_KEY|PERMISSION/i.test(msg)) {
           result = await runGeminiInteraction(prompt, systemInstruction, {
             seed: rawSeed,
             timeoutMs: complexity.timeoutMs,

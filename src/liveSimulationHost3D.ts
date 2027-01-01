@@ -88,6 +88,10 @@ import {
   type LiveSimInstance,
   type ParametricSimState,
 } from './liveSimulationRegistry';
+import {
+  hashVarietySeed,
+  upgradeGroupToProceduralVariety,
+} from './proceduralVarietyEngine';
 
 export interface LiveSimView3D {
   group: THREE.Group;
@@ -160,7 +164,8 @@ function alignCylinderBetween(
 export function createLiveSimView3D(
   domain: LiveSimDomain,
   labId: string,
-  externalSolver?: unknown
+  externalSolver?: unknown,
+  opts?: { variantSeed?: number; isSoftwareGl?: boolean }
 ): LiveSimView3D {
   const instance = createLiveSimInstance(domain, labId, externalSolver);
   const group = new THREE.Group();
@@ -168,6 +173,7 @@ export function createLiveSimView3D(
   let summary = instance.label;
   let syncFn: () => void = () => {};
   const s = instance.solver;
+  const varietyTexturesToDispose: THREE.Texture[] = [];
 
   // =========================================================================
   // 1. BLENDER DCC & SHARED MULTIPHYSICS SOLVERS (16)
@@ -1582,6 +1588,19 @@ export function createLiveSimView3D(
     }
   }
 
+  // Upgrade untextured materials & static rigid primitives to seed-unique procedural PBR
+  // assets while preserving all live-mutated solver vertex buffers and InstancedMesh matrices.
+  const varietySeed = opts?.variantSeed ?? hashVarietySeed(domain, labId, instance.label);
+  const varietyStats = upgradeGroupToProceduralVariety(
+    group,
+    domain,
+    labId,
+    varietySeed,
+    varietyTexturesToDispose,
+    { isSoftwareGl: Boolean(opts?.isSoftwareGl), upgradeGeometries: true }
+  );
+  group.userData.proceduralVariety = varietyStats;
+
   // Initial sync so frame 0 already reflects the real solver state
   syncFn();
 
@@ -1596,7 +1615,13 @@ export function createLiveSimView3D(
       syncFn();
     },
     getSummary: () => summary,
-    dispose: () => disposeGroup(group),
+    dispose: () => {
+      disposeGroup(group);
+      for (const tex of varietyTexturesToDispose) {
+        tex.dispose();
+      }
+      varietyTexturesToDispose.length = 0;
+    },
   };
 }
 
@@ -1623,11 +1648,16 @@ export class LiveSimulationHost3D {
   public mount(
     domain: LiveSimDomain,
     labId: string,
-    opts?: { position?: [number, number, number]; externalSolver?: unknown }
+    opts?: { position?: [number, number, number]; externalSolver?: unknown; variantSeed?: number; isSoftwareGl?: boolean }
   ): { id: string; view: LiveSimView3D } {
     this.counter++;
     const id = `live_sim_${domain}_${labId}_${this.counter}`;
-    const view = createLiveSimView3D(domain, labId, opts?.externalSolver);
+    const variantSeed =
+      opts?.variantSeed ?? hashVarietySeed(domain, labId, this.counter, Date.now() & 0xfffff);
+    const view = createLiveSimView3D(domain, labId, opts?.externalSolver, {
+      variantSeed,
+      isSoftwareGl: opts?.isSoftwareGl,
+    });
     const offsetX = opts?.position ? opts.position[0] : ((this.views.size % 3) - 0) * 3.4;
     const offsetZ = opts?.position ? opts.position[2] : Math.floor(this.views.size / 3) * 3.4;
     const offsetY = opts?.position ? opts.position[1] : 0;

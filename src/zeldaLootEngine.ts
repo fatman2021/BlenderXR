@@ -10,6 +10,18 @@
  * share identical deterministic logic.
  */
 
+import {
+  GENRE_ECONOMY_PROFILES,
+  createDefaultPacingConfig,
+  evaluateMountUnlockStatus,
+  getSlotStatWeight,
+  getSlotsForMode,
+  type EquipmentSlotMode,
+  type GenreEconomyId,
+  type MountTierId,
+  type MountUnlockStatus,
+} from './progressionPacingEngine';
+
 export type LootCategoryId = 'exploration' | 'combat' | 'commerce' | 'crafting';
 
 export type LootMethodId =
@@ -128,6 +140,16 @@ export interface ZeldaInventoryState {
   activeBuffs: ZeldaActiveBuff[];
   completedMethods: Partial<Record<LootMethodId, number>>;
   recentLog: LootLogEntry[];
+  genreEconomy?: GenreEconomyId;
+  slotMode?: EquipmentSlotMode;
+  upgradeVsDropBias?: number;
+  elapsedPlayMin?: number;
+  objectiveDistanceM?: number;
+  tutorialComplete?: boolean;
+  regionsCleared?: number;
+  factionRep?: number;
+  activeMountId?: MountTierId;
+  equippedSlots?: Record<string, string>;
 }
 
 export interface LootActionOutcome {
@@ -572,6 +594,20 @@ export function createInitialZeldaInventory(): ZeldaInventoryState {
     activeBuffs: [],
     completedMethods: {},
     recentLog: [],
+    genreEconomy: 'open_world_action',
+    slotMode: 'unified_3',
+    upgradeVsDropBias: 0.55,
+    elapsedPlayMin: 18,
+    objectiveDistanceM: 420,
+    tutorialComplete: false,
+    regionsCleared: 0,
+    factionRep: 10,
+    activeMountId: 'on_foot',
+    equippedSlots: {
+      weapon: "Traveler's Sword",
+      outfit: 'Hylian Tunic',
+      relic: 'Shovel',
+    },
   };
 }
 
@@ -588,6 +624,71 @@ export function cloneZeldaInventory(state: ZeldaInventoryState): ZeldaInventoryS
     activeBuffs: state.activeBuffs.map((b) => ({ ...b })),
     completedMethods: { ...state.completedMethods },
     recentLog: state.recentLog.map((e) => ({ ...e, rewards: [...e.rewards] })),
+    ...(state.equippedSlots ? { equippedSlots: { ...state.equippedSlots } } : {}),
+  };
+}
+
+export function setZeldaPacingConfig(
+  input: ZeldaInventoryState,
+  patch: {
+    genreEconomy?: GenreEconomyId;
+    slotMode?: EquipmentSlotMode;
+    upgradeVsDropBias?: number;
+    objectiveDistanceM?: number;
+    tutorialComplete?: boolean;
+  }
+): ZeldaInventoryState {
+  const state = cloneZeldaInventory(input);
+  if (patch.genreEconomy) {
+    state.genreEconomy = patch.genreEconomy;
+    const defaults = createDefaultPacingConfig(patch.genreEconomy);
+    if (!patch.slotMode) state.slotMode = defaults.slotMode;
+    if (patch.upgradeVsDropBias === undefined) state.upgradeVsDropBias = defaults.upgradeVsDropBias;
+  }
+  if (patch.slotMode) state.slotMode = patch.slotMode;
+  if (typeof patch.upgradeVsDropBias === 'number') {
+    state.upgradeVsDropBias = Math.max(0, Math.min(1, patch.upgradeVsDropBias));
+  }
+  if (typeof patch.objectiveDistanceM === 'number') {
+    state.objectiveDistanceM = Math.max(0, patch.objectiveDistanceM);
+  }
+  if (typeof patch.tutorialComplete === 'boolean') {
+    state.tutorialComplete = patch.tutorialComplete;
+  }
+  const mount = evaluateZeldaPacingStatus(state).mount;
+  state.activeMountId = mount.activeMount.id;
+  return state;
+}
+
+export function evaluateZeldaPacingStatus(state: ZeldaInventoryState): {
+  genre: GenreEconomyId;
+  genreLabel: string;
+  slotMode: EquipmentSlotMode;
+  slotCount: number;
+  slotStatWeight: number;
+  upgradeVsDropBias: number;
+  mount: MountUnlockStatus;
+} {
+  const genre: GenreEconomyId = state.genreEconomy ?? 'open_world_action';
+  const profile = GENRE_ECONOMY_PROFILES[genre];
+  const slotMode: EquipmentSlotMode = state.slotMode ?? profile.defaultSlotMode;
+  const upgradeVsDropBias = state.upgradeVsDropBias ?? profile.defaultUpgradeVsDropBias;
+  const mount = evaluateMountUnlockStatus({
+    genre,
+    elapsedHours: (state.elapsedPlayMin ?? 0) / 60,
+    tutorialComplete: Boolean(state.tutorialComplete || state.storyGiftIndex >= 1),
+    objectiveDistanceM: state.objectiveDistanceM ?? 420,
+    regionsCleared: state.regionsCleared ?? state.questRelics.length,
+    factionRep: state.factionRep ?? Math.min(100, state.tradeStepIndex * 18 + state.questRelics.length * 15),
+  });
+  return {
+    genre,
+    genreLabel: profile.shortLabel,
+    slotMode,
+    slotCount: getSlotsForMode(slotMode).length,
+    slotStatWeight: getSlotStatWeight({ genre, slotMode, upgradeVsDropBias }),
+    upgradeVsDropBias,
+    mount,
   };
 }
 
@@ -1277,6 +1378,26 @@ export function executeZeldaLootAction(
       detail = 'A shimmering chest tumbled down from above.';
       break;
     }
+  }
+
+  // Advance deterministic pacing clock based on acquisition category
+  const timeDeltaMin =
+    methodId === 'shrines_trials' || methodId === 'mini_bosses_threats'
+      ? 24
+      : methodId === 'defeat_enemies_bosses' || methodId === 'treasure_chest' || methodId === 'story_npc_gifts'
+        ? 14
+        : 2;
+  state.elapsedPlayMin = (state.elapsedPlayMin ?? 0) + timeDeltaMin;
+  if (methodId === 'story_npc_gifts') state.tutorialComplete = true;
+  if (methodId === 'shrines_trials' || methodId === 'mini_bosses_threats') {
+    state.objectiveDistanceM = (state.objectiveDistanceM ?? 420) + 180;
+    state.factionRep = Math.min(100, (state.factionRep ?? 10) + 8);
+  }
+  const prevMount = state.activeMountId ?? 'on_foot';
+  const mountStatus = evaluateZeldaPacingStatus(state).mount;
+  state.activeMountId = mountStatus.activeMount.id;
+  if (mountStatus.activeMount.id !== prevMount && mountStatus.activeMount.id !== 'on_foot') {
+    rewards.push(`Mount Unlocked: ${mountStatus.activeMount.label} (${mountStatus.activeMount.speedMult}×)`);
   }
 
   addLog(state, { methodId, title: headline, detail, rewards });

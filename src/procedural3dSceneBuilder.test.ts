@@ -93,9 +93,9 @@ test('parseSceneDescription3D validates fenced JSON and clamps PBR bounds', () =
   assert.equal(parsed.objects[0].type, 'lighthouse');
   assert.equal(parsed.objects[0].material.metalness, 1); // clamped
   assert.equal(parsed.objects[0].material.roughness, 0.04); // clamped
-  assert.equal(parsed.objects[1].type, 'box'); // safe fallback
+  assert.equal(parsed.objects[1].type, 'dragon_placeholder'); // preserves unknown custom types (no fixed box coercion)
   assert.equal(parsed.objects[1].material.colorHex, '#94a3b8'); // safe hex fallback
-  assert.equal(parsed.objects[1].material.texture, 'none'); // safe texture fallback
+  assert.equal(parsed.objects[1].material.texture, 'lava_invalid'); // preserves unknown custom textures (no coercion to none)
 
   // Malformed input safely returns keyword-matched fallback
   const fallback = parseSceneDescription3D('not valid json', 'pine forest temple');
@@ -166,10 +166,20 @@ test('cross-workspace scene converters export valid native payloads for Blender 
   assert.ok(primitives.length >= 4);
   assert.ok(primitives.some((p) => p.name.toLowerCase().includes('lighthouse') || p.type === 'cylinder'));
 
-  // 2. Physics Playground JSON
-  const phys = JSON.parse(scene3DToPhysicsScenarioJson(scene)) as { objects: Array<{ position: [number, number, number]; type: string }> };
+  // 2. Physics Playground JSON (lossless, preserves planes and manifests)
+  const phys = JSON.parse(scene3DToPhysicsScenarioJson(scene)) as {
+    schemaVersion: string;
+    sceneDetailManifest: { objectCount: number; estimatedTriangles: number; cameraChoreography: unknown[] };
+    simulationManifest: { schemaVersion: string; governingEquations: string[] };
+    objects: Array<{ position: [number, number, number]; type: string; lodProfile?: unknown; uvChannels?: unknown[]; solverBinding?: unknown; customMesh?: unknown; material: { proceduralTexture?: unknown; customMaterial?: unknown } }>;
+  };
+  assert.equal(phys.schemaVersion, 'ultra-scene-json-v1');
   assert.ok(phys.objects.length >= 2);
-  assert.ok(phys.objects.every((o) => o.position[1] >= 0.65 && o.type !== 'plane'));
+  assert.ok(phys.objects.every((o) => o.position[1] >= 0.65));
+  assert.ok(phys.objects.every((o) => o.customMesh && o.material.proceduralTexture && o.material.customMaterial && o.lodProfile && o.uvChannels && o.uvChannels.length >= 2 && o.solverBinding));
+  assert.equal(phys.sceneDetailManifest.objectCount, phys.objects.length);
+  assert.equal(phys.simulationManifest.schemaVersion, 'ultra-sim-json-v1');
+  assert.ok(phys.simulationManifest.governingEquations.length >= 1);
 
   // 3. Raytracer & Scripting outputs
   const py = scene3DToRaytracerScript(scene, 'python');
@@ -296,3 +306,129 @@ test('parseSceneDescription3D repairs truncated JSON, strips trailing commas, an
   const prims = scene3DToAiPrimitives(parsed);
   assert.ok(prims.length >= 90, `Expected >=90 primitives, got ${prims.length}`);
 });
+
+test('ultra-complex scene & simulation JSON preserves >200 objects, >35 lights, long summary, and exhaustive manifests', () => {
+  const prompt = buildGemini3DScenePrompt('ultra-complex quantum fusion archipelago with 220 custom assets', 'video', 7777);
+  assert.match(prompt, /MAXIMALLY LONG AND EXHAUSTIVELY DETAILED/i);
+  assert.match(prompt, /simulationManifest/);
+  assert.match(prompt, /proceduralTexture/);
+  assert.match(prompt, /customMaterial/);
+  assert.match(prompt, /customMesh/);
+  assert.match(prompt, /lodProfile/);
+  assert.match(prompt, /uvChannels/);
+  assert.match(prompt, /solverBinding/);
+  assert.doesNotMatch(prompt, /compact JSON/i);
+
+  const longSummary = 'Ultra-complex multi-tier scene breakdown. '.repeat(45).trim();
+  assert.ok(longSummary.length > 1500);
+
+  const objects = Array.from({ length: 220 }, (_, i) => ({
+    name: `Ultra_Asset_${i + 1}`,
+    type: i % 5 === 0 ? 'plane' : i % 4 === 0 ? 'custom_spire_array' : i % 3 === 0 ? 'reactor' : 'crystal',
+    pos: [(i % 15) * 3.1234 - 22, 0.1234, Math.floor(i / 15) * 3.4567 - 20],
+    rot: [0, (i * 11.25) % 360, 0],
+    scale: [1.1111, 1.2222, 1.3333],
+    material: {
+      colorHex: i % 2 === 0 ? '#0ea5e9' : '#d97706',
+      metalness: 0.4567,
+      roughness: 0.2345,
+      texture: `custom_surface_${i % 12}`,
+    },
+    animation: i % 2 === 0 ? 'float' : 'spin_y',
+    grounded: true,
+    lodProfile: {
+      tiers: [
+        { lod: 0, distanceM: 0, triangleRatio: 1, cullShadow: false },
+        { lod: 1, distanceM: 32, triangleRatio: 0.5, cullShadow: false },
+      ],
+      boundingRadiusM: 2.1,
+      castShadow: true,
+      receiveShadow: true,
+      instancedRepeatCount: 1,
+    },
+    uvChannels: [
+      { channel: 0, semantic: 'albedo_normal_roughness', tiling: [2, 2], offset: [0, 0], rotationDeg: 15, projection: 'triplanar' },
+    ],
+    solverBinding: {
+      role: 'field_source',
+      domain: 'classical',
+      couplingMode: 'two_way',
+      dampingLinear: 0.02,
+      dampingAngular: 0.03,
+      collisionLayer: 'field',
+      substepsHint: 6,
+    },
+    surfaceDetailNotes: ['Anisotropic brushed seam wear', 'Procedural crevice AO'],
+  }));
+  const pointLights = Array.from({ length: 40 }, (_, i) => ({
+    colorHex: i % 2 === 0 ? '#38bdf8' : '#fbbf24',
+    intensity: 16,
+    pos: [(i % 8) * 5 - 18, 4.2, Math.floor(i / 8) * 5 - 10],
+    distance: 28,
+  }));
+  const raw = JSON.stringify({
+    title: 'Ultra-Complex Quantum Archipelago',
+    summary: longSummary,
+    environment: 'sunset',
+    sky: { zenithHex: '#0f172a', horizonHex: '#f59e0b', groundHex: '#090f1a', cloudDensity: 0.4, stars: false },
+    fog: { colorHex: '#1e293b', density: 0.008 },
+    ground: { type: 'water', colorHex: '#0b2545', roughness: 0.1, waveHeight: 0.8, size: 280 },
+    lighting: {
+      sunColorHex: '#ffd166',
+      sunIntensity: 3.1,
+      sunElevationDeg: 22,
+      sunAzimuthDeg: 35,
+      hemiSkyHex: '#38bdf8',
+      hemiGroundHex: '#0f172a',
+      hemiIntensity: 0.65,
+      ambientIntensity: 0.24,
+      exposure: 1.04,
+      pointLights,
+    },
+    camera: { position: [24, 11, 28], target: [0, 2.5, 0], fov: 46, motion: 'orbit', orbitSpeed: 0.2 },
+    materialNotes: Array.from({ length: 24 }, (_, i) => `Material note ${i + 1}`),
+    negativeConstraints: Array.from({ length: 40 }, (_, i) => `Constraint ${i + 1}`),
+    sourceKeywords: Array.from({ length: 24 }, (_, i) => `keyword_${i + 1}`),
+    simulationManifest: {
+      schemaVersion: 'ultra-sim-json-v1',
+      domain: 'hybrid',
+      solverFamily: 'coupled_quantum_fluid_mpm',
+      governingEquations: ['iħ∂ψ/∂t = Hψ', 'Dv/Dt = -∇p/ρ + ν∇²v + g'],
+      integrationScheme: 'Split-operator + XPBD',
+      stabilityNotes: 'CFL < 0.4, 8 substeps',
+      timestepSec: 0.004,
+      substeps: 8,
+      discretization: { elementCount: 220, instanceCount: 220, estimatedVertices: 120000, estimatedTriangles: 220000, meshTopologyKinds: ['compound', 'parametric_surface'] },
+      boundaryConditions: ['Periodic horizontal basin'],
+      physicalConstants: { gravityMps2: 9.80665 },
+      materialPbrChannels: ['baseColor', 'metalness', 'roughness', 'emissive'],
+      stageProfile: { environment: 'sunset', groundType: 'water', groundSizeM: 280, lightingRig: '40 practical lights' },
+      telemetrySummary: 'Stable coupled evolution',
+      keywords: ['quantum', 'archipelago'],
+    },
+    objects,
+  });
+
+  const parsed = parseSceneDescription3D(raw, 'ultra complex quantum archipelago', 7777);
+  assert.equal(parsed.objects.length, 220);
+  assert.equal(parsed.lighting.pointLights.length, 40);
+  assert.ok(parsed.summary.length > 1500);
+  assert.equal(parsed.materialNotes?.length, 24);
+  assert.equal(parsed.negativeConstraints?.length, 40);
+  assert.equal(parsed.sourceKeywords?.length, 24);
+  assert.equal(parsed.simulationManifest?.solverFamily, 'coupled_quantum_fluid_mpm');
+  assert.equal(parsed.objects[1].solverBinding?.role, 'field_source');
+  assert.equal(parsed.objects[1].surfaceDetailNotes?.length, 2);
+
+  const exportedJsonStr = scene3DToPhysicsScenarioJson(parsed);
+  assert.ok(exportedJsonStr.length > 150_000, `Expected ultra-detailed JSON > 150KB, got ${exportedJsonStr.length} bytes`);
+  const exported = JSON.parse(exportedJsonStr);
+  assert.equal(exported.objects.length, 220);
+  assert.ok(exported.objects.some((o: { type: string }) => o.type === 'plane'));
+  assert.equal(exported.sceneDetailManifest.schemaVersion, 'ultra-scene-json-v1');
+  assert.equal(exported.sceneDetailManifest.precisionDecimals, 4);
+  assert.equal(exported.simulationManifest.schemaVersion, 'ultra-sim-json-v1');
+  assert.equal(exported.objects[0].pos[0], -22);
+  assert.equal(exported.objects[1].pos[0], -18.8766); // 4-decimal precision preserved
+});
+

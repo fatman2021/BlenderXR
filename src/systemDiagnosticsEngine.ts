@@ -14,6 +14,7 @@ import {
   HANDCRAFTED_VILLAGE_ROSTER,
   TIMELINE_ERAS,
 } from './aaa2027Engine';
+import { GENRE_ECONOMY_ORDER, MOUNT_TIERS } from './progressionPacingEngine';
 import { AI_FORMAT_LIST } from './aiContentEngine';
 
 export type RlcDampingRegime = 'underdamped' | 'critically_damped' | 'overdamped';
@@ -250,17 +251,17 @@ export function buildSystemHealthSnapshot(inputs: SystemHealthInputs = {}): Syst
     },
     {
       id: 'world_loot_economy',
-      label: 'World Loot Economy (Multi-Game)',
+      label: 'World Loot & Acquisition Pacing Economy',
       domain: 'game',
       ready: true,
-      summary: `${Object.keys(WORLD_LOOT_META).length} organic Overworld & Underworld loot kinds spanning Zelda, FFX, Wartune, LoA, Minecraft, Roblox, Werkkzeug & Modern AAA`,
+      summary: `${Object.keys(WORLD_LOOT_META).length} organic Overworld & Underworld loot kinds calibrated across ${GENRE_ECONOMY_ORDER.length} genre economies, 3-unified vs 12-granular equipment slots, upgrade-vs-drop material substitution & ${MOUNT_TIERS.length} traversal mount tiers`,
     },
     {
       id: 'aaa_systems_engine',
       label: 'Systemic Gameplay & Physics Architecture',
       domain: 'game',
       ready: true,
-      summary: `${Object.keys(OPEN_ZONE_APPROACHES).length} approaches · ${Object.keys(CHARACTER_BUILDS).length} builds · ${HANDCRAFTED_VILLAGE_ROSTER.length} reactive villagers · ${TIMELINE_ERAS.length} eras (50yr) · ${FROZEN_STORY_VIGNETTES.length} vignettes · ${Object.keys(ENGINE_TARGET_PROFILES).length} engine targets · elemental chemistry & weather friction, vertical combat, CTB turn queues, node-board progression & airship traversal`,
+      summary: `${Object.keys(OPEN_ZONE_APPROACHES).length} approaches · ${Object.keys(CHARACTER_BUILDS).length} builds · ${HANDCRAFTED_VILLAGE_ROSTER.length} reactive villagers · ${TIMELINE_ERAS.length} eras (50yr) · ${FROZEN_STORY_VIGNETTES.length} vignettes · ${Object.keys(ENGINE_TARGET_PROFILES).length} engine targets · 40s POI rule (150–400m sightlines), 3–7m micro-scenes, 15–25m / 30–60m cutscenes (1–3m punchy, 5–10+m act finales), 30–60m chapters, 5–10m adrenaline waves & 1.5–2.5h set-piece bosses`,
     },
     {
       id: 'ai_content_studio',

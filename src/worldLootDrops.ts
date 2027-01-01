@@ -16,6 +16,13 @@ import {
   resolveBossPhase,
   toggleParallelReality,
 } from './aaaSystemsEngine';
+import {
+  classifyWorldLootPacingTier,
+  resolvePacingDropOutcome,
+  type PacingDropDecision,
+  type PacingTierKind,
+  type ProgressionPacingConfig,
+} from './progressionPacingEngine';
 
 export type WorldLootRealm = 'overworld' | 'underworld';
 
@@ -269,7 +276,12 @@ export interface WorldLootOutcome {
   healthDelta: number;
   hungerDelta: number;
   colorHex: string;
+  pacingDecision?: PacingDropDecision;
 }
+
+export const WORLD_LOOT_PACING_TIER: Record<WorldLootKind, PacingTierKind> = Object.fromEntries(
+  (Object.keys(WORLD_LOOT_META) as WorldLootKind[]).map((kind) => [kind, classifyWorldLootPacingTier(kind)])
+) as Record<WorldLootKind, PacingTierKind>;
 
 const ITEM_LABELS: Record<string, string> = {
   oak_log: 'Oak Log',
@@ -454,7 +466,8 @@ export function applyWorldLootToSurvivalPlayer(
   world: MinecraftWorldState,
   kind: WorldLootKind,
   realm: WorldLootRealm,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  pacingConfig?: ProgressionPacingConfig
 ): WorldLootOutcome {
   const meta = WORLD_LOOT_META[kind];
   const granted: WorldLootDropItem[] = [];
@@ -1989,6 +2002,22 @@ export function applyWorldLootToSurvivalPlayer(
     }
   }
 
+  let pacingDecision: PacingDropDecision | undefined;
+  if (ok && pacingConfig) {
+    pacingDecision = resolvePacingDropOutcome(kind, meta.respawnSec, pacingConfig, rng);
+    if (pacingDecision.materialBonusQty > 0) {
+      const matPool =
+        realm === 'underworld'
+          ? (['raw_iron', 'redstone_dust', 'quartz', 'obsidian'] as const)
+          : (['raw_iron', 'iron_ingot', 'coal', 'lapis'] as const);
+      addItem(world, pick(matPool, rng), pacingDecision.materialBonusQty, granted);
+    }
+    if (pacingDecision.rarity === 'legendary') xpGain += 6;
+    else if (pacingDecision.rarity === 'epic') xpGain += 4;
+    else if (pacingDecision.rarity === 'rare') xpGain += 2;
+    detail = `${detail} [${pacingDecision.note}]`;
+  }
+
   if (xpGain > 0) {
     addXpToSurvival(world.survival, xpGain);
   }
@@ -2014,6 +2043,7 @@ export function applyWorldLootToSurvivalPlayer(
     healthDelta,
     hungerDelta,
     colorHex: ok ? meta.colorHex : '#f87171',
+    ...(pacingDecision ? { pacingDecision } : {}),
   };
   world.lastLog = `${headline}: ${formatLootSummary(outcome)}`;
   return outcome;

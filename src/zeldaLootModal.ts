@@ -15,16 +15,24 @@ import {
   ZELDA_LOOT_METHODS,
   cloneZeldaInventory,
   createInitialZeldaInventory,
+  evaluateZeldaPacingStatus,
   exchangeSpiritOrbsForHeart,
   executeZeldaLootAction,
   getCatalogProgress,
   getEquippedWeapon,
+  setZeldaPacingConfig,
   type LootActionOutcome,
   type LootCategoryId,
   type LootMethodId,
   type ZeldaGameCode,
   type ZeldaInventoryState,
 } from './zeldaLootEngine';
+import {
+  GENRE_ECONOMY_ORDER,
+  GENRE_ECONOMY_PROFILES,
+  type EquipmentSlotMode,
+  type GenreEconomyId,
+} from './progressionPacingEngine';
 
 const STORAGE_KEY = 'blender_xr_zelda_loot_v1';
 const GAME_CODES: ReadonlyArray<ZeldaGameCode> = ['OoT', 'MM', 'WW', 'TP', 'SS', 'BotW', 'TotK'];
@@ -185,11 +193,45 @@ export function openZeldaLootModal(): void {
     const equipBox = document.createElement('div');
     equipBox.style.cssText =
       'background:rgba(30,41,59,0.55);border:1px solid rgba(148,163,184,0.22);border-radius:8px;padding:8px 10px;font-size:11px;line-height:1.45;';
+    const pacingStatus = evaluateZeldaPacingStatus(state);
     equipBox.innerHTML = weapon
       ? `<div style="color:#fbbf24;font-weight:700;">Equipped: ${weapon.name}${weapon.upgradeLevel ? ` +${weapon.upgradeLevel}` : ''}${weapon.fusedWith ? ` · Fused: ${weapon.fusedWith}` : ''}</div>
          <div style="color:#cbd5e1;">Power: <strong>${weapon.baseDamage + weapon.bonusDamage}</strong> · Durability: <strong>${weapon.durability}/${weapon.maxDurability}</strong> · Shield: <strong>${state.shields[state.shields.length - 1] ?? 'None'}</strong></div>
-         <div style="color:#94a3b8;">Trade Chain: ${state.tradeStepIndex}/${BIGGORON_TRADE_CHAIN.length} · Tools: ${state.runesAndTools.join(', ')}</div>`
+         <div style="color:#94a3b8;">Trade Chain: ${state.tradeStepIndex}/${BIGGORON_TRADE_CHAIN.length} · Tools: ${state.runesAndTools.join(', ')}</div>
+         <div style="color:#7dd3fc;margin-top:4px;font-size:10px;">Mount: <strong>${pacingStatus.mount.activeMount.label}</strong> (${pacingStatus.mount.activeMount.speedMult}×) · Obj run: ${pacingStatus.mount.objectiveRunTimeSec}s / ${pacingStatus.mount.thresholdSec}s · Slots: <strong>${pacingStatus.slotCount}</strong> (×${pacingStatus.slotStatWeight} wt)</div>`
       : '<div style="color:#94a3b8;">No weapon equipped.</div>';
+    const paceRow = document.createElement('div');
+    paceRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;align-items:center;';
+    const genreSel = document.createElement('select');
+    genreSel.setAttribute('aria-label', 'Genre Economy');
+    genreSel.style.cssText = 'background:#020617;color:#e2e8f0;border:1px solid rgba(148,163,184,0.35);border-radius:4px;padding:2px 6px;font-size:10px;';
+    for (const gid of GENRE_ECONOMY_ORDER) {
+      const opt = document.createElement('option');
+      opt.value = gid;
+      opt.textContent = GENRE_ECONOMY_PROFILES[gid].shortLabel;
+      if (gid === pacingStatus.genre) opt.selected = true;
+      genreSel.appendChild(opt);
+    }
+    genreSel.addEventListener('change', () => {
+      state = setZeldaPacingConfig(state, { genreEconomy: genreSel.value as GenreEconomyId });
+      saveState(state);
+      render();
+    });
+    const slotBtn = document.createElement('button');
+    slotBtn.type = 'button';
+    slotBtn.textContent = pacingStatus.slotMode === 'unified_3' ? 'Slots: 3 Unified ⇄' : 'Slots: 12 Granular ⇄';
+    slotBtn.style.cssText = 'background:#1e293b;color:#e2e8f0;border:1px solid rgba(56,189,248,0.45);border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer;';
+    slotBtn.addEventListener('click', () => {
+      const nextMode: EquipmentSlotMode = pacingStatus.slotMode === 'unified_3' ? 'granular_12' : 'unified_3';
+      state = setZeldaPacingConfig(state, { slotMode: nextMode });
+      saveState(state);
+      render();
+    });
+    const biasTag = document.createElement('span');
+    biasTag.style.cssText = 'color:#94a3b8;font-size:10px;';
+    biasTag.textContent = `Upgrade vs Drop: ${Math.round(pacingStatus.upgradeVsDropBias * 100)}% mat`;
+    paceRow.append(genreSel, slotBtn, biasTag);
+    equipBox.appendChild(paceRow);
     statusRow.appendChild(equipBox);
 
     const outcomeBox = document.createElement('div');

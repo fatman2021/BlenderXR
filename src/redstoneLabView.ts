@@ -10,6 +10,13 @@ import type { GraphicsQualityStandardId } from './apolloGraphicsStandard';
 import { BlenderSimSuiteUI } from './blenderSimSuiteUI';
 import { setAmbientMacroSynthEnabled } from './worldStations3D';
 import {
+  GENRE_ECONOMY_ORDER,
+  GENRE_ECONOMY_PROFILES,
+  createDefaultPacingConfig,
+  getNarrativeProfileForGenre,
+  type GenreEconomyId,
+} from './progressionPacingEngine';
+import {
   downloadTextFile,
   requestAiCreate,
   requestAiEdit,
@@ -577,6 +584,7 @@ export class RedstoneLabView {
   ) => void;
   private onExportSceneToWorkspace?: (target: string, title?: string) => void;
   private onExportPhysicsScene3D?: (scene: SceneDescription3D, target: string) => string[];
+  private onMountLiveSim?: (domain: 'blender' | 'classical' | 'quantum', labId: string, externalSolver?: unknown) => void;
 
   // 7b. The Relic Roads v56 (Full 150-Level Road Time Offline — Side-by-Side Northeast District)
   public relicRoadsV56Overlay: RelicRoadsV56Overlay | null = null;
@@ -692,6 +700,18 @@ export class RedstoneLabView {
     cb: (scene: SceneDescription3D, target: string) => string[]
   ): void {
     this.onExportPhysicsScene3D = cb;
+  }
+
+  public setOnMountLiveSim(
+    cb: (domain: 'blender' | 'classical' | 'quantum', labId: string, externalSolver?: unknown) => void
+  ): void {
+    this.onMountLiveSim = cb;
+  }
+
+  public setPacingEconomy(genre: GenreEconomyId): void {
+    const sel = this.root.querySelector('#rs-mc-pacing-select') as HTMLSelectElement | null;
+    if (sel) sel.value = genre;
+    this.mcViewport?.setPacingEconomy(genre);
   }
 
   public setReturnSourceTab(sourceLabel: string | null, onReturn?: () => void): void {
@@ -2552,6 +2572,9 @@ export class RedstoneLabView {
             <button type="button" id="rs-mc-cycle-pick" class="rs-sim-btn" title="Cycle Pickaxe Tier">Pick: ${escapeHtml(this.mcWorld.player.pickaxe)}</button>
             <button type="button" id="rs-mc-eat" class="rs-sim-btn" title="Eat best food [F]">Eat [F]</button>
             <button type="button" id="rs-mc-shield" class="rs-sim-btn toggle" title="Raise/Lower Shield [Q]">Shield [Q]</button>
+            <select id="rs-mc-pacing-select" class="rs-sim-btn" aria-label="Loot & Progression Genre Economy" title="Tune live 3D station respawn timers, slot granularity, upgrade-vs-drop substitution & mount thresholds">
+              ${GENRE_ECONOMY_ORDER.map((id) => `<option value="${id}">${escapeHtml(GENRE_ECONOMY_PROFILES[id].shortLabel)}</option>`).join('')}
+            </select>
             <button type="button" id="rs-mc-open-level-editor" class="rs-sim-btn primary" title="Focus Built-in Minecraft Level Editor in Inspector">Level Editor</button>
             <button type="button" id="rs-mc-open-redstone-editor" class="rs-sim-btn primary" title="Open Built-in Volumetric Minecraft Redstone Editor">Redstone Editor</button>
           </div>
@@ -2683,7 +2706,7 @@ export class RedstoneLabView {
             <button type="button" id="rs-sim-blueprint-btn" class="rs-sim-btn" title="Export or Import JSON">JSON</button>
             <button type="button" id="rs-sim-sync-btn" class="rs-sim-btn toggle active" title="Live 3D sync with Blender XR Viewport">XR Synced</button>
             <button type="button" id="btn-rs-return-source-tab" class="rs-sim-btn return-source hidden" title="Return to originating Studio tab without altering its state"></button>
-            <button type="button" id="rs-sim-blender-btn" class="rs-sim-btn" title="Open Latest Blender 13-System Simulation Suite coupled to Redstone">Blender Sim</button>
+            <button type="button" id="rs-sim-blender-btn" class="rs-sim-btn" title="Open Latest Blender 16-System Simulation Suite coupled to Redstone">Blender Sim</button>
             <select id="rs-sim-export-target" class="rs-sim-btn" aria-label="Export Scene Target Workspace" style="font-size:10px;">
               <option value="blender" selected>Blender XR</option>
               <option value="all">All Workspaces</option>
@@ -2767,7 +2790,7 @@ export class RedstoneLabView {
 
             <div id="rs-sim-blender-drawer" class="hidden" style="position:absolute; top:42px; right:12px; width:316px; max-height:calc(100% - 62px); overflow-y:auto; z-index:45; background:#0f172a; border:1px solid #334155; border-radius:6px; padding:10px; box-shadow:0 12px 28px rgba(0,0,0,0.55);">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                <span style="font-size:11px; font-weight:600; color:#e2e8f0; letter-spacing:0.03em;">BLENDER SIMULATION SUITE (13)</span>
+                <span style="font-size:11px; font-weight:600; color:#e2e8f0; letter-spacing:0.03em;">BLENDER SIMULATION SUITE (16)</span>
                 <button type="button" id="rs-sim-blender-close" class="rs-sim-icon-btn" title="Close">&times;</button>
               </div>
               <div id="rs-sim-blender-host"></div>
@@ -3589,6 +3612,22 @@ export class RedstoneLabView {
       this.updateArchitectureUi();
       this.refreshCurrentEngine(true);
     });
+    const pacingSel = this.root.querySelector('#rs-mc-pacing-select') as HTMLSelectElement | null;
+    pacingSel?.addEventListener('change', () => {
+      const genre = pacingSel.value as GenreEconomyId;
+      const cfg = createDefaultPacingConfig(genre);
+      this.mcViewport?.setPacingEconomy(genre);
+      const prof = GENRE_ECONOMY_PROFILES[genre];
+      const narr = getNarrativeProfileForGenre(genre);
+      const poiLabel =
+        narr.architecture === 'open_world_aaa'
+          ? `POI ${narr.poiTravelIntervalSec.target}s/${narr.poiSpacingM.target}m`
+          : `Vista ${Math.round(narr.poiTravelIntervalSec.target / 60)}m/${narr.poiSpacingM.target}m`;
+      this.setStatus(
+        `${prof.shortLabel} · ${cfg.slotMode === 'granular_12' ? 12 : 3} slots · ` +
+        `${poiLabel} · Cutscene ${narr.cutsceneIntervalMin.target}m`
+      );
+    });
 
     this.root.querySelector('#rs-vol-cycle-preset')?.addEventListener('click', () => {
       const idx = VOXEL_PRESETS.findIndex((p) => p.id === this.selectedPresetId);
@@ -3974,6 +4013,9 @@ export class RedstoneLabView {
         this.blenderSimDrawerUI = new BlenderSimSuiteUI(bHost, {
           idPrefix: 'rs-bsim',
           showRedstoneSlider: true,
+          onMountLiveSim: this.onMountLiveSim
+            ? (domain, labId, solver) => this.onMountLiveSim!(domain, labId, solver)
+            : undefined,
           onExportScene3D: this.onExportPhysicsScene3D
             ? (scene, target) => this.onExportPhysicsScene3D!(scene, target)
             : undefined,

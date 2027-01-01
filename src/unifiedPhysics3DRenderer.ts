@@ -19,6 +19,11 @@ import { computeBalancedPbrLighting } from './sceneUniquenessEngine';
 import { RESEARCH_LAB_IDS } from './physicsSceneExporter';
 import { createLiveSimView3D, type LiveSimView3D } from './liveSimulationHost3D';
 import {
+  createProceduralStageTextureSet,
+  hashVarietySeed,
+  upgradeGroupToProceduralVariety,
+} from './proceduralVarietyEngine';
+import {
   computeChshBell,
   computeOptics,
   computeQuantumRadiation,
@@ -237,6 +242,8 @@ export class UnifiedPhysics3DRenderer {
   private rimLight!: THREE.DirectionalLight;
   private fillLight!: THREE.PointLight;
   private labGroup = new THREE.Group();
+  private labTexturesToDispose: THREE.Texture[] = [];
+  private stageTexturesToDispose: THREE.Texture[] = [];
   private activeKey = '';
   private activeHydKey = '';
 
@@ -482,20 +489,64 @@ export class UnifiedPhysics3DRenderer {
       this.liveResearchView.dispose();
       this.liveResearchView = null;
     }
+    const sharedSet = new Set<THREE.Material>([
+      this.matSteel, this.matCopper, this.matBrass, this.matGlass,
+      this.matSapphire, this.matCobalt, this.matCrimson,
+    ]);
     this.labGroup.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.Points) {
         obj.geometry?.dispose();
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         mats.forEach((m) => {
-          if (m && m !== this.matSteel && m !== this.matCopper && m !== this.matBrass &&
-              m !== this.matGlass && m !== this.matSapphire && m !== this.matCobalt && m !== this.matCrimson) {
+          if (m && !sharedSet.has(m)) {
             m.dispose();
           }
         });
       }
     });
+    for (const tex of this.labTexturesToDispose) {
+      tex.dispose();
+    }
+    this.labTexturesToDispose.length = 0;
     this.labGroup.clear();
     this.handles = {};
+  }
+
+  private applyUniqueLabStageSurface(labId: string, mode: 'classical' | 'quantum') {
+    for (const tex of this.stageTexturesToDispose) {
+      tex.dispose();
+    }
+    this.stageTexturesToDispose.length = 0;
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const seed = hashVarietySeed(mode, labId, 'stage_v1');
+    const stage = createProceduralStageTextureSet(labId, mode, seed, maxAniso, this.isSoftwareGl);
+    this.stageTexturesToDispose.push(stage.map);
+    if (stage.normalMap) this.stageTexturesToDispose.push(stage.normalMap);
+    if (stage.roughnessMap) this.stageTexturesToDispose.push(stage.roughnessMap);
+    if (stage.metalnessMap) this.stageTexturesToDispose.push(stage.metalnessMap);
+    if (stage.emissiveMap) this.stageTexturesToDispose.push(stage.emissiveMap);
+
+    const oldMat = this.floorMesh.material as THREE.Material;
+    const nextFloorMat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(0xffffff),
+      map: stage.map,
+      normalMap: stage.normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: stage.roughnessMap,
+      roughness: stage.roughnessMap ? 1.0 : 0.65,
+      metalnessMap: stage.metalnessMap,
+      metalness: stage.metalnessMap ? Math.max(0.45, stage.profile.metalness) : stage.profile.metalness,
+      clearcoat: stage.profile.clearcoat,
+      iridescence: stage.profile.iridescence,
+      sheen: stage.profile.sheen,
+      emissive: stage.emissiveMap ? new THREE.Color(stage.profile.emissiveHex) : new THREE.Color(0x000000),
+      emissiveMap: stage.emissiveMap,
+      emissiveIntensity: stage.emissiveMap ? stage.profile.emissiveIntensity : 0,
+      envMapIntensity: stage.profile.metalness > 0.45 ? 0.55 : 0.3,
+    });
+    this.floorMesh.material = nextFloorMat;
+    this.floorMesh.userData.stageMaterialProfile = stage.profile;
+    oldMat?.dispose();
   }
 
   private ensureLabBuilt(state: UnifiedLabRenderState) {
@@ -540,6 +591,30 @@ export class UnifiedPhysics3DRenderer {
         case 'radiation': this.buildRadiation(); break;
         default: this.buildResearchPreview(state); break;
       }
+    }
+
+    // Per-lab unique seamless PBR bench/stage surface
+    this.applyUniqueLabStageSurface(state.labId, state.mode);
+
+    // Upgrade classic/quantum apparatus groups (research labs already upgrade inside createLiveSimView3D)
+    if (!this.liveResearchView) {
+      const sharedKeep = new Set<THREE.Material>([
+        this.matSteel, this.matCopper, this.matBrass, this.matGlass,
+        this.matSapphire, this.matCobalt, this.matCrimson,
+      ]);
+      const stats = upgradeGroupToProceduralVariety(
+        this.labGroup,
+        state.mode,
+        state.labId,
+        hashVarietySeed(state.mode, state.labId, 'apparatus'),
+        this.labTexturesToDispose,
+        {
+          isSoftwareGl: this.isSoftwareGl,
+          skipDisposeMaterials: sharedKeep,
+          upgradeGeometries: true,
+        }
+      );
+      this.labGroup.userData.proceduralVariety = stats;
     }
   }
 
@@ -1465,6 +1540,10 @@ export class UnifiedPhysics3DRenderer {
     window.removeEventListener('pointerup', this.onPointerUpBound);
     this.canvas.removeEventListener('wheel', this.onWheelBound);
     this.clearLabGroup();
+    for (const tex of this.stageTexturesToDispose) {
+      tex.dispose();
+    }
+    this.stageTexturesToDispose.length = 0;
     this.benchTextures.map.dispose();
     this.benchTextures.roughnessMap.dispose();
     this.benchTextures.bumpMap.dispose();

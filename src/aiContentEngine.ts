@@ -248,8 +248,12 @@ export interface AiScenePrimitive {
   opacity?: number;
   transmission?: number;
   clearcoat?: number;
-  /** Optional source object type (e.g. player_character, lighthouse, pine_tree) preserved for lossless round-tripping */
+  /** Optional source object type (e.g. player_character, lighthouse, or any custom name) preserved for lossless round-tripping */
   sourceType?: string;
+  texture?: string;
+  customMesh?: import('./infiniteProceduralAssets').ProceduralMeshSpec;
+  proceduralTexture?: import('./infiniteProceduralAssets').ProceduralTextureSpec;
+  customMaterial?: import('./infiniteProceduralAssets').ProceduralMaterialSpec;
   bodyType?: 'dynamic' | 'fixed';
   mass?: number;
   friction?: number;
@@ -267,7 +271,7 @@ export interface SceneComplexityProfile {
   targetHint: string;
 }
 
-export const AI_MAX_SCENE_OBJECTS = 160;
+export const AI_MAX_SCENE_OBJECTS = 512;
 export const AI_MAX_WORLD_COORD = 200;
 export const AI_MIN_OBJECT_SCALE = 0.05;
 export const AI_MAX_OBJECT_SCALE = 80;
@@ -360,15 +364,15 @@ export function analyzeSceneComplexity(prompt: string): SceneComplexityProfile {
     clean.length >= 600 ||
     clauses.length >= 10
   ) {
-    const minObj = requestedCount && requestedCount > 40 ? Math.min(AI_MAX_SCENE_OBJECTS, requestedCount) : 48;
+    const minObj = requestedCount && requestedCount > 40 ? Math.min(AI_MAX_SCENE_OBJECTS, requestedCount) : 96;
     const maxObj = AI_MAX_SCENE_OBJECTS;
     return {
       tier: 'ultra_complex',
       minObjects: minObj,
       maxObjects: maxObj,
       requestedCount,
-      timeoutMs: 90_000,
-      targetHint: `ULTRA-COMPLEX prompt: include ${minObj} to ${maxObj} well-organized, grounded objects (use compact JSON keys/values with minimal whitespace so every requested subject, structure, prop, cluster, physics mechanism, and living entity fits cleanly without truncation). Prefer repeatCount/repeatSpread for repeated identical rows/clusters.`,
+      timeoutMs: 120_000,
+      targetHint: `ULTRA-COMPLEX prompt: produce the LONGEST, most exhaustively detailed JSON possible with ${minObj} to ${maxObj} richly specified, grounded objects (do NOT abbreviate or compress keys/descriptions — populate full nested customMesh, material.proceduralTexture, material.customMaterial, physics, optics, lighting, camera, simulationManifest, narrativePacing, materialNotes, sourceKeywords, and multi-paragraph summary for every subject, structure, prop, mechanism, fluid, particle system, and living entity).`,
     };
   }
 
@@ -380,11 +384,11 @@ export function analyzeSceneComplexity(prompt: string): SceneComplexityProfile {
   ) {
     return {
       tier: 'complex',
-      minObjects: Math.max(18, Math.min(48, requestedCount ?? 20)),
-      maxObjects: 72,
+      minObjects: Math.max(24, Math.min(96, requestedCount ?? 32)),
+      maxObjects: 180,
       requestedCount,
-      timeoutMs: 70_000,
-      targetHint: 'COMPLEX prompt: include 18 to 72 richly detailed, grounded objects covering every subject, landmark, prop, terrain detail, physics element, and living entity mentioned.',
+      timeoutMs: 95_000,
+      targetHint: 'COMPLEX prompt: include 24 to 180 exhaustively detailed, grounded objects with full nested proceduralTexture, customMaterial, customMesh, physics, optics, lighting, simulationManifest, and multi-sentence descriptions covering every subject, landmark, prop, terrain detail, mechanism, and living entity mentioned.',
     };
   }
 
@@ -395,17 +399,17 @@ export function analyzeSceneComplexity(prompt: string): SceneComplexityProfile {
       maxObjects: 10,
       requestedCount: null,
       timeoutMs: 45_000,
-      targetHint: 'CONCISE prompt: include 1 to 10 accurately proportioned, grounded objects covering exactly what was requested without unnecessary filler clutter.',
+      targetHint: 'CONCISE prompt: include 1 to 10 accurately proportioned, grounded objects with full nested proceduralTexture, customMaterial, customMesh, physics, and lighting detail matching what was requested without unnecessary clutter.',
     };
   }
 
   return {
     tier: 'medium',
-    minObjects: Math.max(4, Math.min(18, requestedCount ?? 6)),
-    maxObjects: 32,
+    minObjects: Math.max(8, Math.min(32, requestedCount ?? 10)),
+    maxObjects: 64,
     requestedCount,
-    timeoutMs: 60_000,
-    targetHint: 'Include 6 to 32 carefully arranged, grounded objects covering every requested subject, prop, and detail.',
+    timeoutMs: 75_000,
+    targetHint: 'Include 8 to 64 richly detailed, grounded objects with full nested proceduralTexture, customMaterial, customMesh, physics, lighting, optics, and materialNotes covering every requested subject, prop, and detail.',
   };
 }
 
@@ -820,7 +824,7 @@ export function parseAiSceneBlueprint(rawJson: string): AiScenePrimitive[] {
     const rawColor = obj.color ?? mat?.colorHex;
     const item: AiScenePrimitive = {
       type,
-      name: typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim().slice(0, 96) : `AI_${type}_${i + 1}`,
+      name: typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim().slice(0, 240) : `AI_${type}_${i + 1}`,
       position: [
         clampNum(pos[0], 0, -AI_MAX_WORLD_COORD, AI_MAX_WORLD_COORD),
         clampNum(pos[1], 0.5, -50, AI_MAX_WORLD_COORD),
@@ -856,6 +860,20 @@ export function parseAiSceneBlueprint(rawJson: string): AiScenePrimitive[] {
     }
     if (typeof matSrc.clearcoat === 'number' && Number.isFinite(matSrc.clearcoat)) {
       item.clearcoat = clampNum(matSrc.clearcoat, 0, 0, 1);
+    }
+    if (typeof matSrc.texture === 'string' && matSrc.texture.trim()) {
+      item.texture = matSrc.texture.trim().toLowerCase().slice(0, 128);
+    }
+    if (obj.customMesh && typeof obj.customMesh === 'object') {
+      item.customMesh = obj.customMesh as import('./infiniteProceduralAssets').ProceduralMeshSpec;
+    }
+    const rawProcTex = matSrc.proceduralTexture ?? obj.proceduralTexture;
+    if (rawProcTex && typeof rawProcTex === 'object') {
+      item.proceduralTexture = rawProcTex as import('./infiniteProceduralAssets').ProceduralTextureSpec;
+    }
+    const rawCustomMat = matSrc.customMaterial ?? obj.customMaterial;
+    if (rawCustomMat && typeof rawCustomMat === 'object') {
+      item.customMaterial = rawCustomMat as import('./infiniteProceduralAssets').ProceduralMaterialSpec;
     }
     const btRaw = phys?.bodyType ?? obj.bodyType;
     if (btRaw === 'fixed' || btRaw === 'dynamic') item.bodyType = btRaw;

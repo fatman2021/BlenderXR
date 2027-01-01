@@ -216,6 +216,9 @@ export interface OpenWorldState {
   memoriesFound: string[];
   bossAccessibleImmediately: true;
   lastLog: string;
+  activeMountId?: 'on_foot' | 'field_steed' | 'climb_harness' | 'gale_glider' | 'sky_airship';
+  objectiveDistanceM?: number;
+  tutorialComplete?: boolean;
 }
 
 export const OPEN_WORLD_MEMORIES: Array<{ id: string; title: string; location: string; summary: string }> = [
@@ -250,6 +253,9 @@ export function createOpenWorldState(): OpenWorldState {
     memoriesFound: [],
     bossAccessibleImmediately: true,
     lastLog: 'Open world ready — walk straight to Calamity Ganon or explore freely.',
+    activeMountId: 'on_foot',
+    objectiveDistanceM: 480,
+    tutorialComplete: false,
   };
 }
 
@@ -605,16 +611,20 @@ export interface PilgrimageChapter {
   location: string;
   voicedBeat: string;
   airshipOpen: boolean;
+  estimatedDurationMin: number;
+  cutsceneDurationSec: number;
+  vistaIntervalMin: number;
+  hasBossSetPiece: boolean;
 }
 
 export const PILGRIMAGE_CHAPTERS: PilgrimageChapter[] = [
-  { idx: 0, title: 'Ch. 1 · Island Calling', location: 'Besaid Harbor', voicedBeat: 'First voiced farewell by the sunlit dock.', airshipOpen: false },
-  { idx: 1, title: 'Ch. 2 · Temple Road', location: 'Kilika Steps', voicedBeat: 'Torchlit sending ceremony over the water.', airshipOpen: false },
-  { idx: 2, title: 'Ch. 3 · Stadium Tournament', location: 'Luca Arena', voicedBeat: 'Crowd erupts as the rival striker enters.', airshipOpen: false },
-  { idx: 3, title: 'Ch. 4 · Storm Crossing', location: 'Thunder Plains', voicedBeat: 'Quiet confession beneath lightning rods.', airshipOpen: false },
-  { idx: 4, title: 'Ch. 5 · Sacred Ascent', location: 'Snow Peak', voicedBeat: 'Pilgrims honor the fallen on the ridge.', airshipOpen: false },
-  { idx: 5, title: 'Ch. 6 · Ruined Gate', location: 'Zanarkand Outskirts', voicedBeat: 'Campfire reflection before the final trial.', airshipOpen: false },
-  { idx: 6, title: 'Ch. 7 · Sky Freedom', location: 'Airship Deck', voicedBeat: 'Full world map unlocks for endgame hunts.', airshipOpen: true },
+  { idx: 0, title: 'Ch. 1 · Island Calling', location: 'Besaid Harbor', voicedBeat: 'First voiced farewell by the sunlit dock.', airshipOpen: false, estimatedDurationMin: 35, cutsceneDurationSec: 150, vistaIntervalMin: 3.5, hasBossSetPiece: false },
+  { idx: 1, title: 'Ch. 2 · Temple Road', location: 'Kilika Steps', voicedBeat: 'Torchlit sending ceremony over the water.', airshipOpen: false, estimatedDurationMin: 40, cutsceneDurationSec: 180, vistaIntervalMin: 4, hasBossSetPiece: false },
+  { idx: 2, title: 'Ch. 3 · Stadium Tournament', location: 'Luca Arena', voicedBeat: 'Crowd erupts as the rival striker enters.', airshipOpen: false, estimatedDurationMin: 45, cutsceneDurationSec: 360, vistaIntervalMin: 4, hasBossSetPiece: true },
+  { idx: 3, title: 'Ch. 4 · Storm Crossing', location: 'Thunder Plains', voicedBeat: 'Quiet confession beneath lightning rods.', airshipOpen: false, estimatedDurationMin: 45, cutsceneDurationSec: 120, vistaIntervalMin: 3.5, hasBossSetPiece: false },
+  { idx: 4, title: 'Ch. 5 · Sacred Ascent', location: 'Snow Peak', voicedBeat: 'Pilgrims honor the fallen on the ridge.', airshipOpen: false, estimatedDurationMin: 55, cutsceneDurationSec: 180, vistaIntervalMin: 4.5, hasBossSetPiece: true },
+  { idx: 5, title: 'Ch. 6 · Ruined Gate', location: 'Zanarkand Outskirts', voicedBeat: 'Campfire reflection before the final trial.', airshipOpen: false, estimatedDurationMin: 50, cutsceneDurationSec: 420, vistaIntervalMin: 5, hasBossSetPiece: false },
+  { idx: 6, title: 'Ch. 7 · Sky Freedom', location: 'Airship Deck', voicedBeat: 'Full world map unlocks for endgame hunts.', airshipOpen: true, estimatedDurationMin: 60, cutsceneDurationSec: 540, vistaIntervalMin: 4, hasBossSetPiece: true },
 ];
 
 // ==================== PART C: 3D SCENE EXPORTERS ====================
@@ -636,6 +646,13 @@ export function buildGenreScene3D(preset: 'botw_chemistry' | 'ffx_pilgrimage'): 
       summary: 'Flammable crates, conductive steel rod, shrine arch & thermal updraft ring.',
       environment: 'outdoor_day',
       aspectRatio: '16:9',
+      pacingProfile: 'open_world_action',
+      narrativePacing: {
+        architecture: 'open_world_aaa',
+        beatKind: 'poi_weenie',
+        targetDurationSec: 40,
+        nextLandmarkDistM: 240,
+      },
       sky: { zenithHex: '#2563eb', horizonHex: '#93c5fd', groundHex: '#365314', cloudDensity: 0.32, stars: false },
       fog: { colorHex: '#bfdbfe', density: 0.008 },
       ground: { type: 'grass', colorHex: '#4d7c0f', roughness: 0.88, waveHeight: 0, size: 120 },
@@ -671,6 +688,13 @@ export function buildGenreScene3D(preset: 'botw_chemistry' | 'ffx_pilgrimage'): 
     summary: 'CTB battle line, glowing Sphere Grid crystal core, causeway arch & airship.',
     environment: 'sunset',
     aspectRatio: '16:9',
+    pacingProfile: 'curated_soulslike',
+    narrativePacing: {
+      architecture: 'linear_action',
+      beatKind: 'set_piece_boss',
+      targetDurationSec: 150,
+      nextLandmarkDistM: 180,
+    },
     sky: { zenithHex: '#1e1b4b', horizonHex: '#f97316', groundHex: '#0f172a', cloudDensity: 0.4, stars: true },
     fog: { colorHex: '#fb923c', density: 0.009 },
     ground: { type: 'water', colorHex: '#0e7490', roughness: 0.22, waveHeight: 0.08, size: 120 },

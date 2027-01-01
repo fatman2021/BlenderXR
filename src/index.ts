@@ -968,35 +968,88 @@ class BlenderXRScene extends xb.Script {
           onRunPythonScript: (code, lang) => this.executeScriptingText(code, lang),
           onExecuteRaytracerScript: (code, lang) => this.executeScriptingText(code, lang),
           onSpawnAiSceneBlueprint: (primitives, title) => {
-            const api = this.createStudioScriptAPI();
-            const logs: string[] = [`Spawning AI 3D Scene "${title}" (${primitives.length} objects)...`];
-            for (const p of primitives) {
-              const matPatch: Record<string, unknown> = { color: p.color };
-              if (p.metalness !== undefined) matPatch.metalness = p.metalness;
-              if (p.roughness !== undefined) matPatch.roughness = p.roughness;
-              if (p.emissiveHex !== undefined) matPatch.emissive = p.emissiveHex;
-              if (p.emissiveIntensity !== undefined) matPatch.emissiveIntensity = p.emissiveIntensity;
-              if (p.opacity !== undefined) {
-                matPatch.opacity = p.opacity;
-                if (p.opacity < 0.999) matPatch.transparent = true;
-              }
-              if (p.transmission !== undefined && p.transmission > 0) {
-                matPatch.transmission = p.transmission;
-                matPatch.transparent = true;
-                matPatch.ior = 1.5;
-              }
-              if (p.clearcoat !== undefined && p.clearcoat > 0) {
-                matPatch.clearcoat = p.clearcoat;
-              }
-              api.objects.add(p.type, {
-                name: p.name,
-                position: p.position,
-                ...(p.rotation ? { rotation: p.rotation } : {}),
-                scale: p.scale,
-                material: matPatch,
+            const logs: string[] = [`Spawning unbounded AI 3D Scene "${title}" (${primitives.length} objects)...`];
+            const synthObjects = primitives.map((p, idx) => ({
+              name: p.name,
+              type: p.sourceType || p.type,
+              pos: p.position,
+              rot: p.rotation
+                ? ([(p.rotation[0] * 180) / Math.PI, (p.rotation[1] * 180) / Math.PI, (p.rotation[2] * 180) / Math.PI] as [number, number, number])
+                : ([0, 0, 0] as [number, number, number]),
+              scale: p.scale,
+              material: {
+                colorHex: p.color,
+                metalness: p.metalness ?? 0.15,
+                roughness: p.roughness ?? 0.55,
+                emissiveHex: p.emissiveHex ?? '#000000',
+                emissiveIntensity: p.emissiveIntensity ?? 0,
+                clearcoat: p.clearcoat ?? 0,
+                transmission: p.transmission ?? 0,
+                opacity: p.opacity ?? 1,
+                texture: p.texture || `${p.sourceType || p.type}_${p.name}`,
+                ...(p.proceduralTexture ? { proceduralTexture: p.proceduralTexture } : {}),
+                ...(p.customMaterial ? { customMaterial: p.customMaterial } : {}),
+              },
+              animation: 'none' as const,
+              grounded: p.position[1] <= 0.65,
+              ...(p.customMesh ? { customMesh: p.customMesh } : {}),
+              ...(p.bodyType || p.mass !== undefined || p.friction !== undefined || p.restitution !== undefined
+                ? {
+                    physics: {
+                      ...(p.bodyType ? { bodyType: p.bodyType } : {}),
+                      ...(p.mass !== undefined ? { mass: p.mass } : {}),
+                      ...(p.friction !== undefined ? { friction: p.friction } : {}),
+                      ...(p.restitution !== undefined ? { restitution: p.restitution } : {}),
+                    },
+                  }
+                : {}),
+              id: idx,
+            }));
+            const baseDesc = {
+              title,
+              summary: `Unbounded AI scene (${primitives.length} objects)`,
+              environment: 'studio' as const,
+              sky: { zenithHex: '#0f172a', horizonHex: '#1e293b', groundHex: '#0b1120', cloudDensity: 0, stars: false },
+              fog: { colorHex: '#0f172a', density: 0 },
+              ground: { type: 'none' as const, colorHex: '#1e293b', roughness: 0.85, waveHeight: 0, size: 0 },
+              lighting: {
+                sunColorHex: '#f8fafc', sunIntensity: 2.2, sunElevationDeg: 42, sunAzimuthDeg: 35,
+                hemiSkyHex: '#93c5fd', hemiGroundHex: '#0f172a', hemiIntensity: 0.75, ambientIntensity: 0.25,
+                exposure: 1.05, pointLights: [],
+              },
+              camera: { position: [8, 5, 10] as [number, number, number], target: [0, 1, 0] as [number, number, number], fov: 45, motion: 'static' as const, orbitSpeed: 0.2 },
+              objects: synthObjects,
+            };
+            const isSwGl = detectSoftwareWebGl();
+            const built = buildDetailedSceneObjectsForViewport(
+              baseDesc,
+              mintUniqueGenerationSeed(title, 'bp'),
+              'aaa_production',
+              this.activeGeometryPipeline,
+              isSwGl
+            );
+            const ts = Date.now();
+            built.groups.forEach((grp, idx) => {
+              grp.userData.isSceneObject = true;
+              grp.userData.aiImported = true;
+              const objName = grp.name || `AI_Obj_${idx + 1}`;
+              grp.name = objName;
+              if (xb.core.scene) xb.core.scene.add(grp);
+              else this.add(grp);
+              this.sceneObjects.push({
+                id: `ai_unb_${ts}_${idx}_${Math.floor(Math.random() * 10000)}`,
+                name: objName,
+                type: 'mesh',
+                meshRef: grp,
+                visible: true,
+                selectable: true,
+                renderVisible: true,
+                selected: false,
+                active: false,
               });
-              logs.push(`+ ${p.type} "${p.name}" @ (${p.position.join(', ')}) color ${p.color}`);
-            }
+              logs.push(`+ unbounded "${objName}"`);
+            });
+            this.exportedTexturesToDispose.push(...built.texturesToDispose);
             this.syncActiveMeshFromSelection();
             this.updateOutliner();
             this.updateSelectionBox();

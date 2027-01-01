@@ -11,12 +11,14 @@
  * Classical/Quantum 3D renderers.
  */
 
+import * as THREE from 'three';
 import {
   BLENDER_SIM_CATALOG,
   BlenderSimSuiteController,
   type BlenderSimKind,
   type ForceFieldType,
 } from './blenderSimulationSuite';
+import { createLiveSimView3D, type LiveSimView3D } from './liveSimulationHost3D';
 import { exportBlenderSimToScene3D } from './physicsSceneExporter';
 import type { SceneDescription3D } from './procedural3dSceneBuilder';
 
@@ -36,6 +38,14 @@ export class BlenderSimSuiteUI {
   private rafId: number | null = null;
   private canvas: HTMLCanvasElement | null = null;
   private ctx: CanvasRenderingContext2D | null = null;
+  private glCanvas: HTMLCanvasElement | null = null;
+  private glRenderer: THREE.WebGLRenderer | null = null;
+  private glScene: THREE.Scene | null = null;
+  private glCamera: THREE.PerspectiveCamera | null = null;
+  private liveView: LiveSimView3D | null = null;
+  private liveViewKind: BlenderSimKind | null = null;
+  private glInitFailed = false;
+  private orbitDist = 4.6;
   private readoutEl: HTMLElement | null = null;
   private controlsEl: HTMLElement | null = null;
   private yaw = 0.55;
@@ -57,7 +67,7 @@ export class BlenderSimSuiteUI {
     if (this.rafId !== null) return;
     const tick = (now: number) => {
       if (this.isVisible()) {
-        if (now - this.lastTickMs >= 45) {
+        if (now - this.lastTickMs >= 33) {
           this.lastTickMs = now;
           if (this.running) this.sim.step(0.018);
           this.draw();
@@ -73,6 +83,93 @@ export class BlenderSimSuiteUI {
       window.cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this.disposeLiveView();
+    if (this.glRenderer) {
+      this.glRenderer.dispose();
+      this.glRenderer = null;
+    }
+  }
+
+  private getExternalSolverForKind(kind: BlenderSimKind): unknown {
+    switch (kind) {
+      case 'cloth': return this.sim.cloth;
+      case 'soft_body': return this.sim.soft;
+      case 'ocean': return this.sim.ocean;
+      case 'dynamic_paint': return this.sim.paint;
+      case 'fluid_liquid': return this.sim.liquid;
+      case 'fluid_gas': return this.sim.gas;
+      case 'particles_emitter': return this.sim.emitter;
+      case 'hair_strands': return this.sim.hair;
+      case 'particles_boids': return this.sim.boids;
+      case 'rigid_body': return this.sim.rigid;
+      case 'force_fields': return this.sim.force;
+      case 'collision_deflector': return this.sim.deflector;
+      case 'geo_nodes_sim': return this.sim.geoNodes;
+      case 'fracture_destruction': return this.sim.fracture;
+      case 'granular_mpm': return this.sim.granular;
+      case 'articulated_robotics': return this.sim.robotics;
+      default: return undefined;
+    }
+  }
+
+  private disposeLiveView() {
+    if (this.liveView) {
+      this.glScene?.remove(this.liveView.group);
+      this.liveView.dispose();
+      this.liveView = null;
+      this.liveViewKind = null;
+    }
+  }
+
+  private ensureLiveWebGL(): boolean {
+    if (this.glInitFailed || !this.glCanvas) return false;
+    if (!this.glRenderer) {
+      try {
+        const renderer = new THREE.WebGLRenderer({
+          canvas: this.glCanvas,
+          antialias: true,
+          alpha: false,
+          powerPreference: 'default',
+        });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(this.glCanvas.width || 286, this.glCanvas.height || 180, false);
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.1;
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x090f1d);
+        scene.fog = new THREE.FogExp2(0x090f1d, 0.06);
+
+        const camera = new THREE.PerspectiveCamera(42, (this.glCanvas.width || 286) / Math.max(1, this.glCanvas.height || 180), 0.1, 100);
+        const key = new THREE.DirectionalLight(0xf8fafc, 2.2);
+        key.position.set(4.5, 6.5, 5.2);
+        scene.add(key);
+        const rim = new THREE.DirectionalLight(0x38bdf8, 1.0);
+        rim.position.set(-4.5, 3.0, -4.0);
+        scene.add(rim);
+        const hemi = new THREE.HemisphereLight(0xbae6fd, 0x0f172a, 0.75);
+        scene.add(hemi);
+        const grid = new THREE.GridHelper(6, 12, 0x1e3a5f, 0x111c32);
+        grid.position.y = -0.02;
+        scene.add(grid);
+
+        this.glRenderer = renderer;
+        this.glScene = scene;
+        this.glCamera = camera;
+      } catch {
+        this.glInitFailed = true;
+        return false;
+      }
+    }
+    if (this.liveViewKind !== this.sim.activeKind || !this.liveView) {
+      this.disposeLiveView();
+      const view = createLiveSimView3D('blender', this.sim.activeKind, this.getExternalSolverForKind(this.sim.activeKind));
+      this.liveView = view;
+      this.liveViewKind = this.sim.activeKind;
+      this.glScene?.add(view.group);
+    }
+    return true;
   }
 
   public applyRedstoneSignal(signalLevel: number) {
@@ -126,19 +223,32 @@ export class BlenderSimSuiteUI {
           <input type="range" id="${p}-rs-sig" class="blender-slider" min="0" max="15" step="1" value="5" style="flex:1;" />
           <span id="${p}-rs-val" style="width:18px; text-align:right; font-variant-numeric:tabular-nums;">5</span>
         </div>` : ''}
-        <canvas id="${p}-sim-canvas" width="286" height="170" style="width:100%; height:170px; background:#090d16; border:1px solid #1e293b; border-radius:4px; display:block; cursor:grab;"></canvas>
+        <canvas id="${p}-sim-gl-canvas" width="286" height="190" style="width:100%; height:190px; background:#090f1d; border:1px solid #1e293b; border-radius:4px; display:block; cursor:grab;"></canvas>
+        <canvas id="${p}-sim-canvas" width="286" height="170" style="width:100%; height:170px; background:#090d16; border:1px solid #1e293b; border-radius:4px; display:none; cursor:grab;"></canvas>
         <div id="${p}-sim-readout" style="font-size:10px; color:#cbd5e1; font-variant-numeric:tabular-nums; background:#0f172a; padding:5px 6px; border-radius:4px; border:1px solid #1e293b; line-height:1.35;"></div>
         <div id="${p}-sim-controls" style="display:flex; flex-direction:column; gap:4px;"></div>
       </div>
     `;
 
+    this.glCanvas = this.root.querySelector(`#${p}-sim-gl-canvas`) as HTMLCanvasElement | null;
     this.canvas = this.root.querySelector(`#${p}-sim-canvas`) as HTMLCanvasElement | null;
     this.ctx = this.canvas?.getContext('2d') ?? null;
     this.readoutEl = this.root.querySelector(`#${p}-sim-readout`);
     this.controlsEl = this.root.querySelector(`#${p}-sim-controls`);
 
+    this.glCanvas?.addEventListener('pointerdown', (e) => {
+      this.dragging = true;
+      this.lastX = e.clientX;
+      this.lastY = e.clientY;
+    });
+    this.glCanvas?.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      this.orbitDist = Math.max(1.8, Math.min(12, this.orbitDist + e.deltaY * 0.004));
+    }, { passive: false });
+
     this.root.querySelector(`#${p}-sim-select`)?.addEventListener('change', (e) => {
       this.sim.activeKind = (e.target as HTMLSelectElement).value as BlenderSimKind;
+      this.disposeLiveView();
       this.renderControls();
       this.draw();
     });
@@ -161,11 +271,12 @@ export class BlenderSimSuiteUI {
 
     this.root.querySelector(`#${p}-sim-sync`)?.addEventListener('click', () => {
       if (this.opts.onMountLiveSim) {
-        this.opts.onMountLiveSim('blender', this.sim.activeKind);
+        this.opts.onMountLiveSim('blender', this.sim.activeKind, this.getExternalSolverForKind(this.sim.activeKind));
         return;
       }
       if (this.opts.onExportScene3D) {
         const scene = exportBlenderSimToScene3D(this.sim);
+        scene.liveSim = { domain: 'blender', labId: this.sim.activeKind };
         this.opts.onExportScene3D(scene, 'blender');
         return;
       }
@@ -176,11 +287,13 @@ export class BlenderSimSuiteUI {
     this.root.querySelector(`#${p}-sim-export-3d`)?.addEventListener('click', () => {
       const targetEl = this.root.querySelector(`#${p}-sim-export-target`) as HTMLSelectElement | null;
       const target = targetEl?.value || 'blender';
-      if (target === 'blender' && this.opts.onMountLiveSim) {
-        this.opts.onMountLiveSim('blender', this.sim.activeKind);
-        return;
+      const externalSolver = this.getExternalSolverForKind(this.sim.activeKind);
+      if ((target === 'blender' || target === 'all') && this.opts.onMountLiveSim) {
+        this.opts.onMountLiveSim('blender', this.sim.activeKind, externalSolver);
+        if (target === 'blender') return;
       }
       const scene = exportBlenderSimToScene3D(this.sim);
+      scene.liveSim = { domain: 'blender', labId: this.sim.activeKind };
       this.opts.onExportScene3D?.(scene, target);
     });
 
@@ -353,6 +466,29 @@ export class BlenderSimSuiteUI {
   }
 
   private draw() {
+    if (this.readoutEl) {
+      this.readoutEl.textContent = this.sim.getTelemetry();
+    }
+    if (this.ensureLiveWebGL() && this.glRenderer && this.glScene && this.glCamera && this.glCanvas && this.liveView) {
+      this.glCanvas.style.display = 'block';
+      if (this.canvas) this.canvas.style.display = 'none';
+      // Sync GPU geometry directly from the live external solver (already stepped in startLoop)
+      this.liveView.update(0.018, false);
+      const cp = Math.cos(this.pitch);
+      const sp = Math.sin(this.pitch);
+      const sy = Math.sin(this.yaw);
+      const cy = Math.cos(this.yaw);
+      this.glCamera.position.set(
+        sy * cp * this.orbitDist,
+        0.95 + sp * this.orbitDist * 0.85,
+        cy * cp * this.orbitDist
+      );
+      this.glCamera.lookAt(0, 0.72, 0);
+      this.glRenderer.render(this.glScene, this.glCamera);
+      return;
+    }
+    if (this.glCanvas) this.glCanvas.style.display = 'none';
+    if (this.canvas) this.canvas.style.display = 'block';
     const ctx = this.ctx;
     const c = this.canvas;
     if (!ctx || !c) return;

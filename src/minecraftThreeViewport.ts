@@ -4,6 +4,7 @@ import {
   buildCurvedStoneArchGeometry,
   type WorldStationEventPayload,
 } from './worldStations3D';
+import type { GenreEconomyId, ProgressionPacingConfig } from './progressionPacingEngine';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   MIN_PROCEDURAL_VIDEO_SECONDS,
@@ -2127,6 +2128,14 @@ export class MinecraftThreeViewport {
 
   public getWorldStationsManager(): WorldStationsManager {
     return this.worldStations;
+  }
+
+  public setPacingEconomy(genre: GenreEconomyId): ProgressionPacingConfig {
+    return this.worldStations.setPacingEconomy(genre);
+  }
+
+  public getPacingConfig(): ProgressionPacingConfig {
+    return this.worldStations.getPacingConfig();
   }
 
   public interactNearestWorldStation(): boolean {

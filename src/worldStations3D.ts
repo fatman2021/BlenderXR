@@ -31,6 +31,14 @@ import {
   type WorldLootRealm,
 } from './worldLootDrops';
 import type { MinecraftWorldState } from './minecraftSimulator';
+import {
+  computeCalibratedRespawnSec,
+  createDefaultPacingConfig,
+  getNarrativeProfileForGenre,
+  type GenreEconomyId,
+  type NarrativeArchitecture,
+  type ProgressionPacingConfig,
+} from './progressionPacingEngine';
 
 export interface WerkkzeugTexturePair {
   map: THREE.CanvasTexture;
@@ -251,9 +259,40 @@ export class WorldStationsManager {
   public stations: WorldStationInstance[] = [];
   private surfaces: WerkkzeugSurfaceSet | null = null;
   private built = false;
+  private pacingConfig: ProgressionPacingConfig = createDefaultPacingConfig('open_world_action');
 
   constructor() {
     this.root.name = 'Organic_World_Loot_And_Procedural_Architecture';
+  }
+
+  public setPacingEconomy(genre: GenreEconomyId): ProgressionPacingConfig {
+    this.pacingConfig = createDefaultPacingConfig(genre);
+    return this.pacingConfig;
+  }
+
+  public setPacingConfig(config: ProgressionPacingConfig): void {
+    this.pacingConfig = { ...config };
+  }
+
+  public getPacingConfig(): ProgressionPacingConfig {
+    return { ...this.pacingConfig };
+  }
+
+  public getActiveNarrativeSummary(): {
+    architecture: NarrativeArchitecture;
+    poiIntervalSec: number;
+    poiSpacingM: number;
+    cutsceneIntervalMin: number;
+    bossIntervalMin: number;
+  } {
+    const narr = getNarrativeProfileForGenre(this.pacingConfig.genre);
+    return {
+      architecture: narr.architecture,
+      poiIntervalSec: narr.poiTravelIntervalSec.target,
+      poiSpacingM: narr.poiSpacingM.target,
+      cutsceneIntervalMin: narr.cutsceneIntervalMin.target,
+      bossIntervalMin: narr.setPieceBossIntervalMin.target,
+    };
   }
 
   public getWerkkzeugSurfaces(): WerkkzeugSurfaceSet {
@@ -2285,7 +2324,8 @@ export class WorldStationsManager {
     if (!st || !world || st.broken) return null;
 
     const meta = WORLD_LOOT_META[st.kind];
-    const outcome = applyWorldLootToSurvivalPlayer(world, st.kind, st.realm);
+    const outcome = applyWorldLootToSurvivalPlayer(world, st.kind, st.realm, Math.random, this.pacingConfig);
+    const calibratedRespawn = computeCalibratedRespawnSec(st.kind, meta.respawnSec, this.pacingConfig);
 
     if (outcome.ok) {
       if (
@@ -2310,11 +2350,11 @@ export class WorldStationsManager {
         st.kind === 'ore_vein'
       ) {
         st.broken = true;
-        st.respawnTimer = meta.respawnSec ?? 12;
+        st.respawnTimer = calibratedRespawn ?? 12;
         if (st.bodyMesh) st.bodyMesh.visible = false;
-      } else if (meta.respawnSec) {
+      } else if (calibratedRespawn) {
         st.broken = true;
-        st.respawnTimer = meta.respawnSec;
+        st.respawnTimer = calibratedRespawn;
       }
     }
 

@@ -56,8 +56,37 @@ import {
   repairTruncatedJsonText,
   rescueTruncatedObjectsArray,
 } from './aiContentEngine';
+import {
+  sanitizeProceduralMaterialSpec,
+  sanitizeProceduralMeshSpec,
+  sanitizeProceduralTextureSpec,
+  synthesizeMaterialSpecFromLabel,
+  synthesizeMeshSpecFromLabel,
+  synthesizeTextureSpecFromLabel,
+  type ProceduralMaterialSpec,
+  type ProceduralMeshSpec,
+  type ProceduralTextureSpec,
+} from './infiniteProceduralAssets';
+import {
+  buildSynthesizedUniqueObject,
+  buildThreeGeometryFromSpec,
+  buildThreeMaterialFromInfiniteSpec,
+  buildThreeObjectFromMeshSpec,
+  createUnboundedTexturesForName,
+} from './infiniteProceduralAssets3D';
+import {
+  buildProceduralPrimitiveVariantSpec,
+  buildUniqueProceduralMaterial,
+  fitGeometryToBounds,
+} from './proceduralVarietyEngine';
 
-export type { SceneQualityAudit, AtmosphereBiome };
+export type {
+  SceneQualityAudit,
+  AtmosphereBiome,
+  ProceduralMeshSpec,
+  ProceduralTextureSpec,
+  ProceduralMaterialSpec,
+};
 
 export type {
   GraphicsQualityStandardId,
@@ -119,7 +148,8 @@ export type SceneTextureKind =
   | 'bark'
   | 'glass'
   | 'grid'
-  | 'fabric';
+  | 'fabric'
+  | (string & {});
 
 export type SceneObjectType =
   | 'box'
@@ -156,7 +186,8 @@ export type SceneObjectType =
   | 'wheel'
   | 'dome'
   | ExtendedSceneObjectType
-  | LivingEntityType;
+  | LivingEntityType
+  | (string & {});
 
 export type SceneObjectAnimation =
   | 'none'
@@ -179,6 +210,8 @@ export interface SceneMaterial3D {
   transmission?: number;
   opacity?: number;
   texture: SceneTextureKind;
+  proceduralTexture?: ProceduralTextureSpec;
+  customMaterial?: ProceduralMaterialSpec;
 }
 
 export interface SceneObjectPhysics3D {
@@ -186,6 +219,126 @@ export interface SceneObjectPhysics3D {
   mass?: number;
   friction?: number;
   restitution?: number;
+}
+
+export interface SceneObjectLodProfile {
+  tiers: Array<{
+    lod: number;
+    distanceM: number;
+    triangleRatio: number;
+    cullShadow: boolean;
+  }>;
+  boundingRadiusM: number;
+  castShadow: boolean;
+  receiveShadow: boolean;
+  instancedRepeatCount: number;
+}
+
+export interface SceneObjectUvChannel {
+  channel: number;
+  semantic: string;
+  tiling: [number, number];
+  offset: [number, number];
+  rotationDeg: number;
+  projection: 'uv' | 'triplanar' | 'box' | 'cylindrical' | 'spherical';
+}
+
+export interface SceneObjectSolverBinding {
+  role:
+    | 'hero_active'
+    | 'rigid_body'
+    | 'collider_static'
+    | 'sensor'
+    | 'particle_emitter'
+    | 'field_source'
+    | 'fluid_boundary'
+    | 'deformable_anchor'
+    | 'living_agent'
+    | 'stage_prop';
+  domain: string;
+  couplingMode: 'two_way' | 'one_way' | 'kinematic' | 'visual';
+  dampingLinear: number;
+  dampingAngular: number;
+  collisionLayer: string;
+  substepsHint: number;
+}
+
+export interface SimulationJsonManifest {
+  schemaVersion: 'ultra-sim-json-v1';
+  domain: 'blender' | 'classical' | 'quantum' | 'procedural_scene' | 'hybrid';
+  solverFamily: string;
+  governingEquations: string[];
+  integrationScheme: string;
+  stabilityNotes: string;
+  timestepSec: number;
+  substeps: number;
+  discretization: {
+    elementCount: number;
+    instanceCount: number;
+    estimatedVertices: number;
+    estimatedTriangles: number;
+    meshTopologyKinds: string[];
+  };
+  boundaryConditions: string[];
+  physicalConstants: Record<string, number | string>;
+  materialPbrChannels: string[];
+  stageProfile: {
+    environment: SceneEnvironmentType;
+    groundType: SceneGroundType;
+    groundSizeM: number;
+    lightingRig: string;
+  };
+  telemetrySummary: string;
+  keywords: string[];
+}
+
+export interface SceneDetailManifest {
+  schemaVersion: 'ultra-scene-json-v1';
+  precisionDecimals: number;
+  objectCount: number;
+  totalInstanceCount: number;
+  uniqueMeshCount: number;
+  uniqueMaterialCount: number;
+  uniqueTextureCount: number;
+  estimatedVertices: number;
+  estimatedTriangles: number;
+  estimatedDrawCalls: number;
+  worldBounds: {
+    min: [number, number, number];
+    max: [number, number, number];
+    center: [number, number, number];
+    dimensions: [number, number, number];
+    radiusM: number;
+  };
+  physicsSummary: {
+    dynamicCount: number;
+    fixedCount: number;
+    totalMassKg: number;
+    avgFriction: number;
+    avgRestitution: number;
+  };
+  lightingSummary: {
+    pointLightCount: number;
+    sunColorHex: string;
+    sunElevationDeg: number;
+    sunAzimuthDeg: number;
+    exposure: number;
+    hasVolumetricFog: boolean;
+  };
+  pbrChannelInventory: string[];
+  animationSummary: Record<string, number>;
+  cameraChoreography: Array<{
+    act: number;
+    label: string;
+    timeRatio: number;
+    position: [number, number, number];
+    target: [number, number, number];
+    fov: number;
+  }>;
+  lodTiers: number[];
+  negativeConstraintCount: number;
+  materialNoteCount: number;
+  keywordCount: number;
 }
 
 export interface SceneObject3D {
@@ -201,6 +354,11 @@ export interface SceneObject3D {
   repeatCount?: number;
   repeatSpread?: number;
   physics?: SceneObjectPhysics3D;
+  customMesh?: ProceduralMeshSpec;
+  lodProfile?: SceneObjectLodProfile;
+  uvChannels?: SceneObjectUvChannel[];
+  solverBinding?: SceneObjectSolverBinding;
+  surfaceDetailNotes?: string[];
 }
 
 export interface ScenePointLight3D {
@@ -264,6 +422,27 @@ export interface SceneDescription3D {
   generatedAtIso?: string;
   synthesisMode?: 'procedural_scratch' | 'gemini_unique';
   qualityAudit?: SceneQualityAudit;
+  liveSim?: {
+    domain: 'blender' | 'classical' | 'quantum';
+    labId: string;
+  };
+  pacingProfile?: 'open_world_action' | 'looter_arpg' | 'curated_soulslike' | 'mmorpg_sandbox';
+  narrativePacing?: {
+    architecture: 'linear_action' | 'open_world_aaa';
+    beatKind:
+      | 'poi_weenie'
+      | 'walk_and_talk'
+      | 'combat_arena'
+      | 'puzzle_room'
+      | 'cutscene'
+      | 'act_cinematic'
+      | 'hub_vista'
+      | 'set_piece_boss';
+    targetDurationSec: number;
+    nextLandmarkDistM: number;
+  };
+  simulationManifest?: SimulationJsonManifest;
+  sceneDetailManifest?: SceneDetailManifest;
 }
 
 // ---------- Validation / sanitization helpers ----------
@@ -662,34 +841,35 @@ export function buildGemini3DScenePrompt(
     intelLines.push(`Detected living entities to include with staggered non-overlapping placement (${detectedLiving.length}): ${detectedLiving.map((e) => `${e.name} (${e.type}, ${e.form})`).join(', ')}.`);
   }
   if (intel.blocks.length > 0) {
-    intelLines.push(`Multi-prompt KEYWORDS blocks detected (${intel.blocks.length}): ${intel.blocks.map((b) => b.title).slice(0, 10).join(', ')}. Seamlessly unify ALL of them into one coherent 3D world.`);
+    intelLines.push(`Multi-prompt KEYWORDS blocks detected (${intel.blocks.length}): ${intel.blocks.map((b) => b.title).slice(0, 32).join(', ')}. Seamlessly unify ALL of them into one coherent 3D world.`);
   }
   if (intel.storyboard.length > 1) {
-    intelLines.push(`Storyboard angles (${intel.storyboard.length} shots): ${intel.storyboard.map((s) => s.title).slice(0, 6).join(' | ')}.`);
+    intelLines.push(`Storyboard angles (${intel.storyboard.length} shots): ${intel.storyboard.map((s) => s.title).slice(0, 24).join(' | ')}.`);
   }
   if (intel.materialModifiers.length > 0) {
-    intelLines.push(`Explicit material directives ("made of"): ${intel.materialModifiers.slice(0, 10).join(', ')}.`);
+    intelLines.push(`Explicit material directives ("made of"): ${intel.materialModifiers.slice(0, 32).join(', ')}.`);
   }
   if (intel.renderTechniques.length > 0) {
     intelLines.push(`Requested optical/render techniques: ${intel.renderTechniques.join(', ')}.`);
   }
   if (intel.negativeReconciliation.active.length > 0) {
-    intelLines.push(`RECONCILED NEGATIVE CONSTRAINTS (exclude strictly; maintain clean grounded topology, anatomical symmetry, zero deformation, zero washout): ${intel.negativeReconciliation.active.slice(0, 24).join(', ')}.`);
+    intelLines.push(`RECONCILED NEGATIVE CONSTRAINTS (exclude strictly; maintain clean grounded topology, anatomical symmetry, zero deformation, zero washout): ${intel.negativeReconciliation.active.slice(0, 64).join(', ')}.`);
   }
 
   return [
-    `Convert this user prompt into an ORIGINAL, built-from-scratch, physically grounded, photorealistic 3D scene description JSON for a Three.js PBR renderer: "${intel.cleanedText || cleanPrompt}".`,
+    `Convert this user prompt into an ORIGINAL, built-from-scratch, physically grounded, photorealistic, MAXIMALLY LONG AND EXHAUSTIVELY DETAILED 3D scene & simulation JSON for a Three.js PBR renderer: "${intel.cleanedText || cleanPrompt}".`,
+    'MAXIMAL JSON LENGTH & DETAIL MANDATE: Never abbreviate, summarize into one sentence, or omit optional nested fields. Emit as much physically grounded structural, geometric, material, optical, lighting, physics, LOD, UV, narrative pacing, and simulation detail as possible (up to 512 scene objects and 96 point lights where appropriate for ultra-complex worlds). Every significant object should include full nested `customMesh`, `material.proceduralTexture`, `material.customMaterial`, `physics`, `lodProfile`, `uvChannels`, `solverBinding`, and `surfaceDetailNotes`.',
     'Originality requirement: invent a fresh, unique layout, camera vantage, object arrangement, sun angle, and harmonious rich color palette on every generation — never repeat a canned or identical template composition.',
     'Lighting & color requirement: preserve deep rich shadows, crisp midtone contrast, and saturated natural hues (avoid washed-out whites, blown-out highlights, or dense white fog).',
     cameraHint,
     ...intelLines,
     'Use concrete multi-part composite object types whenever they match the prompt so the scene looks like a real AAA 3D environment instead of abstract floating shapes.',
-    'For multi-subject environments, craft lived-in vertical/multi-tier vignettes with weather- or era-aware lighting and accurate material physics hints (wood/grass 0.55–0.7 friction, metal conductive 0.35–0.45, ice 0.08, stone fixed anchors 0.75–0.9). For single-object prompts, emit only that exact object with zero extra filler.',
+    'For multi-subject environments, craft lived-in vertical/multi-tier vignettes with weather- or era-aware lighting and accurate material physics hints (wood/grass 0.55–0.7 friction, metal conductive 0.35–0.45, ice 0.08, stone fixed anchors 0.75–0.9). For single-object prompts, emit only that exact object with maximal geometric/material/shader detail and zero extra filler.',
     'Keep ground y=0. Place large landmarks near the origin or midground and background elements (mountains, buildings, trees, clouds) further out. Set grounded=true for anything resting on the ground.',
-    'Return ONLY a single valid JSON object matching this exact schema (no markdown explanation):',
+    'Return ONLY a single valid JSON object matching this exhaustive schema (no markdown explanation):',
     JSON.stringify({
-      title: 'short scene title',
-      summary: '1-sentence visual description of composition and lighting',
+      title: 'descriptive full scene title',
+      summary: 'Detailed multi-paragraph engineering and visual breakdown covering silhouette hierarchy, foreground/midground/background layering, spectral lighting balance, PBR surface micro-detail, atmosphere, optical phenomena, physics/simulation behavior, and camera choreography.',
       environment: 'outdoor_day | sunset | night | storm | studio | interior | underwater | space',
       aspectRatio: intel.resolution.aspectRatio,
       sky: { zenithHex: '#hex', horizonHex: '#hex', groundHex: '#hex', cloudDensity: 0.35, stars: false },
@@ -716,18 +896,43 @@ export function buildGemini3DScenePrompt(
       },
       optics: {
         focalMm: intel.optics.focalMm,
+        apertureFStop: 4.0,
         anamorphicFlare: intel.optics.anamorphicFlare,
         godRays: intel.optics.godRays,
         caustics: intel.optics.caustics,
         bokeh: intel.optics.bokeh,
         sss: intel.optics.sss,
+        chromaticAberration: false,
         bioluminescence: intel.optics.bioluminescence,
         eclipseHalo: intel.lightingMood === 'eclipse',
+        panorama360: false,
+      },
+      materialNotes: ['Exhaustive PBR material, weathering, anisotropy, subsurface, and specular separation notes'],
+      negativeConstraints: ['Strict quality and topology constraints'],
+      sourceKeywords: ['key', 'world', 'material', 'and', 'simulation', 'terms'],
+      narrativePacing: {
+        architecture: 'open_world_aaa',
+        beatKind: 'hub_vista',
+        targetDurationSec: 45,
+        nextLandmarkDistM: 220,
+      },
+      simulationManifest: {
+        schemaVersion: 'ultra-sim-json-v1',
+        domain: 'procedural_scene',
+        solverFamily: 'Descriptive solver or hybrid scene physics family',
+        governingEquations: ['Explicit PDE/ODE/constraint descriptions'],
+        integrationScheme: 'Symplectic / RK4 / XPBD / Semi-implicit Euler',
+        stabilityNotes: 'Substep, CFL, and damping configuration notes',
+        timestepSec: 0.0166,
+        substeps: 4,
+        boundaryConditions: ['Ground plane collision at y=0 with restitution & friction'],
+        physicalConstants: { gravityMps2: 9.81, airDensityKgM3: 1.225 },
+        telemetrySummary: 'Expected equilibrium, energy balance, or visual dynamics summary',
       },
       objects: [
         {
           name: 'Hero Subject',
-          type: 'box|sphere|cylinder|cone|torus|torus_knot|capsule|plane|icosahedron|ring|dodecahedron|tree|pine_tree|building|house|column|arch|bridge|mountain|rock|lighthouse|vehicle|reactor|lamp_post|crystal|planet|cloud|water_tower|robot|table|chair|wheel|dome|coral_reef|fish_school|jellyfish|cherry_tree|palm_tree|glowing_mushroom|airship|black_hole|wormhole|flying_car|altar|ancient_tree|wildflower_patch|butterfly_swarm|clockwork_gear|portal_ring|dna_helix|gothic_lantern|biotech_pod|prism_crystal|mystic_statue|citrus_sculpture|player_character|enemy_character|npc_character|animated_plant|anthro_plant|animated_animal|anthro_animal|animated_mineral|anthro_mineral|mythical_creature|anthro_mythical',
+          type: 'box|sphere|cylinder|cone|torus|torus_knot|capsule|plane|icosahedron|ring|dodecahedron|tree|pine_tree|building|house|column|arch|bridge|mountain|rock|lighthouse|vehicle|reactor|lamp_post|crystal|planet|cloud|water_tower|robot|table|chair|wheel|dome|coral_reef|fish_school|jellyfish|cherry_tree|palm_tree|glowing_mushroom|airship|black_hole|wormhole|flying_car|altar|ancient_tree|wildflower_patch|butterfly_swarm|clockwork_gear|portal_ring|dna_helix|gothic_lantern|biotech_pod|prism_crystal|mystic_statue|citrus_sculpture|player_character|enemy_character|npc_character|animated_plant|anthro_plant|animated_animal|anthro_animal|animated_mineral|anthro_mineral|mythical_creature|anthro_mythical|<any_custom_type>',
           pos: [0, 0, 0],
           rot: [0, 0, 0],
           scale: [1, 1, 1],
@@ -740,7 +945,33 @@ export function buildGemini3DScenePrompt(
             clearcoat: 0,
             transmission: 0,
             opacity: 1,
-            texture: 'none|stone|brick|wood|metal|concrete|grass|sand|water|marble|bark|glass|grid|fabric',
+            texture: 'none|stone|brick|wood|metal|concrete|grass|sand|water|marble|bark|glass|grid|fabric|<any_custom_texture>',
+            proceduralTexture: {
+              seed: 1001,
+              pattern: 'fbm|worley|ridged|domain_warp|striated|cellular|crystalline|veined|weave|circuit|strata|spotted|rings|brushed|scales|cracked|nebula|terrazzo|mosaic|honeycomb',
+              frequency: 6,
+              octaves: 5,
+              palette: ['#hex1', '#hex2', '#hex3', '#hex4'],
+              bumpScale: 0.35,
+              roughnessMin: 0.2,
+              roughnessMax: 0.85,
+              emissiveVeins: false,
+              emissiveHex: '#000000',
+            },
+            customMaterial: {
+              colorHex: '#hex',
+              metalness: 0.1,
+              roughness: 0.65,
+              clearcoat: 0,
+              iridescence: 0,
+              sheen: 0,
+              transmission: 0,
+              ior: 1.5,
+              thickness: 0.2,
+              anisotropy: 0,
+              emissiveHex: '#000000',
+              emissiveIntensity: 0,
+            },
           },
           secondaryColorHex: '#hex',
           animation: 'none|spin_y|spin_x|float|pulse|sway|orbit_origin',
@@ -748,11 +979,37 @@ export function buildGemini3DScenePrompt(
           repeatCount: 1,
           repeatSpread: 0,
           physics: { bodyType: 'dynamic', mass: 1, friction: 0.55, restitution: 0.25 },
+          customMesh: { kind: 'compound', label: 'Bespoke multi-part silhouette description', parts: [] },
+          lodProfile: {
+            tiers: [
+              { lod: 0, distanceM: 0, triangleRatio: 1, cullShadow: false },
+              { lod: 1, distanceM: 28, triangleRatio: 0.55, cullShadow: false },
+              { lod: 2, distanceM: 75, triangleRatio: 0.25, cullShadow: true },
+            ],
+            boundingRadiusM: 1.5,
+            castShadow: true,
+            receiveShadow: true,
+            instancedRepeatCount: 1,
+          },
+          uvChannels: [
+            { channel: 0, semantic: 'albedo_normal_roughness', tiling: [1, 1], offset: [0, 0], rotationDeg: 0, projection: 'triplanar' },
+          ],
+          solverBinding: {
+            role: 'hero_active',
+            domain: 'rigid_body',
+            couplingMode: 'two_way',
+            dampingLinear: 0.04,
+            dampingAngular: 0.06,
+            collisionLayer: 'default',
+            substepsHint: 4,
+          },
+          surfaceDetailNotes: ['Micro-bevels, crevice occlusion, edge wear, and weathering notes'],
         },
       ],
     }),
     analyzeSceneComplexity(intel.cleanedText || cleanPrompt).targetHint,
     'Whenever the prompt mentions player/hero characters, enemies/villains, NPCs, animated plants, animals, minerals, or mythical creatures (in either NATURAL or ANTHROPOMORPHIC form), emit the corresponding articulated living types: player_character, enemy_character, npc_character, animated_plant, anthro_plant, animated_animal, anthro_animal, animated_mineral, anthro_mineral, mythical_creature, anthro_mythical. Put the exact subtype/species/role in `name` (e.g. "Vanguard Knight", "Shadow Knight", "Ancient Treant", "Blooming Lotus", "Articulated Wolf", "Wolf Warrior", "Resonant Quartz Cluster", "Crystal Golem", "Winged Dragon", "Dragonborn Knight", "Radiant Seraph"). Ground non-flying living entities at y = 0 with realistic proportions and clear spacing.',
+    'UNBOUNDED ASSETS & MATERIALS: You are NOT restricted to the example type/texture names above! For any unique object, architecture, vehicle, flora, artifact, or material in the prompt, freely invent descriptive custom `type` and `texture` names AND/OR attach exact bespoke specs on any object: `customMesh` ({ kind: "parametric_surface"|"lathe"|"extrude"|"tube"|"displaced_shell"|"compound"|"raw", ... }), `material.proceduralTexture` ({ seed, pattern: "fbm"|"worley"|"ridged"|"domain_warp"|"striated"|"cellular"|"crystalline"|"veined"|"weave"|"circuit"|"strata"|"spotted"|"rings"|"brushed"|"scales"|"cracked"|"nebula"|"terrazzo"|"mosaic"|"honeycomb"|<any_name>, frequency, octaves, palette: ["#hex",...], bumpScale, roughnessMin, roughnessMax, emissiveVeins, emissiveHex }), and `material.customMaterial` ({ colorHex, metalness, roughness, clearcoat, iridescence, sheen, transmission, ior, thickness, anisotropy, emissiveHex, emissiveIntensity }). Never flatten unique user subjects into generic cubes or plain reused textures.',
   ].join('\n');
 }
 
@@ -2272,7 +2529,7 @@ export function parseSceneDescription3D(raw: string, prompt = '', seed?: number)
     : base.camera.motion;
 
   const rawLights = Array.isArray(lightObj.pointLights) ? lightObj.pointLights : [];
-  const pointLights: ScenePointLight3D[] = rawLights.slice(0, 24).map((pl) => {
+  const pointLights: ScenePointLight3D[] = rawLights.slice(0, 96).map((pl) => {
     const p = (pl && typeof pl === 'object' ? pl : {}) as Record<string, unknown>;
     return {
       colorHex: safeHex(p.colorHex, '#ffffff'),
@@ -2289,15 +2546,15 @@ export function parseSceneDescription3D(raw: string, prompt = '', seed?: number)
       const o = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
       const m = (o.material && typeof o.material === 'object' ? o.material : {}) as Record<string, unknown>;
       const ph = (o.physics && typeof o.physics === 'object' ? o.physics : {}) as Record<string, unknown>;
-      const rawTypeIn = typeof o.type === 'string' ? o.type.toLowerCase().trim() : 'box';
+      const rawTypeIn = typeof o.type === 'string' && o.type.trim() ? o.type.toLowerCase().trim().slice(0, 128) : 'box';
       const typeRaw = rawTypeIn === 'cube' ? 'box' : rawTypeIn === 'ball' ? 'sphere' : rawTypeIn;
       const type: SceneObjectType = VALID_TYPES.has(typeRaw as SceneObjectType)
         ? (typeRaw as SceneObjectType)
-        : 'box';
-      const texRaw = typeof m.texture === 'string' ? m.texture.toLowerCase().trim() : 'none';
+        : typeRaw;
+      const texRaw = typeof m.texture === 'string' && m.texture.trim() ? m.texture.toLowerCase().trim().slice(0, 128) : 'none';
       const texture: SceneTextureKind = VALID_TEXTURES.has(texRaw as SceneTextureKind)
         ? (texRaw as SceneTextureKind)
-        : 'none';
+        : texRaw;
       const animRaw = typeof o.animation === 'string' ? o.animation.toLowerCase().trim() : 'none';
       const animation: SceneObjectAnimation = VALID_ANIMS.has(animRaw as SceneObjectAnimation)
         ? (animRaw as SceneObjectAnimation)
@@ -2337,40 +2594,135 @@ export function parseSceneDescription3D(raw: string, prompt = '', seed?: number)
               ...(typeof restVal === 'number' && Number.isFinite(restVal) ? { restitution: clamp(restVal, 0, 1.5, 0.25) } : {}),
             }
           : undefined;
+      const objSeed = effectiveSeed + idx * 137 + 19;
+      const objName = typeof o.name === 'string' && o.name.trim() ? o.name.trim().slice(0, 240) : `Object_${idx + 1}`;
+      const baseColor = safeHex(rawColorHex, '#94a3b8');
+      const customMesh =
+        sanitizeProceduralMeshSpec(o.customMesh) ??
+        (!VALID_TYPES.has(type) ? synthesizeMeshSpecFromLabel(`${objName} ${type}`, objSeed, scale) : undefined);
+      const proceduralTexture =
+        sanitizeProceduralTextureSpec(m.proceduralTexture ?? o.proceduralTexture, objSeed) ??
+        (texture !== 'none'
+          ? synthesizeTextureSpecFromLabel(`${texture} ${objName} ${type}`, objSeed, baseColor)
+          : undefined);
+      const customMaterial =
+        sanitizeProceduralMaterialSpec(m.customMaterial ?? o.customMaterial) ??
+        (!VALID_TYPES.has(type) || texture !== 'none'
+          ? { ...synthesizeMaterialSpecFromLabel(`${texture} ${objName} ${type}`, objSeed, baseColor), colorHex: baseColor }
+          : undefined);
+      const lodProfile =
+        o.lodProfile && typeof o.lodProfile === 'object' ? (o.lodProfile as SceneObjectLodProfile) : undefined;
+      const uvChannels = Array.isArray(o.uvChannels)
+        ? (o.uvChannels.filter((u) => u && typeof u === 'object') as SceneObjectUvChannel[])
+        : undefined;
+      const solverBinding =
+        o.solverBinding && typeof o.solverBinding === 'object'
+          ? (o.solverBinding as SceneObjectSolverBinding)
+          : undefined;
+      const surfaceDetailNotes = Array.isArray(o.surfaceDetailNotes)
+        ? o.surfaceDetailNotes.filter((n): n is string => typeof n === 'string' && n.trim().length > 0).slice(0, 32)
+        : undefined;
       return {
-        name: typeof o.name === 'string' && o.name.trim() ? o.name.trim().slice(0, 96) : `Object_${idx + 1}`,
+        name: objName,
         type,
         pos: safeVec3(rawPos, [0, 0, 0], -200, 200),
         rot: rawRotVec,
         scale,
         material: {
-          colorHex: safeHex(rawColorHex, '#94a3b8'),
-          metalness: clamp(m.metalness ?? o.metalness, 0, 1, 0.15),
-          roughness: clamp(m.roughness ?? o.roughness, 0.04, 1, 0.65),
+          colorHex: baseColor,
+          metalness: clamp(m.metalness ?? o.metalness, 0, 1, customMaterial?.metalness ?? 0.15),
+          roughness: clamp(m.roughness ?? o.roughness, 0.04, 1, customMaterial?.roughness ?? 0.65),
           emissiveHex:
             typeof (m.emissiveHex ?? o.emissiveHex) === 'string'
               ? safeHex(m.emissiveHex ?? o.emissiveHex, '#000000')
-              : '#000000',
-          emissiveIntensity: clamp(m.emissiveIntensity ?? o.emissiveIntensity, 0, 12, 0),
-          clearcoat: clamp(m.clearcoat ?? o.clearcoat, 0, 1, 0),
-          transmission: clamp(m.transmission ?? o.transmission, 0, 0.95, 0),
-          opacity: clamp(m.opacity ?? o.opacity, 0.05, 1, 1),
+              : customMaterial?.emissiveHex ?? '#000000',
+          emissiveIntensity: clamp(m.emissiveIntensity ?? o.emissiveIntensity, 0, 12, customMaterial?.emissiveIntensity ?? 0),
+          clearcoat: clamp(m.clearcoat ?? o.clearcoat, 0, 1, customMaterial?.clearcoat ?? 0),
+          transmission: clamp(m.transmission ?? o.transmission, 0, 0.95, customMaterial?.transmission ?? 0),
+          opacity: clamp(m.opacity ?? o.opacity, 0.05, 1, customMaterial?.opacity ?? 1),
           texture,
+          ...(proceduralTexture ? { proceduralTexture } : {}),
+          ...(customMaterial ? { customMaterial } : {}),
         },
-        secondaryColorHex: typeof o.secondaryColorHex === 'string' ? safeHex(o.secondaryColorHex, '#334155') : undefined,
+        secondaryColorHex: typeof o.secondaryColorHex === 'string' ? safeHex(o.secondaryColorHex, '#334155') : customMaterial?.secondaryHex,
         animation,
         grounded: typeof o.grounded === 'boolean' ? o.grounded : true,
-        repeatCount: Math.round(clamp(o.repeatCount, 1, 48, 1)),
-        repeatSpread: clamp(o.repeatSpread, 0, 120, 0),
+        repeatCount: Math.round(clamp(o.repeatCount, 1, 96, 1)),
+        repeatSpread: clamp(o.repeatSpread, 0, 240, 0),
         ...(physics ? { physics } : {}),
+        ...(customMesh ? { customMesh } : {}),
+        ...(lodProfile ? { lodProfile } : {}),
+        ...(uvChannels && uvChannels.length > 0 ? { uvChannels } : {}),
+        ...(solverBinding ? { solverBinding } : {}),
+        ...(surfaceDetailNotes && surfaceDetailNotes.length > 0 ? { surfaceDetailNotes } : {}),
       };
     });
   const filteredObjs = parsedObjs.filter((o) => !(o.type === 'plane' && Math.max(o.scale[0], o.scale[1], o.scale[2]) > 8));
 
+  const rawLiveSim = obj.liveSim && typeof obj.liveSim === 'object' ? (obj.liveSim as Record<string, unknown>) : null;
+  const liveSim: SceneDescription3D['liveSim'] =
+    rawLiveSim &&
+    (rawLiveSim.domain === 'blender' || rawLiveSim.domain === 'classical' || rawLiveSim.domain === 'quantum') &&
+    typeof rawLiveSim.labId === 'string' &&
+    rawLiveSim.labId.trim()
+      ? { domain: rawLiveSim.domain, labId: rawLiveSim.labId.trim().slice(0, 128) }
+      : undefined;
+
+  const rawPacing = typeof obj.pacingProfile === 'string' ? obj.pacingProfile.trim() : '';
+  const pacingProfile: SceneDescription3D['pacingProfile'] =
+    rawPacing === 'open_world_action' ||
+    rawPacing === 'looter_arpg' ||
+    rawPacing === 'curated_soulslike' ||
+    rawPacing === 'mmorpg_sandbox'
+      ? rawPacing
+      : undefined;
+
+  const rawNarr =
+    obj.narrativePacing && typeof obj.narrativePacing === 'object'
+      ? (obj.narrativePacing as Record<string, unknown>)
+      : null;
+  const rawNarrArch = typeof rawNarr?.architecture === 'string' ? rawNarr.architecture.trim() : '';
+  const rawNarrBeat = typeof rawNarr?.beatKind === 'string' ? rawNarr.beatKind.trim() : '';
+  const validBeats = new Set([
+    'poi_weenie',
+    'walk_and_talk',
+    'combat_arena',
+    'puzzle_room',
+    'cutscene',
+    'act_cinematic',
+    'hub_vista',
+    'set_piece_boss',
+  ]);
+  const narrativePacing: SceneDescription3D['narrativePacing'] =
+    rawNarr &&
+    (rawNarrArch === 'linear_action' || rawNarrArch === 'open_world_aaa') &&
+    validBeats.has(rawNarrBeat)
+      ? {
+          architecture: rawNarrArch,
+          beatKind: rawNarrBeat as NonNullable<SceneDescription3D['narrativePacing']>['beatKind'],
+          targetDurationSec: clamp(rawNarr.targetDurationSec, 10, 900, rawNarrArch === 'open_world_aaa' ? 40 : 120),
+          nextLandmarkDistM: clamp(rawNarr.nextLandmarkDistM, 50, 800, rawNarrArch === 'open_world_aaa' ? 240 : 180),
+        }
+      : undefined;
+
+  const rawSimManifest =
+    obj.simulationManifest && typeof obj.simulationManifest === 'object'
+      ? (obj.simulationManifest as SimulationJsonManifest)
+      : undefined;
+  const rawDetailManifest =
+    obj.sceneDetailManifest && typeof obj.sceneDetailManifest === 'object'
+      ? (obj.sceneDetailManifest as SceneDetailManifest)
+      : undefined;
+
   const parsedDesc: SceneDescription3D = {
-    title: typeof obj.title === 'string' && obj.title.trim() ? obj.title.trim().slice(0, 160) : base.title,
-    summary: typeof obj.summary === 'string' && obj.summary.trim() ? obj.summary.trim().slice(0, 800) : base.summary,
+    title: typeof obj.title === 'string' && obj.title.trim() ? obj.title.trim().slice(0, 320) : base.title,
+    summary: typeof obj.summary === 'string' && obj.summary.trim() ? obj.summary.trim().slice(0, 8000) : base.summary,
     environment,
+    ...(liveSim ? { liveSim } : {}),
+    ...(pacingProfile ? { pacingProfile } : {}),
+    ...(narrativePacing ? { narrativePacing } : {}),
+    ...(rawSimManifest ? { simulationManifest: rawSimManifest } : {}),
+    ...(rawDetailManifest ? { sceneDetailManifest: rawDetailManifest } : {}),
     sky: {
       zenithHex: safeHex(skyObj.zenithHex, base.sky.zenithHex),
       horizonHex: safeHex(skyObj.horizonHex, base.sky.horizonHex),
@@ -2433,13 +2785,13 @@ export function parseSceneDescription3D(raw: string, prompt = '', seed?: number)
           }
         : base.optics,
     negativeConstraints: Array.isArray(obj.negativeConstraints)
-      ? obj.negativeConstraints.filter((x): x is string => typeof x === 'string').slice(0, 32)
+      ? obj.negativeConstraints.filter((x): x is string => typeof x === 'string').slice(0, 128)
       : base.negativeConstraints,
     materialNotes: Array.isArray(obj.materialNotes)
-      ? obj.materialNotes.filter((x): x is string => typeof x === 'string').slice(0, 16)
+      ? obj.materialNotes.filter((x): x is string => typeof x === 'string').slice(0, 96)
       : base.materialNotes,
     sourceKeywords: Array.isArray(obj.sourceKeywords)
-      ? obj.sourceKeywords.filter((x): x is string => typeof x === 'string').slice(0, 12)
+      ? obj.sourceKeywords.filter((x): x is string => typeof x === 'string').slice(0, 64)
       : base.sourceKeywords,
     archetype: typeof obj.archetype === 'string' ? (obj.archetype as CorpusArchetypeId) : base.archetype,
     generationId: typeof obj.generationId === 'string' ? obj.generationId : undefined,
@@ -2483,10 +2835,10 @@ export function detectSoftwareWebGl(): boolean {
 // ---------- Procedural High-Res PBR Texture Suite (Zero 404s) ----------
 
 interface PbrTextureBundle {
-  map: THREE.CanvasTexture | null;
-  bumpMap: THREE.CanvasTexture | null;
+  map: THREE.Texture | null;
+  bumpMap: THREE.Texture | null;
   normalMap: THREE.DataTexture | null;
-  roughnessMap: THREE.CanvasTexture | null;
+  roughnessMap: THREE.Texture | null;
 }
 
 function desaturateCanvas(ctx: CanvasRenderingContext2D, w: number, h: number): void {
@@ -2518,6 +2870,26 @@ function createProceduralTextures(
 ): PbrTextureBundle {
   if (kind === 'none' || typeof document === 'undefined') {
     return { map: null, bumpMap: null, normalMap: null, roughnessMap: null };
+  }
+  // Route any non-preset texture name straight to the unbounded procedural PBR synthesizer
+  if (!VALID_TEXTURES.has(kind)) {
+    const inf = createUnboundedTexturesForName(
+      kind,
+      baseHex,
+      seed,
+      repeat,
+      Math.min(256, size),
+      maxAnisotropy,
+      wantNormal,
+      wantRoughness,
+      monochrome
+    );
+    return {
+      map: inf.map,
+      bumpMap: null,
+      normalMap: inf.normalMap,
+      roughnessMap: inf.roughnessMap,
+    };
   }
   const texSize = Math.max(128, Math.min(512, size));
   const albedo = document.createElement('canvas');
@@ -2898,6 +3270,39 @@ function createMaterial3D(
   profile: GraphicsQualityProfile,
   maxAnisotropy: number
 ): THREE.Material {
+  // Route every textured or bespoke material through the unbounded seed-unique PBR engine
+  // (never repeat identical fixed preset canvas textures across scenes or objects)
+  if (
+    matSpec.proceduralTexture ||
+    matSpec.customMaterial ||
+    (matSpec.texture && matSpec.texture !== 'none')
+  ) {
+    const labelHint = `${matSpec.texture || 'surface'} ${matSpec.colorHex}`;
+    const resolvedMat: ProceduralMaterialSpec = {
+      ...synthesizeMaterialSpecFromLabel(labelHint, seed, matSpec.colorHex),
+      ...(matSpec.customMaterial ?? {}),
+      colorHex: matSpec.customMaterial?.colorHex ?? matSpec.colorHex,
+      metalness: matSpec.metalness,
+      roughness: matSpec.roughness,
+      opacity: matSpec.opacity ?? matSpec.customMaterial?.opacity ?? 1,
+      ...(matSpec.emissiveIntensity ? { emissiveHex: matSpec.emissiveHex, emissiveIntensity: matSpec.emissiveIntensity } : {}),
+    };
+    const resolvedTex: ProceduralTextureSpec =
+      matSpec.proceduralTexture ??
+      synthesizeTextureSpecFromLabel(labelHint, seed, matSpec.colorHex);
+    return buildThreeMaterialFromInfiniteSpec(
+      resolvedMat,
+      resolvedTex,
+      seed,
+      isSoftwareGl,
+      texturesToDispose,
+      profile.textureSize,
+      maxAnisotropy,
+      profile.enableNormalMaps,
+      profile.enableRoughnessMaps,
+      profile.monochrome
+    );
+  }
   const bundle = createProceduralTextures(
     matSpec.texture,
     matSpec.colorHex,
@@ -3064,7 +3469,8 @@ function buildCompositeObject(
   seed: number,
   isSoftwareGl: boolean,
   pipelineMode: GeometryPipelineMode = 'virtualized_clusters',
-  monochrome = false
+  monochrome = false,
+  texturesToDispose: THREE.Texture[] = []
 ): THREE.Group {
   const g = new THREE.Group();
   g.name = spec.name;
@@ -3072,21 +3478,27 @@ function buildCompositeObject(
   const pipe = GEOMETRY_PIPELINE_PROFILES[resolveGeometryPipelineMode(pipelineMode)];
   const segMul = isSoftwareGl ? Math.min(1.0, pipe.radialSegMultiplier * 0.85) : pipe.radialSegMultiplier;
   const seg = (base: number, min = 8) => Math.max(min, Math.round(base * segMul));
-  const darkTrim = new THREE.MeshStandardMaterial({
-    color: monochrome ? 0x333333 : 0x1e293b,
-    metalness: 0.62,
-    roughness: 0.38,
-  });
-  const warmStone = new THREE.MeshStandardMaterial({
-    color: monochrome ? 0x7a7a7a : 0x64748b,
-    metalness: 0.08,
-    roughness: 0.84,
-  });
-  const woodMat = new THREE.MeshStandardMaterial({
-    color: monochrome ? 0x555555 : 0x5c3a21,
-    metalness: 0.04,
-    roughness: 0.86,
-  });
+  const darkTrim = buildUniqueProceduralMaterial(
+    `anodized brushed dark metal trim ${spec.name}`,
+    monochrome ? '#333333' : '#1e293b',
+    seed + 301,
+    texturesToDispose,
+    { metalness: 0.62, roughness: 0.36, clearcoat: 0.24, isSoftwareGl, size: isSoftwareGl ? 64 : 128 }
+  );
+  const warmStone = buildUniqueProceduralMaterial(
+    `weathered mineral stone strata ${spec.name}`,
+    monochrome ? '#7a7a7a' : '#64748b',
+    seed + 607,
+    texturesToDispose,
+    { metalness: 0.08, roughness: 0.84, isSoftwareGl, size: isSoftwareGl ? 64 : 128 }
+  );
+  const woodMat = buildUniqueProceduralMaterial(
+    `natural striated timber grain ${spec.name}`,
+    monochrome ? '#555555' : '#5c3a21',
+    seed + 911,
+    texturesToDispose,
+    { metalness: 0.04, roughness: 0.86, isSoftwareGl, size: isSoftwareGl ? 64 : 128 }
+  );
 
   const addShadow = (m: THREE.Mesh, cast = true, receive = true) => {
     if (!isSoftwareGl) {
@@ -3095,6 +3507,22 @@ function buildCompositeObject(
     }
     return m;
   };
+
+  // Explicit unbounded procedural/compound/raw mesh spec takes priority
+  if (spec.customMesh) {
+    const customGrp = buildThreeObjectFromMeshSpec(
+      spec.customMesh,
+      mainMat,
+      secondaryMat,
+      seed,
+      isSoftwareGl,
+      texturesToDispose,
+      (m) => addShadow(m),
+      monochrome
+    );
+    customGrp.name = spec.name;
+    return customGrp;
+  }
 
   // Delegate the 16 corpus-derived sculpted multi-part asset types
   const extendedGroup = buildExtendedCompositeObject(
@@ -3708,24 +4136,54 @@ function buildCompositeObject(
       break;
     }
     default: {
-      let geom: THREE.BufferGeometry;
-      if (spec.type === 'sphere') geom = new THREE.SphereGeometry(0.85, 28, 22);
-      else if (spec.type === 'cylinder') geom = new THREE.CylinderGeometry(0.6, 0.6, 1.6, 24);
-      else if (spec.type === 'cone') geom = new THREE.ConeGeometry(0.75, 1.6, 24);
-      else if (spec.type === 'torus') geom = new THREE.TorusGeometry(0.8, 0.24, 18, 36);
-      else if (spec.type === 'torus_knot') geom = new THREE.TorusKnotGeometry(0.7, 0.22, 80, 14);
-      else if (spec.type === 'capsule') geom = new THREE.CapsuleGeometry(0.5, 0.9, 12, 20);
-      else if (spec.type === 'plane') {
-        geom = new THREE.PlaneGeometry(2.5, 2.5);
+      if (spec.type === 'plane') {
+        const geom = new THREE.PlaneGeometry(2.5, 2.5, isSoftwareGl ? 4 : 8, isSoftwareGl ? 4 : 8);
         if (spec.grounded) geom.rotateX(-Math.PI / 2);
+        const mesh = addShadow(new THREE.Mesh(geom, mainMat));
+        g.add(mesh);
+        break;
       }
-      else if (spec.type === 'icosahedron') geom = new THREE.IcosahedronGeometry(0.9, 1);
-      else if (spec.type === 'ring') geom = new THREE.RingGeometry(0.6, 1.1, 32);
-      else if (spec.type === 'dodecahedron') geom = new THREE.DodecahedronGeometry(0.85, 0);
-      else geom = new THREE.BoxGeometry(1.3, 1.3, 1.3);
-      const mesh = addShadow(new THREE.Mesh(geom, mainMat));
-      g.add(mesh);
-      break;
+      const primKinds = new Set([
+        'sphere', 'cylinder', 'cone', 'torus', 'torus_knot',
+        'capsule', 'icosahedron', 'ring', 'dodecahedron', 'box',
+      ]);
+      if (primKinds.has(spec.type)) {
+        // Synthesize a seed-unique beveled/organic/fluted procedural variant matching exact bounds
+        // (never emit identical bare unperturbed default primitives)
+        const refSize =
+          spec.type === 'box' ? new THREE.Vector3(1.3, 1.3, 1.3)
+          : spec.type === 'sphere' ? new THREE.Vector3(1.7, 1.7, 1.7)
+          : spec.type === 'cylinder' ? new THREE.Vector3(1.2, 1.6, 1.2)
+          : spec.type === 'cone' ? new THREE.Vector3(1.5, 1.6, 1.5)
+          : spec.type === 'capsule' ? new THREE.Vector3(1.0, 1.9, 1.0)
+          : spec.type === 'ring' ? new THREE.Vector3(2.2, 0.25, 2.2)
+          : spec.type === 'torus' || spec.type === 'torus_knot' ? new THREE.Vector3(1.9, 0.56, 1.9)
+          : new THREE.Vector3(1.75, 1.75, 1.75);
+        const targetBox = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(0, 0, 0), refSize);
+        const variantSpec = buildProceduralPrimitiveVariantSpec(
+          spec.type as Parameters<typeof buildProceduralPrimitiveVariantSpec>[0],
+          seed + spec.name.length * 97,
+          [refSize.x, refSize.y, refSize.z],
+          false
+        );
+        const geom = fitGeometryToBounds(buildThreeGeometryFromSpec(variantSpec), targetBox);
+        const mesh = addShadow(new THREE.Mesh(geom, mainMat));
+        g.add(mesh);
+        break;
+      }
+      // Unbounded synthesis: ANY unseen object/model type builds a bespoke multi-part/parametric mesh & PBR material
+      return buildSynthesizedUniqueObject(
+        `${spec.name} ${spec.type}`,
+        spec.material.colorHex,
+        mainMat,
+        secondaryMat,
+        seed,
+        spec.scale,
+        isSoftwareGl,
+        texturesToDispose,
+        (m) => addShadow(m),
+        monochrome
+      );
     }
   }
 
@@ -3962,7 +4420,8 @@ export function buildDetailedSceneObjectsForViewport(
         effectiveSeed + i * 97 + r * 17,
         isSoftwareGl,
         pipelineMode,
-        profile.monochrome
+        profile.monochrome,
+        texturesToDispose
       );
       if (r > 0) grp.name = `${spec.name}_${r + 1}`;
       const jitter = r === 0 ? 1 : 0.85 + rand() * 0.3;
@@ -4518,7 +4977,8 @@ export function buildThreeSceneFromDescription(
         seed + i * 97 + r * 17,
         isSoftwareGl,
         pipelineMode,
-        profile.monochrome
+        profile.monochrome,
+        texturesToDispose
       );
       const jitter = r === 0 ? 1 : 0.85 + rand() * 0.3;
       grp.scale.set(spec.scale[0] * jitter, spec.scale[1] * jitter, spec.scale[2] * jitter);
@@ -4835,6 +5295,7 @@ export interface ImportedScenePrimitive {
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
+const r4 = (n: number) => Math.round(n * 10000) / 10000;
 
 /**
  * Converts a generated 3D scene description into concrete Studio primitives
@@ -4843,7 +5304,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
  */
 export function scene3DToAiPrimitives(
   desc: SceneDescription3D,
-  maxObjects = 140
+  maxObjects = AI_MAX_SCENE_OBJECTS
 ): ImportedScenePrimitive[] {
   const out: ImportedScenePrimitive[] = [];
   const push = (
@@ -5175,16 +5636,317 @@ export function scene3DToAiPrimitives(
   return out;
 }
 
+function estimateMeshComplexityForObject(o: SceneObject3D): { verts: number; tris: number } {
+  const cm = o.customMesh;
+  if (cm) {
+    if (cm.kind === 'raw') {
+      const verts = Math.max(3, Math.floor(cm.positions.length / 3));
+      const tris = cm.indices && cm.indices.length >= 3 ? Math.floor(cm.indices.length / 3) : Math.floor(verts / 3);
+      return { verts, tris };
+    }
+    if (cm.kind === 'compound') {
+      const count = Math.max(1, cm.parts.length);
+      return { verts: count * 192, tris: count * 320 };
+    }
+    if (cm.kind === 'parametric_surface') {
+      const u = Math.max(8, cm.uSegs ?? 24);
+      const v = Math.max(8, cm.vSegs ?? 24);
+      return { verts: (u + 1) * (v + 1), tris: u * v * 2 };
+    }
+    if (cm.kind === 'lathe') {
+      const segs = Math.max(8, cm.segments ?? 24);
+      const pts = Math.max(2, cm.profile.length);
+      return { verts: pts * (segs + 1), tris: (pts - 1) * segs * 2 };
+    }
+    if (cm.kind === 'tube') {
+      const ts = Math.max(8, cm.tubularSegments ?? 24);
+      const rs = Math.max(6, cm.radialSegments ?? 10);
+      return { verts: (ts + 1) * (rs + 1), tris: ts * rs * 2 };
+    }
+    if (cm.kind === 'extrude') {
+      const pts = Math.max(3, cm.contour.length);
+      return { verts: pts * 6, tris: pts * 8 };
+    }
+    if (cm.kind === 'displaced_shell') {
+      const d = Math.max(1, cm.detail ?? 3);
+      const tris = 20 * Math.pow(4, Math.min(4, d));
+      return { verts: Math.round(tris * 0.55), tris };
+    }
+  }
+  const baseMap: Record<string, { verts: number; tris: number }> = {
+    box: { verts: 24, tris: 12 },
+    plane: { verts: 4, tris: 2 },
+    sphere: { verts: 561, tris: 1024 },
+    cylinder: { verts: 128, tris: 192 },
+    cone: { verts: 65, tris: 64 },
+    torus: { verts: 576, tris: 1088 },
+    torus_knot: { verts: 1089, tris: 2048 },
+    capsule: { verts: 384, tris: 720 },
+  };
+  return baseMap[o.type] ?? { verts: 420, tris: 760 };
+}
+
+function defaultSolverRoleForObject(o: SceneObject3D, isDynamic: boolean): SceneObjectSolverBinding['role'] {
+  if (isLivingEntityType(o.type)) return 'living_agent';
+  if (/^(plane|ground|floor|basin|rim|stage|platform)/i.test(o.name) || o.type === 'plane') return 'fluid_boundary';
+  if (/^(atom|drop|grain|particle|ion|electron|photon)/i.test(o.name)) return 'particle_emitter';
+  if (/^(coil|magnet|reactor|black_hole|wormhole|field|source|lamp_post|sun|star)/i.test(o.name) || /reactor|black_hole|wormhole/.test(o.type)) return 'field_source';
+  if (/^(sensor|probe|detector|camera|screen)/i.test(o.name)) return 'sensor';
+  if (/anchor|base|plinth|pillar|column|arch|bridge|building|house|mountain|wall/i.test(`${o.name} ${o.type}`)) {
+    return isDynamic ? 'deformable_anchor' : 'collider_static';
+  }
+  return isDynamic ? 'rigid_body' : 'stage_prop';
+}
+
+export function computeSceneDetailManifest(desc: SceneDescription3D): SceneDetailManifest {
+  let minX = Infinity;
+  let minY = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let maxZ = -Infinity;
+  let totalInstances = 0;
+  let estVerts = 0;
+  let estTris = 0;
+  let dynamicCount = 0;
+  let fixedCount = 0;
+  let totalMassKg = 0;
+  let frictionSum = 0;
+  let restitutionSum = 0;
+  const uniqueMeshes = new Set<string>();
+  const uniqueMaterials = new Set<string>();
+  const uniqueTextures = new Set<string>();
+  const pbrChannels = new Set<string>(['baseColor', 'metalness', 'roughness']);
+  const animCounts: Record<string, number> = {};
+
+  for (const o of desc.objects) {
+    const repeats = Math.max(1, o.repeatCount ?? 1);
+    totalInstances += repeats;
+    const halfX = Math.abs(o.scale[0]) * 0.5;
+    const halfY = Math.abs(o.scale[1]) * 0.5;
+    const halfZ = Math.abs(o.scale[2]) * 0.5;
+    minX = Math.min(minX, o.pos[0] - halfX);
+    minY = Math.min(minY, o.pos[1] - halfY);
+    minZ = Math.min(minZ, o.pos[2] - halfZ);
+    maxX = Math.max(maxX, o.pos[0] + halfX);
+    maxY = Math.max(maxY, o.pos[1] + halfY);
+    maxZ = Math.max(maxZ, o.pos[2] + halfZ);
+
+    const meshKey = o.customMesh
+      ? `${o.customMesh.kind}:${
+          o.customMesh.kind === 'parametric_surface'
+            ? o.customMesh.variant
+            : o.customMesh.kind === 'displaced_shell'
+            ? `${o.customMesh.base}:${o.customMesh.seed}`
+            : o.customMesh.kind === 'compound'
+            ? o.customMesh.parts.length
+            : o.type
+        }`
+      : `type:${o.type}`;
+    uniqueMeshes.add(meshKey);
+    const matKey = `${o.material.colorHex}:${o.material.metalness.toFixed(2)}:${o.material.roughness.toFixed(2)}:${o.material.texture}`;
+    uniqueMaterials.add(matKey);
+    const texKey = o.material.proceduralTexture
+      ? `${o.material.proceduralTexture.pattern}:${o.material.proceduralTexture.seed}`
+      : o.material.texture;
+    uniqueTextures.add(texKey);
+
+    if (o.material.emissiveIntensity && o.material.emissiveIntensity > 0) pbrChannels.add('emissive');
+    if (o.material.clearcoat && o.material.clearcoat > 0) pbrChannels.add('clearcoat');
+    if (o.material.transmission && o.material.transmission > 0) pbrChannels.add('transmission');
+    if (o.material.opacity !== undefined && o.material.opacity < 0.999) pbrChannels.add('opacity');
+    if (o.material.proceduralTexture) {
+      pbrChannels.add('proceduralAlbedo');
+      pbrChannels.add('proceduralNormal');
+      pbrChannels.add('proceduralRoughness');
+    }
+    if (o.material.customMaterial) {
+      if ((o.material.customMaterial.iridescence ?? 0) > 0) pbrChannels.add('iridescence');
+      if ((o.material.customMaterial.sheen ?? 0) > 0) pbrChannels.add('sheen');
+      if ((o.material.customMaterial.anisotropy ?? 0) > 0) pbrChannels.add('anisotropy');
+      if ((o.material.customMaterial.ior ?? 1.5) !== 1.5) pbrChannels.add('ior');
+      if ((o.material.customMaterial.thickness ?? 0) > 0) pbrChannels.add('thickness');
+    }
+
+    const mc = estimateMeshComplexityForObject(o);
+    estVerts += mc.verts * repeats;
+    estTris += mc.tris * repeats;
+
+    const isDyn =
+      o.physics?.bodyType
+        ? o.physics.bodyType === 'dynamic'
+        : !isLivingEntityType(o.type) &&
+          !/^(mountain|building|house|lighthouse|bridge|arch|dome|tree|pine_tree|cherry_tree|palm_tree|ancient_tree|column|water_tower|cloud|planet|black_hole|wormhole|plane)$/.test(
+            o.type
+          );
+    if (isDyn) dynamicCount += 1;
+    else fixedCount += 1;
+    totalMassKg += o.physics?.mass ?? 1.0;
+    frictionSum += o.physics?.friction ?? 0.55;
+    restitutionSum += o.physics?.restitution ?? 0.25;
+    animCounts[o.animation] = (animCounts[o.animation] ?? 0) + 1;
+  }
+
+  if (!Number.isFinite(minX)) {
+    minX = minY = minZ = -1;
+    maxX = maxY = maxZ = 1;
+  }
+  const cx = (minX + maxX) * 0.5;
+  const cy = (minY + maxY) * 0.5;
+  const cz = (minZ + maxZ) * 0.5;
+  const dx = Math.max(0.01, maxX - minX);
+  const dy = Math.max(0.01, maxY - minY);
+  const dz = Math.max(0.01, maxZ - minZ);
+  const radiusM = r4(Math.hypot(dx, dy, dz) * 0.5);
+  const objCount = desc.objects.length;
+  const cp = desc.camera.position;
+  const ct = desc.camera.target;
+
+  return {
+    schemaVersion: 'ultra-scene-json-v1',
+    precisionDecimals: 4,
+    objectCount: objCount,
+    totalInstanceCount: totalInstances,
+    uniqueMeshCount: uniqueMeshes.size,
+    uniqueMaterialCount: uniqueMaterials.size,
+    uniqueTextureCount: uniqueTextures.size,
+    estimatedVertices: Math.round(estVerts),
+    estimatedTriangles: Math.round(estTris),
+    estimatedDrawCalls: Math.max(1, uniqueMeshes.size + (desc.ground.type !== 'none' ? 1 : 0)),
+    worldBounds: {
+      min: [r4(minX), r4(minY), r4(minZ)],
+      max: [r4(maxX), r4(maxY), r4(maxZ)],
+      center: [r4(cx), r4(cy), r4(cz)],
+      dimensions: [r4(dx), r4(dy), r4(dz)],
+      radiusM,
+    },
+    physicsSummary: {
+      dynamicCount,
+      fixedCount,
+      totalMassKg: r4(totalMassKg),
+      avgFriction: r4(objCount > 0 ? frictionSum / objCount : 0.55),
+      avgRestitution: r4(objCount > 0 ? restitutionSum / objCount : 0.25),
+    },
+    lightingSummary: {
+      pointLightCount: desc.lighting.pointLights.length,
+      sunColorHex: desc.lighting.sunColorHex,
+      sunElevationDeg: r4(desc.lighting.sunElevationDeg),
+      sunAzimuthDeg: r4(desc.lighting.sunAzimuthDeg),
+      exposure: r4(desc.lighting.exposure),
+      hasVolumetricFog: desc.fog.density > 0.001,
+    },
+    pbrChannelInventory: Array.from(pbrChannels),
+    animationSummary: animCounts,
+    cameraChoreography: [
+      {
+        act: 1,
+        label: 'Establishing Sweep',
+        timeRatio: 0,
+        position: [r4(cp[0] * 1.18), r4(cp[1] * 1.12), r4(cp[2] * 1.18)],
+        target: [r4(ct[0]), r4(ct[1]), r4(ct[2])],
+        fov: r4(Math.min(82, desc.camera.fov + 4)),
+      },
+      {
+        act: 2,
+        label: 'Hero Glide',
+        timeRatio: 0.5,
+        position: [r4(cp[0] * 0.72 + Math.sin(0.8) * 1.8), r4(Math.max(1.2, cp[1] * 0.85)), r4(cp[2] * 0.72)],
+        target: [r4(ct[0]), r4(ct[1] + 0.15), r4(ct[2])],
+        fov: r4(Math.max(24, desc.camera.fov - 3)),
+      },
+      {
+        act: 3,
+        label: 'Rising Crane Reveal',
+        timeRatio: 1,
+        position: [r4(-cp[0] * 0.65), r4(cp[1] * 1.55 + 2.0), r4(cp[2] * 1.05)],
+        target: [r4(cx), r4(cy * 0.8), r4(cz)],
+        fov: r4(desc.camera.fov),
+      },
+    ],
+    lodTiers: [0, 1, 2],
+    negativeConstraintCount: desc.negativeConstraints?.length ?? 0,
+    materialNoteCount: desc.materialNotes?.length ?? 0,
+    keywordCount: desc.sourceKeywords?.length ?? 0,
+  };
+}
+
+export function computeDefaultSimulationManifest(desc: SceneDescription3D): SimulationJsonManifest {
+  const detail = desc.sceneDetailManifest ?? computeSceneDetailManifest(desc);
+  const kws = (desc.sourceKeywords ?? []).map((k) => k.toLowerCase());
+  const hay = `${desc.title} ${desc.summary} ${kws.join(' ')}`.toLowerCase();
+  const isQuantum = desc.liveSim?.domain === 'quantum' || /quantum|schrodinger|orbital|qubit|bell|stern|bloch|dft|cavity|floquet|spin/.test(hay);
+  const isBlender = desc.liveSim?.domain === 'blender' || /cloth|fluid|liquid|gas|smoke|fire|granular|mpm|fracture|hair|ocean|boids|soft|deform|robotics/.test(hay);
+  const isClassical = desc.liveSim?.domain === 'classical' || /gravity|n-body|lorentz|pendulum|harmonic|wave|projectile|relativity|optics|electromagnet|joule|darcy|fem|cfd|molecular/.test(hay);
+  const domain: SimulationJsonManifest['domain'] = isQuantum
+    ? 'quantum'
+    : isBlender
+    ? 'blender'
+    : isClassical
+    ? 'classical'
+    : 'procedural_scene';
+  const meshTopologyKinds = Array.from(
+    new Set(desc.objects.map((o) => (o.customMesh ? o.customMesh.kind : o.type)))
+  );
+  const equations = isQuantum
+    ? ['iħ ∂ψ/∂t = Ĥψ (Time-dependent Schrödinger / master equation evolution)', 'ρ(t+dt) = ρ(t) + L[ρ]dt (Unitary + dissipative Lindblad channels where active)']
+    : isBlender
+    ? ['XPBD / MPM / SPH discrete continuum update with positional constraint projection', 'v* = v + Δt·M⁻¹·F_ext, Δx = -C(x)/(∇C·M⁻¹·∇Cᵀ + α/Δt²)']
+    : isClassical
+    ? ['Symplectic Velocity-Verlet / RK4 integration of coupled equations of motion', 'dp/dt = F(x, v, t), dx/dt = p/m']
+    : ['Rigid-body contact & impulse resolution with Coulomb friction and restitution', 'Layered PBR microfacet BRDF shading with atmospheric attenuation'];
+
+  return {
+    schemaVersion: 'ultra-sim-json-v1',
+    domain,
+    solverFamily: desc.liveSim?.labId ?? (isQuantum ? 'quantum_wave_operator' : isBlender ? 'blender_multiphysics_dcc' : isClassical ? 'classical_ode_pde' : 'scene_rigid_pbr_hybrid'),
+    governingEquations: equations,
+    integrationScheme: isQuantum ? 'Split-operator FFT / Crank-Nicolson' : isBlender ? 'XPBD / Semi-implicit Euler with substeps' : 'Symplectic Verlet / RK4',
+    stabilityNotes: 'Uncompressed high-precision state export (4-decimal rounding); substepped constraint projection prevents tunneling and energy blow-up.',
+    timestepSec: isQuantum ? 0.0025 : isBlender ? 0.0083 : 0.0166,
+    substeps: isBlender ? 6 : 4,
+    discretization: {
+      elementCount: detail.objectCount,
+      instanceCount: detail.totalInstanceCount,
+      estimatedVertices: detail.estimatedVertices,
+      estimatedTriangles: detail.estimatedTriangles,
+      meshTopologyKinds,
+    },
+    boundaryConditions: [
+      desc.ground.type !== 'none'
+        ? `Grounded half-space plane at y=0 (${desc.ground.type}, size=${r4(desc.ground.size)}m, roughness=${r4(desc.ground.roughness)})`
+        : 'Open free-space boundary conditions',
+      `Fog medium density=${r4(desc.fog.density)} (${desc.fog.colorHex})`,
+    ],
+    physicalConstants: {
+      gravityMps2: 9.80665,
+      planckReducedJs: isQuantum ? '1.054571817e-34' : 'n/a',
+      speedOfLightMps: isQuantum || isClassical ? 299792458 : 'n/a',
+      exposureStops: r4(desc.lighting.exposure),
+    },
+    materialPbrChannels: detail.pbrChannelInventory,
+    stageProfile: {
+      environment: desc.environment,
+      groundType: desc.ground.type,
+      groundSizeM: r4(desc.ground.size),
+      lightingRig: `Sun(${r4(desc.lighting.sunIntensity)}) + Hemi(${r4(desc.lighting.hemiIntensity)}) + Ambient(${r4(desc.lighting.ambientIntensity)}) + ${desc.lighting.pointLights.length} PointLights`,
+    },
+    telemetrySummary: desc.summary,
+    keywords: desc.sourceKeywords ?? [],
+  };
+}
+
 /**
- * Generates a unified, lossless Physics Playground / SceneDescription3D JSON blueprint
- * preserving all objects (up to 160), living entities, rotations (degrees), PBR materials,
- * physics metadata, and scene atmosphere so Mainframe and Physics Playground stay in sync.
+ * Generates a unified, maximally detailed, lossless Physics Playground / SceneDescription3D JSON blueprint
+ * preserving all objects (up to AI_MAX_SCENE_OBJECTS = 512, including planes), living entities,
+ * high-precision transforms, auto-synthesized procedural meshes/textures/materials, LOD profiles,
+ * UV channels, solver bindings, provenance metadata, simulationManifest, and sceneDetailManifest.
  */
 export function scene3DToPhysicsScenarioJson(desc: SceneDescription3D): string {
+  const effectiveSeed = desc.generationSeed ?? 42026;
   const objects = desc.objects
-    .filter((o) => o.type !== 'plane')
     .slice(0, AI_MAX_SCENE_OBJECTS)
-    .map((o) => {
+    .map((o, idx) => {
+      const objSeed = effectiveSeed + idx * 137 + 19;
       const isDynamic =
         o.physics?.bodyType
           ? o.physics.bodyType === 'dynamic'
@@ -5192,31 +5954,115 @@ export function scene3DToPhysicsScenarioJson(desc: SceneDescription3D): string {
             !/^(mountain|building|house|lighthouse|bridge|arch|dome|tree|pine_tree|cherry_tree|palm_tree|ancient_tree|column|water_tower|cloud|planet|black_hole|wormhole|plane)$/.test(
               o.type
             );
-      const exactY = r2(isDynamic && o.pos[1] < 0.05 ? 0.6 : o.pos[1]);
-      const safePhysicsY = r2(Math.max(0.7, o.pos[1]));
+      const exactY = r4(isDynamic && o.pos[1] < 0.05 ? 0.6 : o.pos[1]);
+      const safePhysicsY = r4(Math.max(0.7, o.pos[1]));
+      const proceduralTexture =
+        o.material.proceduralTexture ??
+        synthesizeTextureSpecFromLabel(`${o.material.texture} ${o.name} ${o.type}`, objSeed, o.material.colorHex);
+      const customMaterial =
+        o.material.customMaterial ?? {
+          ...synthesizeMaterialSpecFromLabel(`${o.material.texture} ${o.name} ${o.type}`, objSeed, o.material.colorHex),
+          colorHex: o.material.colorHex,
+        };
+      const customMesh =
+        o.customMesh ?? synthesizeMeshSpecFromLabel(`${o.name} ${o.type}`, objSeed, o.scale);
+      const boundingRadiusM = r4(Math.max(0.15, Math.hypot(o.scale[0], o.scale[1], o.scale[2]) * 0.5));
+      const repeats = Math.max(1, o.repeatCount ?? 1);
+      const lodProfile: SceneObjectLodProfile = o.lodProfile ?? {
+        tiers: [
+          { lod: 0, distanceM: 0, triangleRatio: 1, cullShadow: false },
+          { lod: 1, distanceM: r4(Math.max(14, boundingRadiusM * 12)), triangleRatio: 0.55, cullShadow: false },
+          { lod: 2, distanceM: r4(Math.max(36, boundingRadiusM * 30)), triangleRatio: 0.25, cullShadow: true },
+        ],
+        boundingRadiusM,
+        castShadow: o.type !== 'plane',
+        receiveShadow: true,
+        instancedRepeatCount: repeats,
+      };
+      const uvChannels: SceneObjectUvChannel[] = o.uvChannels ?? [
+        {
+          channel: 0,
+          semantic: 'albedo_normal_roughness_metalness',
+          tiling: [r4(Math.max(1, Math.min(8, Math.max(o.scale[0], o.scale[2]) * 0.5))), r4(Math.max(1, Math.min(8, o.scale[1] * 0.5)))],
+          offset: [0, 0],
+          rotationDeg: 0,
+          projection: o.type === 'sphere' || o.type === 'planet' ? 'spherical' : o.type === 'cylinder' || o.type === 'capsule' ? 'cylindrical' : 'triplanar',
+        },
+        {
+          channel: 1,
+          semantic: 'lightmap_ambient_occlusion',
+          tiling: [1, 1],
+          offset: [0, 0],
+          rotationDeg: 0,
+          projection: 'uv',
+        },
+      ];
+      const solverBinding: SceneObjectSolverBinding = o.solverBinding ?? {
+        role: defaultSolverRoleForObject(o, isDynamic),
+        domain: desc.liveSim?.domain ?? 'procedural_scene',
+        couplingMode: isDynamic ? 'two_way' : 'one_way',
+        dampingLinear: isDynamic ? 0.04 : 0,
+        dampingAngular: isDynamic ? 0.06 : 0,
+        collisionLayer: isDynamic ? 'dynamic_body' : o.type === 'plane' ? 'boundary_surface' : 'static_world',
+        substepsHint: isDynamic ? 4 : 1,
+      };
+      const surfaceDetailNotes = o.surfaceDetailNotes ?? [
+        `Procedural ${proceduralTexture.pattern} surface synthesis (seed ${proceduralTexture.seed}, octaves ${proceduralTexture.octaves ?? 4})`,
+        `Physical shading: metalness=${r4(o.material.metalness)}, roughness=${r4(o.material.roughness)}, ior=${r4(customMaterial.ior ?? 1.5)}`,
+        `Geometry topology: ${customMesh.kind} with bounding radius ${boundingRadiusM}m`,
+      ];
       return {
         name: o.name,
         type: o.type,
-        pos: [r2(o.pos[0]), exactY, r2(o.pos[2])],
-        position: [r2(o.pos[0]), safePhysicsY, r2(o.pos[2])],
-        rot: [r2(o.rot[0]), r2(o.rot[1]), r2(o.rot[2])],
-        scale: [r2(o.scale[0]), r2(o.scale[1]), r2(o.scale[2])],
-        material: { ...o.material },
-        ...(o.secondaryColorHex ? { secondaryColorHex: o.secondaryColorHex } : {}),
+        pos: [r4(o.pos[0]), exactY, r4(o.pos[2])],
+        position: [r4(o.pos[0]), safePhysicsY, r4(o.pos[2])],
+        rot: [r4(o.rot[0]), r4(o.rot[1]), r4(o.rot[2])],
+        scale: [r4(o.scale[0]), r4(o.scale[1]), r4(o.scale[2])],
+        material: {
+          ...o.material,
+          metalness: r4(o.material.metalness),
+          roughness: r4(o.material.roughness),
+          ...(o.material.emissiveIntensity !== undefined ? { emissiveIntensity: r4(o.material.emissiveIntensity) } : {}),
+          ...(o.material.clearcoat !== undefined ? { clearcoat: r4(o.material.clearcoat) } : {}),
+          ...(o.material.transmission !== undefined ? { transmission: r4(o.material.transmission) } : {}),
+          ...(o.material.opacity !== undefined ? { opacity: r4(o.material.opacity) } : {}),
+          proceduralTexture,
+          customMaterial,
+        },
+        secondaryColorHex: o.secondaryColorHex ?? customMaterial.secondaryHex ?? '#334155',
         animation: o.animation,
         grounded: o.grounded,
-        ...(o.repeatCount && o.repeatCount > 1 ? { repeatCount: o.repeatCount } : {}),
-        ...(o.repeatSpread && o.repeatSpread > 0 ? { repeatSpread: o.repeatSpread } : {}),
+        repeatCount: repeats,
+        repeatSpread: r4(o.repeatSpread ?? 0),
+        customMesh,
+        lodProfile,
+        uvChannels,
+        solverBinding,
+        surfaceDetailNotes,
         physics: {
           bodyType: o.physics?.bodyType ?? (isDynamic ? 'dynamic' : 'fixed'),
-          mass: o.physics?.mass ?? 1.0,
-          friction: o.physics?.friction ?? 0.55,
-          restitution: o.physics?.restitution ?? 0.25,
+          mass: r4(o.physics?.mass ?? 1.0),
+          friction: r4(o.physics?.friction ?? 0.55),
+          restitution: r4(o.physics?.restitution ?? 0.25),
         },
       };
     });
+
+  const enrichedForManifest: SceneDescription3D = {
+    ...desc,
+    objects: objects.map((o) => ({
+      ...o,
+      pos: o.pos as [number, number, number],
+      rot: o.rot as [number, number, number],
+      scale: o.scale as [number, number, number],
+    })),
+  };
+  const sceneDetailManifest = desc.sceneDetailManifest ?? computeSceneDetailManifest(enrichedForManifest);
+  const simulationManifest = desc.simulationManifest ?? computeDefaultSimulationManifest({ ...enrichedForManifest, sceneDetailManifest });
+
   return JSON.stringify(
     {
+      schemaVersion: 'ultra-scene-json-v1',
       title: desc.title,
       summary: desc.summary,
       environment: desc.environment,
@@ -5227,6 +6073,21 @@ export function scene3DToPhysicsScenarioJson(desc: SceneDescription3D): string {
       lighting: desc.lighting,
       camera: desc.camera,
       ...(desc.optics ? { optics: desc.optics } : {}),
+      ...(desc.liveSim ? { liveSim: { ...desc.liveSim } } : {}),
+      ...(desc.pacingProfile ? { pacingProfile: desc.pacingProfile } : {}),
+      ...(desc.narrativePacing ? { narrativePacing: { ...desc.narrativePacing } } : {}),
+      ...(desc.archetype ? { archetype: desc.archetype } : {}),
+      ...(desc.generationId ? { generationId: desc.generationId } : {}),
+      ...(desc.generationSeed !== undefined ? { generationSeed: desc.generationSeed } : {}),
+      ...(desc.uniquenessHash ? { uniquenessHash: desc.uniquenessHash } : {}),
+      ...(desc.generatedAtIso ? { generatedAtIso: desc.generatedAtIso } : {}),
+      ...(desc.synthesisMode ? { synthesisMode: desc.synthesisMode } : {}),
+      ...(desc.qualityAudit ? { qualityAudit: desc.qualityAudit } : {}),
+      negativeConstraints: desc.negativeConstraints ?? [],
+      materialNotes: desc.materialNotes ?? [],
+      sourceKeywords: desc.sourceKeywords ?? [],
+      sceneDetailManifest,
+      simulationManifest,
       objects,
     },
     null,
@@ -5241,9 +6102,9 @@ export function scene3DToRaytracerScript(
   desc: SceneDescription3D,
   format: 'python' | 'javascript' | 'povray' | 'lux' | 'json' = 'python'
 ): string {
-  const primitives = scene3DToAiPrimitives(desc, 120);
+  const primitives = scene3DToAiPrimitives(desc, AI_MAX_SCENE_OBJECTS);
   if (format === 'json') {
-    return JSON.stringify(desc, null, 2);
+    return scene3DToPhysicsScenarioJson(desc);
   }
   if (format === 'povray') {
     const objs = primitives.map((p) => {
@@ -5346,7 +6207,7 @@ export function scene3DToRedstoneBlueprint(desc: SceneDescription3D): string {
   }
 
   // Place hero landmarks scaled into the 24x16x24 voxel arena
-  for (const obj of desc.objects.slice(0, 64)) {
+  for (const obj of desc.objects.slice(0, AI_MAX_SCENE_OBJECTS)) {
     const vx = Math.max(2, Math.min(W - 3, Math.round(W / 2 + obj.pos[0] * 0.7)));
     const vz = Math.max(2, Math.min(D - 3, Math.round(D / 2 + obj.pos[2] * 0.7)));
     const vh = Math.max(1, Math.min(11, Math.round(obj.scale[1] * 2.4)));
